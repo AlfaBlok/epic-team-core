@@ -577,5 +577,14 @@ check("S111a unknown-usage seat rechecked: signed out shows logged out", d["seat
 g, _ = run({"seat1": {"error": "usage endpoint HTTP 429", "http": 429}, "seat2": usage(10, 0)}, "status", home=home, extra_env=AX)
 check("S111b status shows seat1 signed out and not free", g["seats"]["seat1"]["logged_in"] is False and g["free"] == ["seat2"], g)
 
+# a seat signed in with a key file (install.sh): signed in, full headroom, picked though its meter is unreadable
+home = tempfile.mkdtemp(prefix="broker-test-")
+os.makedirs(os.path.join(home, ".claude_seat1"))
+open(os.path.join(home, ".claude_seat1", ".ai-key"), "w").write("x")
+g, home = run({"seat1": {"error": "no credentials", "http": None}}, "pick", home=home, extra_env=AX)
+d = json.load(open(os.path.join(home, ".epic-team", "broker", "seats.json")))
+check("KS a key-file seat is signed in and picked", g["seat"] == "seat1" and g["headroom"] == 100 and d["seats"]["seat1"]["logged_in"] is not False
+      and d["seats"]["seat1"]["usage"]["five_hour_pct"] == 0, g)
+
 print("\n%d failed" % len(FAIL) if FAIL else "\nall passed")
 sys.exit(1 if FAIL else 0)

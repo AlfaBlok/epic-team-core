@@ -13,7 +13,32 @@ You write what you want as an objective with key results, in an epic (a living M
 [EpicSpine](https://epicspine.dev) method). Personas wake on a cadence, pick up its ready rows, and dispatch workers
 onto the agent seats you have. Whatever needs you comes back as one card in one inbox.
 
-## Run the console in five minutes
+## Install on your server
+
+One command on a fresh Ubuntu or Debian server (2 GB of memory or more):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/AlfaBlok/epic-team-core/main/install.sh | sudo bash
+```
+
+| Step | What it does |
+|---|---|
+| 1 to 3 | Checks the server, installs git, Python and build tools, and Node 22 checked against nodejs.org's checksums. |
+| 4 | Makes an `epicteam` user with no admin rights. Everything else runs as that user. |
+| 5 and 6 | Builds the console from this repository into `/opt/epicteam`, with T3 Code, Claude Code and the EpicSpine skill. |
+| 7 | Asks for your AI in a hidden prompt: a Claude token (`claude setup-token` on any computer) or an Anthropic API key. It is never on a command line or in a log, and only the `epicteam` user can read it. Press Enter to skip and add it later with `sudo epicteam ai`. |
+| 8 | Starts your team's repo (`github/team` in the `epicteam` user's home) and two services, T3 Code and the console, both on `127.0.0.1` only. |
+| 9 | The first wake: an agent on your AI writes your team's root spine from your first objective. |
+
+It touches nothing else: no ssh, firewall or update settings, no open port, nothing sent to us. Settings, none of them
+secret: `EPICTEAM_OWNER`, `EPICTEAM_TEAM`, `EPICTEAM_OBJECTIVE`, `EPICTEAM_PORT` and `EPICTEAM_AI_KEY_FILE` (a file
+holding your key, for an unattended install), as in `curl -fsSL … | sudo EPICTEAM_OWNER=Ana bash`. Afterwards:
+`sudo epicteam status`, `ai`, `wake` or `logs`. Running the command again updates the code and keeps your team and key.
+
+Open the console from your laptop through an ssh tunnel: `ssh -L 8750:127.0.0.1:8750 you@your-server`, then
+`http://localhost:8750`.
+
+## Run the console in five minutes, by hand
 
 You need a Linux or macOS server with git, Node 22 and Python 3.10 or newer.
 
@@ -46,7 +71,7 @@ The console starts agent sessions; the agents are Claude Code, running on your s
 |---|---|
 | Your AI | Install Claude Code and sign it in with your own Claude subscription or Anthropic API key. Each signed-in config dir is one seat (`~/.claude_seat1`, `~/.claude_seat2`, ...). |
 | Session host | [T3 Code](https://github.com/pingdotgg/t3code) runs the sessions; the console talks to its MCP endpoint (`T3_MCP_URL`, default `http://127.0.0.1:3773`). |
-| Seats | In T3 Code's environment, point `EPICSPINE_DISPATCHER` at `dispatcher/t3_seat_pool.py` and list your seats in its `seats.json` ([dispatcher/README.md](dispatcher/README.md)). |
+| Seats | In T3 Code's environment, point `EPICSPINE_DISPATCHER` at `dispatcher/t3_seat_pool.py` and list your seats in its `seats.json` ([dispatcher/README.md](dispatcher/README.md)). A seat signed in with a key file (`~/.claude_<seat>/.ai-key`, a Claude token or API key) counts as signed in, with no usage meter. |
 | Method | Install the [EpicSpine skill](https://epicspine.dev) so every agent reads and writes your epics the same way. |
 | Skills | `python3 skills/team-skills.py sync` links the team skill library into every seat ([skills/README.md](skills/README.md)). |
 | Your repo | Check your team's repo out under `~/github/<name>` and start the console with `CONSOLE_HOME_REPO=<name>`. |
@@ -64,8 +89,8 @@ others in `console/server/src/identity.ts`. Voice notes and calls need `OPENAI_A
 | [`personas/`](personas/) | Generic persona templates: listener, author, responder, engager, gap-finder, and the social pack's scout, writer, publisher and reporter. They say who a persona is, never what it works on. |
 | [`skills/`](skills/) | The team skill library and its installer (`team-skills.py`), with three of the team's own skills: `paper-deck` (decks and pages), `house-diagram-style` and `diagram` (post and page diagrams). Third-party skills are listed by repo and pinned commit, and fetched from their own repos at install time. |
 
-Not here yet: a one-command installer for the wake setup above, and a memory plug (personas search "the memory MCP
-server the team connects"; any MCP memory server with a `search_memory` tool fits).
+Not here yet: a memory plug (personas search "the memory MCP server the team connects"; any MCP memory server with a
+`search_memory` tool fits).
 
 ## Run the tests
 

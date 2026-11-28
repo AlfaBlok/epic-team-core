@@ -163,6 +163,9 @@ def refresh_auth(d, only=None):
     for n, s in d["seats"].items():
         if only is not None and n not in only:
             continue
+        if key_seat(n):
+            s["logged_in"], s["subscription"], s["org"], s["auth_checked"] = True, "key", None, ts()
+            continue
         env = dict(os.environ, CLAUDE_CONFIG_DIR=os.path.expanduser("~/.claude_" + n))
         try:
             r = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=30)
@@ -186,8 +189,19 @@ class TokenExpired(RuntimeError):
         self.refreshable = refreshable
 
 
+def key_seat(seat):
+    """a seat signed in with a key file (install.sh: ~/.claude_<seat>/.ai-key, a Claude token or an Anthropic API key)
+    has no subscription meter the broker can read: it counts as signed in, with full headroom."""
+    return os.path.isfile(os.path.expanduser("~/.claude_%s/.ai-key" % seat))
+
+
+KEY_SEAT_USAGE = {"five_hour": {"utilization": 0}, "seven_day": None, "limits": []}
+
+
 def read_usage(seat):
     """One seat's usage from the OAuth usage endpoint (or the test fixture). Raises with a reason on failure."""
+    if key_seat(seat):
+        return dict(KEY_SEAT_USAGE)
     fx = os.environ.get("SEAT_BROKER_USAGE_FIXTURE")
     if fx:
         with open(fx + ".calls", "a") as f:
