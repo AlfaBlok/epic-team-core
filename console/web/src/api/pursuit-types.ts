@@ -291,6 +291,8 @@ export interface ScorecardNode {
   owner?: string;
   /** his sidebar group (docs/pursuits.json `group`): the sidebar folds his objectives by it. */
   group?: ObjectiveGroup;
+  /** the apps whose sidebar lists it (docs/pursuits.json `apps`): the social skin lists the ones marked "social". */
+  apps?: string[];
   /** the idle mark: below green with no worker, no ask, no card. */
   idle?: { idle: boolean; reason: string };
   /** its open tickets that hang under no key result: the page lists them under the key results. */

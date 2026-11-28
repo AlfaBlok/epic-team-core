@@ -33,6 +33,7 @@ function setup() {
         { id: "team-understand", name: "Team: Get the team to understand me", greenWhen: "x", lines: [line] },
         { id: "social-launch", name: `${socialProduct()}: Launch ${socialProduct()}`, greenWhen: "x", lines: [line] },
         { id: "house", name: "House: Buy a house", greenWhen: "x", lines: [line] },
+        { id: "camper", name: "Cars: Market a camper", greenWhen: "x", lines: [line], apps: ["social"] },
       ],
     }),
   });
@@ -64,10 +65,11 @@ describe("the social world reads only its own product's objectives", () => {
     const cookie = await t.login(SOCIAL);
     const cards = await t.get("/api/scorecards", cookie);
     expect(cards.status).toBe(200);
-    expect(cards.json.nodes?.map((n) => n.name)).toEqual([`${socialProduct()}: Launch ${socialProduct()}`]);
+    // and every objective the config repo gives its app (`apps` holds the world's skin), whatever its product
+    expect(cards.json.nodes?.map((n) => n.name)).toEqual([`${socialProduct()}: Launch ${socialProduct()}`, "Cars: Market a camper"]);
     const ps = await t.get("/api/pursuits", cookie);
     expect(ps.status).toBe(200);
-    expect(ps.json.pursuits?.map((p) => p.name)).toEqual([`${socialProduct()}: Launch ${socialProduct()}`]);
+    expect(ps.json.pursuits?.map((p) => p.name)).toEqual([`${socialProduct()}: Launch ${socialProduct()}`, "Cars: Market a camper"]);
   });
   it("a world of his in another skin reads none of the home world's objectives", async () => {
     const t = setup();

@@ -17,7 +17,7 @@ export const BUY_LABEL = (p: Pick<PlanState, "price">) => `Buy ${p.price.name}, 
 export const BUNDLE_LABEL = (b: { seats: number; eurPerMonth: number }) => `${b.seats} seats, €${b.eurPerMonth.toLocaleString("en-GB")} a month`;
 /** the locked model in one line ("your AI subscription, our console"), wherever the plan shows. */
 export const PLAN_WORDS =
-  "Your AI subscription, our console. Your team runs on your own AI seats, vault, repo and cloud. We host the console for €49 a month, and can run your server too, billed by the minute.";
+  "Your AI subscription, our console. Your team runs on your own AI seats, vault, repo and server. We host the console for €49 a month, one price.";
 /** one plain price per server size (cents a minute, a month at most), never how it was set. */
 /** what Epic Leads says before its payment (same engine, same checkout as EpicTeam). */
 export const LEADS_WORDS = "Your sales team starts once your plan is paid: your first objective is one product and one audience.";
@@ -203,7 +203,7 @@ export function PlanCard({ world }: { world: string | undefined }) {
             {back === "cancelled" && <p className="mt-1 text-sm text-muted-foreground" data-testid="plan-cancelled">The payment was cancelled. Nothing was charged.</p>}
           </div>
           <BundleButtons plan={plan} />
-          <ComputePrices plan={plan} />
+          {/* one price: the owner brings the server, so no server sizes show on the plan */}
         </div>
       )}
     </Card>

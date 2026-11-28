@@ -224,6 +224,8 @@ export interface ScorecardNode {
   owner?: string;
   /** his sidebar group (docs/pursuits.json `group`): central, business, personal or background. */
   group?: string;
+  /** the apps whose sidebar lists it (docs/pursuits.json `apps`). */
+  apps?: string[];
   /** set by the idle watch: below all-green with no worker, no ask and no card: it must move. */
   idle?: { idle: boolean; reason: string; nudgedAt?: string; runId?: string };
   /**
@@ -488,6 +490,7 @@ export function buildScorecards(
       motion: p.motion,
       ...(p.owner ? { owner: p.owner } : {}),
       ...(p.group ? { group: p.group } : {}),
+      ...(p.apps ? { apps: p.apps } : {}),
       spines,
       children,
       ...withTurner(pursuitRows(p, children)),

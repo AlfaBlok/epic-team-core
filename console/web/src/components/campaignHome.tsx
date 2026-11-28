@@ -16,8 +16,19 @@ import { useSnoozes } from "@/lib/snooze";
 import { statusOf } from "@/lib/status";
 import { cn } from "@/lib/utils";
 import { brandOfRepo } from "@/lib/project";
-import { SidebarObjective } from "@/components/goalSets";
+import { SidebarObjective, topObjectives, useGoalSets, useSetInbox } from "@/components/goalSets";
+import { SCORECARDS_PATH, scorecardHref } from "@/lib/scorecards";
 import { SET_NAME } from "@/lib/scorecards";
+import { useSkin } from "@/lib/skin";
+
+/**
+ * the objectives the config repo gives this app (docs/pursuits.json `apps` holds the skin's id), in the owner's order. An app
+ * is a configuration of the engine: its sidebar is the objectives its config names, the same rows and pages as the console
+ * skin. Empty for a workspace whose config names none: it keeps its campaigns.
+ */
+export function appObjectives(nodes: ScorecardNode[] | undefined, app: string): ScorecardNode[] {
+  return topObjectives(nodes).filter((n) => n.kind === "pursuit" && !n.parked && (n.apps ?? []).includes(app));
+}
 
 /**
  * the social skin's Home and the top of its sidebar, built on the console skin's All objectives page (one shared console, L-62).
@@ -107,7 +118,15 @@ export function useCampaignHome() {
     review: (cards ?? []).filter((c) => c.milestoneId === id).length,
   });
   const loading = (ms.loading && !ms.data) || (camps.loading && !camps.data);
-  return { nodes, cardOf: (id: string) => byMs.get(id), countFor, pinned, all, loading, error: ms.error ?? camps.error, read: !!ms.data && !!camps.data };
+  // the config repo's objectives for this app come first: when it names any, they are the list (one entry type, one schema).
+  const sets = useGoalSets();
+  const setInbox = useSetInbox(sets.data);
+  const configured = appObjectives(sets.data?.nodes, useSkin().id);
+  if (configured.length > 0) {
+    return { nodes: configured, cardOf: (_id: string): CampaignCard | undefined => undefined, countFor: setInbox.countFor, pinned: true, all: configured, loading: false, error: undefined, read: true, configured: true };
+  }
+  const setsRead = !!sets.data || !!sets.error;
+  return { nodes, cardOf: (id: string) => byMs.get(id), countFor, pinned, all, loading, error: ms.error ?? camps.error, read: !!ms.data && !!camps.data && setsRead, configured: false };
 }
 
 /** the goal number in a small ring ("2/10"), filled as far as it got; an empty ring with a dash when there is none. */
@@ -134,16 +153,17 @@ export function CampaignRing({ metric, size = 30 }: { metric: Metric | null | un
  * opening its objective page with this app's chapters.
  */
 export function SidebarCampaigns({ onNavigate }: { onNavigate?: () => void }) {
-  const { nodes, countFor, read } = useCampaignHome();
+  const { nodes, countFor, read, configured } = useCampaignHome();
   const { pathname } = useLocation();
   if (!read) return null;
-  const activeId = pathname.startsWith("/milestones/") ? decodeURIComponent(pathname.split("/")[2] ?? "") : undefined;
+  const base = configured ? `/${SCORECARDS_PATH}/` : "/milestones/";
+  const activeId = pathname.startsWith(base) ? decodeURIComponent(pathname.slice(base.length).split(/[/?]/)[0] ?? "") : undefined;
   return (
     <div className="grid min-w-0 grid-cols-1 gap-1" data-testid="sidebar-campaigns">
       {nodes.length > 0 && <div className="px-2.5 pb-0.5 text-xs font-medium text-muted-foreground" data-testid="sidebar-objectives-heading">{SET_NAME.many}</div>}
       {nodes.length > 0 && <ul className="grid min-w-0 gap-1" data-testid="sidebar-objectives">
         {nodes.map((n) => (
-          <SidebarObjective key={n.id} n={n} countFor={countFor} onNavigate={onNavigate} activeId={activeId} href={`/milestones/${n.id}`} inboxHref={`/milestones/${n.id}?tab=waiting`} />
+          <SidebarObjective key={n.id} n={n} countFor={countFor} onNavigate={onNavigate} activeId={activeId} {...(configured ? {} : { href: `/milestones/${n.id}`, inboxHref: `/milestones/${n.id}?tab=waiting` })} />
         ))}
       </ul>}
       <NavLink to="/campaigns/new" onClick={onNavigate} className="flex items-center gap-2 rounded-md px-2.5 py-1.5 text-sm text-muted-foreground hover:bg-accent/60 hover:text-foreground" data-testid="sidebar-add-campaign">
@@ -158,7 +178,8 @@ export function SidebarCampaigns({ onNavigate }: { onNavigate?: () => void }) {
 export function campaignAnswer(nodes: ScorecardNode[], cardOf: (id: string) => CampaignCard | undefined, waits: number): string {
   const numbers = nodes.map((n) => {
     const m = cardOf(n.id)?.goal?.metric;
-    return m ? `${n.name} ${m.now === null ? "?" : m.now} of ${m.target} ${m.label}` : `${n.name} has no number yet`;
+    if (m) return `${n.name} ${m.now === null ? "?" : m.now} of ${m.target} ${m.label}`;
+    return n.total ? `${n.name} ${n.greens} of ${n.total} key results green` : `${n.name} has no number yet`;
   });
   const lead = nodes.length === 1 ? "One objective" : `${nodes.length} objectives`;
   return `${lead}: ${numbers.join(", ")}. ${waits === 0 ? "Nothing waits on you." : `${waits} ${waits === 1 ? "thing waits" : "things wait"} on you.`}`;
@@ -168,7 +189,7 @@ const HOME_TABS = [{ id: "table", label: "Objectives" }] as const;
 
 /** the social skin's Home: the console skin's All objectives page with his campaigns as the objectives. */
 export function CampaignsHome() {
-  const { nodes, cardOf, countFor, pinned, all, loading, error } = useCampaignHome();
+  const { nodes, cardOf, countFor, pinned, all, loading, error, configured } = useCampaignHome();
   const krs = nodes.flatMap(keyResultsOf);
   const waits = nodes.reduce((s, n) => s + countFor(n.id).ask + countFor(n.id).review, 0);
   const others = all.length - nodes.length;
@@ -179,7 +200,11 @@ export function CampaignsHome() {
       <TabStrip tabs={HOME_TABS} tab="table" links={{ inbox: { label: "Inbox", to: `/${INBOX_PATH}`, count: waits } }} label="Home pages" />
       {!loading && <BriefingSlot nodes={nodes} kind="campaign" />}
       {nodes.length > 0 && (
-        <WheelsTable nodes={nodes} countFor={countFor} hrefOf={(n) => `/milestones/${n.id}`} lead={(n) => <CampaignRing metric={cardOf(n.id)?.goal?.metric} size={34} />} />
+        configured ? (
+          <WheelsTable nodes={nodes} countFor={countFor} hrefOf={(n) => scorecardHref(n.id)} />
+        ) : (
+          <WheelsTable nodes={nodes} countFor={countFor} hrefOf={(n) => `/milestones/${n.id}`} lead={(n) => <CampaignRing metric={cardOf(n.id)?.goal?.metric} size={34} />} />
+        )
       )}
       {others > 0 && (
         <p className="text-xs text-muted-foreground" data-testid="campaigns-home-more">

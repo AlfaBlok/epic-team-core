@@ -2161,13 +2161,21 @@ export function createApp(
     return skin === "social" ? socialProduct() : null;
   };
   const isOwnProduct = (product: string | null, name: string | undefined) => !!product && (name ?? "").trim().toLowerCase().startsWith(`${product.toLowerCase()}:`);
+  // an objective the config repo gives the world's app (docs/pursuits.json `apps` holds the world's skin) is its own too:
+  // an app is a configuration, its objectives are the ones its config names, whatever product their name starts with.
+  const worldSkinOf = (w: string | undefined) => (w ? (db.prepare("SELECT skin FROM tenants WHERE id = ?").get(w) as { skin?: string } | undefined)?.skin : undefined);
+  const inOwnWorld = (product: string | null, w: string | undefined, o: { name?: string; apps?: string[] }) => {
+    const skin = worldSkinOf(w);
+    return isOwnProduct(product, o.name) || (!!skin && (o.apps ?? []).includes(skin));
+  };
   api.get("/pursuits", async (c) => {
     const w = connectedWorld();
     if (w) return c.json(withMilestones(await worldPursuits(w).get(), forTenant(db, w)));
     const body = withMilestones(await pursuits.get(), store, pursuitEffort);
     const product = ownProductOf(credentialWorld());
     if (product === undefined) return c.json(body);
-    return c.json({ ...body, pursuits: body.pursuits.filter((p) => isOwnProduct(product, p.name)) });
+    const cw = credentialWorld();
+    return c.json({ ...body, pursuits: body.pursuits.filter((p) => inOwnWorld(product, cw, p)) });
   });
   // goal sets: every pursuit a scorecard, its epics scorecards inside it, each with its queue and the codes its inbox matches.
   const scorecardSpine = createSpineFileReader((name) => resolveRepo(read.reposRoot, name)?.path);
@@ -2241,7 +2249,8 @@ export function createApp(
     const product = ownProductOf(credentialWorld());
     if (product === undefined) return sendPrepared(c, await keptScorecards.get());
     const body = JSON.parse((await keptScorecards.get()).json.toString("utf8")) as ScorecardsBody;
-    return c.json({ ...body, nodes: body.nodes.filter((n) => isOwnProduct(product, n.name)), retired: [] });
+    const cw = credentialWorld();
+    return c.json({ ...body, nodes: body.nodes.filter((n) => inOwnWorld(product, cw, n)), retired: [] });
   });
   // the ticket index, read only (scripts/ticket_index.py builds it from every spine; the Board, Key results
   // and Inbox read their rows from it). ?repo= ?state= ?world= ?id= ?open=1; the home world's only (routeScope).
@@ -4808,7 +4817,9 @@ export function createApp(
         return undefined;
       }
       const want = o.words.toLowerCase();
-      const hits = parseAsks(text).filter((x) => x.code && x.row === o.row && x.question.toLowerCase().includes(want) && !new RegExp(`\\[superseded\\s+${x.code}\\b`).test(text));
+      // an answered line may have lost its `row` (the spine format drops it when the tag is rewritten): its words still
+      // name it, so it counts; without this the console raised the same ask again and held every reply.
+      const hits = parseAsks(text).filter((x) => x.code && (x.row === o.row || (x.row == null && x.state !== "open")) && x.question.toLowerCase().includes(want) && !new RegExp(`\\[superseded\\s+${x.code}\\b`).test(text));
       const a = hits.sort((x, y) => Number(/\d+$/.exec(y.code!)?.[0] ?? 0) - Number(/\d+$/.exec(x.code!)?.[0] ?? 0))[0];
       return a ? { code: a.code!, state: a.state === "open" ? ("open" as const) : ("answered" as const), answer: a.answer ?? undefined } : undefined;
     },

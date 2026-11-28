@@ -22,6 +22,13 @@ export const DEFAULT_OWNER = "Delivery Manager";
 
 export type LineState = "green" | "amber" | "red" | "unknown";
 
+/** `apps` in the file: the app ids (lower-case words) whose sidebar lists the objective; undefined when none. */
+export function appsOf(v: unknown): string[] | undefined {
+  if (!Array.isArray(v)) return undefined;
+  const out = v.filter((x): x is string => typeof x === "string" && /^[a-z][a-z0-9-]*$/.test(x));
+  return out.length ? out : undefined;
+}
+
 export interface PursuitLine {
   label: string;
   state: LineState;
@@ -74,6 +81,8 @@ export interface Pursuit {
   briefing?: boolean;
   /** his sidebar group (central, business, personal, background): the sidebar folds his objectives by it. */
   group?: ObjectiveGroup;
+  /** the apps whose sidebar lists it (docs/pursuits.json `apps`, a skin id such as ["social"]): an app is a configuration (Blueprint chapter). */
+  apps?: string[];
 }
 export interface PursuitGoal {
   now: number;
@@ -179,6 +188,8 @@ interface Declared {
   briefing?: boolean;
   /** `"group"` in the file: the sidebar group it sits in. */
   group?: ObjectiveGroup;
+  /** the apps whose sidebar lists it (docs/pursuits.json `apps`, a skin id such as ["social"]): an app is a configuration (Blueprint chapter). */
+  apps?: string[];
 }
 export interface PursuitKitRef {
   /** Repo-relative folder: kit.json, previews/*.webp; the fonts sit in its parent's fonts/. */
@@ -273,7 +284,7 @@ export function parsePursuits(text: string): PursuitsDoc {
     const pr = str(obj(o.plan).repo);
     const pp = str(obj(o.plan).path);
     const plan = pr && pp && /^[\w./-]+\.md$/.test(pp) && !pp.includes("..") && !pp.startsWith("/") ? { repo: pr, path: pp } : undefined;
-    return [{ id, name, greenWhen, watch, lines, totems, ...(plan ? { plan } : {}), ...(kit ? { kit } : {}), ...(product && /^[\w-]+$/.test(product) ? { product } : {}), parked: o.parked === true, epics, ...(goal ? { goal } : {}), owner: str(o.owner) ?? DEFAULT_OWNER, ...(o.briefing === true ? { briefing: true } : {}), ...(isObjectiveGroup(o.group) ? { group: o.group } : {}) }];
+    return [{ id, name, greenWhen, watch, lines, totems, ...(plan ? { plan } : {}), ...(kit ? { kit } : {}), ...(product && /^[\w-]+$/.test(product) ? { product } : {}), parked: o.parked === true, epics, ...(goal ? { goal } : {}), owner: str(o.owner) ?? DEFAULT_OWNER, ...(o.briefing === true ? { briefing: true } : {}), ...(isObjectiveGroup(o.group) ? { group: o.group } : {}), ...(appsOf(o.apps) ? { apps: appsOf(o.apps) } : {}) }];
   });
   const said = obj(doc.said);
   // retired milestones: each by its repo and spine, as the epics name theirs.
@@ -681,6 +692,7 @@ export async function buildPursuits(
       owner: d.owner,
       ...(d.briefing ? { briefing: true } : {}),
       ...(d.group ? { group: d.group } : {}),
+      ...(d.apps ? { apps: d.apps } : {}),
       rank: ranks.get(d.id) ?? null,
       parked: d.parked,
       effort: effortOf(ranks.get(d.id) ?? null, d.parked, doc.effort),
