@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { api } from "@/api";
-import { mockSocials } from "@/lib/onboarding";
+import { mockRestore, mockSocials } from "@/lib/onboarding";
 import { SocialsPage } from "@/pages/Socials";
 
 // (the owner 24 Nov 06:11Z: "Did they set up their X account ... there needs to be a UX for it"):
@@ -44,5 +44,16 @@ describe("Connect your socials", () => {
     expect(screen.getByTestId("socials-answer").textContent).toContain("X connected");
     expect(screen.getByTestId("socials-x").textContent).toContain("Connected");
     expect(screen.getByTestId("socials-reddit").textContent).toContain("Not in your vault yet");
+  });
+  // what the workspace set up by itself from its Bitwarden, and the step left for the call
+  it("shows what came back from the Bitwarden and what is still to do", async () => {
+    vi.spyOn(api, "getSocials").mockResolvedValue(at("ready", true));
+    vi.spyOn(api, "getRestore").mockResolvedValue(mockRestore("acme"));
+    render(<MemoryRouter><SocialsPage /></MemoryRouter>);
+    await waitFor(() => screen.getByTestId("self-setup-ai"));
+    expect(screen.getByTestId("self-setup").textContent).toContain("Set up from your Bitwarden: 3 back, 1 to do");
+    expect(screen.getByTestId("self-setup-ai").getAttribute("data-state")).toBe("missing");
+    expect(screen.getByTestId("self-setup-socials").textContent).toContain("X is back");
+    expect(screen.getByTestId("self-setup").textContent).toContain("Your onboarding call walks you through what is left.");
   });
 });

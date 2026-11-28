@@ -123,7 +123,7 @@ import type {
   DeskChat,
   ChatAttachment,
   ChatHistory,
-  MessagesView, OnePager, OnePagerKey, CampaignTotems, ProductNote, WorldCounts, Onboarding, Socials } from "./types";
+  MessagesView, OnePager, OnePagerKey, CampaignTotems, ProductNote, WorldCounts, Onboarding, Socials, SelfSetup } from "./types";
 import type { CampaignInput, CampaignList, CampaignPlan, CampaignRepo, CampaignResult, JobInput, JobResult, NamedCampaignInput, NamedCampaignResult, CampaignTemplate, MarketingPlan, MarketingPlanWrite, CampaignBriefings } from "./campaign-types";
 import type { AskRelay, ConsoleMessage, OwnerActivity, OwnerResponse, LaptopFor, LaptopSession, LaptopView, RedLine, SaveKeyResult, SnoozeDays, SnoozeHours, StepTickInput, WaitingItem, InboxSearchResult, SpokenRead } from "./inbox-types";
 
@@ -606,6 +606,10 @@ export interface ApiClient {
   getOnboarding(tenantId: string): Promise<Onboarding>;
   /** Connect your socials: where the customer stands, social by social. */
   getSocials(tenantId: string): Promise<Socials>;
+  /** what the workspace set up by itself from its Bitwarden, and what it still needs. */
+  getRestore(tenantId: string): Promise<SelfSetup>;
+  /** set up again from its Bitwarden now (the owner's login). */
+  runRestore(tenantId: string): Promise<SelfSetup>;
   /** the owner's Bitwarden email (and which Bitwarden): the team makes its helper. */
   startSocials(tenantId: string, body: { email: string; server: "com" | "eu" }): Promise<Socials>;
   /** the owner's note on a Product tab slide, filed to the campaign's spine; returns that slide's notes. */

@@ -5090,6 +5090,20 @@ export function createApp(
   /** an earlier call in this workspace inside the recall window, with words kept: the next one greets as a pick-up. */
   const calledBefore = (w: string) =>
     !!db.prepare("SELECT 1 FROM voice_calls WHERE tenant_id = ? AND transcript IS NOT NULL AND started_at >= ? LIMIT 1").get(w, new Date(Date.now() - RECALL_HOURS * 3_600_000).toISOString());
+  /** what the workspace restored from its Bitwarden by itself and the steps left for the call (hosted world_restore). */
+  const selfSetupOf = (w: string): { restored: string[]; steps: string[] } | undefined => {
+    try {
+      const r = db.prepare("SELECT report FROM world_restore WHERE tenant_id = ?").get(w) as { report?: string } | undefined;
+      if (!r?.report) return undefined;
+      const j = JSON.parse(String(r.report)) as { needs?: { label: string; state: string; detail: string }[]; callSteps?: string[] };
+      return {
+        restored: (j.needs ?? []).filter((n) => n.state === "restored").map((n) => `${n.label}: ${n.detail}`),
+        steps: (j.callSteps ?? []).filter((x) => typeof x === "string"),
+      };
+    } catch {
+      return undefined; // no self-setup table on this console (core alone)
+    }
+  };
   const onboardingVoices = new Map<string, Voice>();
   const onboardingVoice = (w: string): Voice | undefined => {
     const t = teamWorkspace(w);
@@ -5115,7 +5129,7 @@ export function createApp(
       tools: () => ONBOARDING_TOOLS as any,
       desk: { send: (t2, page, crid) => worldDesks.send(w, t2, page, crid), view: () => worldDesks.view(w) },
       quickStatus: noStatus,
-      context: () => onboardingKnows({ workspace: String(teamWorkspace(w)?.name || w), owner: owner(), words: signupWords(w), objectives: workspaceObjectives(w) }),
+      context: () => onboardingKnows({ workspace: String(teamWorkspace(w)?.name || w), owner: owner(), words: signupWords(w), objectives: workspaceObjectives(w), setup: selfSetupOf(w) }),
       walkRule: () => "",
       relay: async (callId, args, seq) => {
         let r: ReturnType<typeof onboardingObjectiveIn>;

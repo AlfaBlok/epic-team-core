@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { api, type Socials, type SocialsRow } from "@/api";
+import { api, type SelfSetup, type Socials, type SocialsRow } from "@/api";
 import { mutate, useQuery } from "@/lib/data";
 import { worldId } from "@/lib/useSocial";
 import { ErrorBox, Loading, PageHeader } from "@/components/common";
@@ -171,6 +171,66 @@ function SocialLine({ s }: { s: SocialsRow }) {
   );
 }
 
+/**
+ * (the owner, 28 Nov: "it's born, and the first thing it does, it initializes itself ... once you have the Bitwarden,
+ * then you should be able to go back to your previous state exactly"): what the workspace set up by itself from its
+ * Bitwarden on its first wake, and the steps still yours (the onboarding call walks you through them).
+ */
+function SelfSetupBox({ world }: { world: string }) {
+  const [n, setN] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const q = useQuery<SelfSetup>(() => api.getRestore(world), [world, n]);
+  const r = q.data?.report;
+  if (q.error || !q.data) return null;
+  const again = async () => {
+    setBusy(true);
+    setErr(null);
+    try {
+      await mutate(() => api.runRestore(world));
+      setN((x) => x + 1);
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <section className="mb-6 rounded-lg border p-4" aria-label="Set up from your Bitwarden" data-testid="self-setup" data-missing={r?.missing ?? -1}>
+      <h2 className="text-base font-semibold">
+        {!r ? "Set up from your Bitwarden" : r.missing ? `Set up from your Bitwarden: ${r.restored} back, ${r.missing} to do` : "Set up from your Bitwarden: all back"}
+      </h2>
+      {!r ? (
+        <p className="mt-1 text-sm text-muted-foreground">Once your Bitwarden is shared, your workspace sets itself up from it within minutes.</p>
+      ) : (
+        <ul className="mt-2 grid gap-1.5">
+          {r.needs.map((x) => (
+            <li key={x.id} className="flex gap-2 text-sm" data-testid={`self-setup-${x.id}`} data-state={x.state}>
+              <span aria-hidden style={{ color: x.state === "restored" ? GREEN : "hsl(var(--destructive))" }}>
+                {x.state === "restored" ? "✓" : "✗"}
+              </span>
+              <span className="min-w-0 [overflow-wrap:anywhere]">
+                <span className="font-medium">{x.label}.</span> {x.detail}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="mt-3 flex flex-wrap items-center gap-3">
+        <Button size="sm" variant="outline" onClick={again} disabled={busy || q.data.working} data-testid="self-setup-again">
+          {busy || q.data.working ? "Setting up…" : "Set up again"}
+        </Button>
+        {r && (
+          <span className="text-xs text-muted-foreground">
+            {r.how === "first wake" ? "Done by itself" : "Done on your press"} {new Date(r.at).toLocaleString()}.{r.missing ? " Your onboarding call walks you through what is left." : ""}
+          </span>
+        )}
+      </div>
+      {err && <p className="mt-2 text-sm text-destructive">{err}</p>}
+    </section>
+  );
+}
+
 export function SocialsPage() {
   const [n, setN] = useState(0);
   const world = useQuery(() => worldId(), []);
@@ -195,6 +255,7 @@ export function SocialsPage() {
           {v.xConnected ? "X connected" : at >= ORDER.indexOf("save") ? "Your vault is shared. Save your X login next." : `Step ${at + 1} of 5: ${STEPS[at].title}`}
         </p>
       </div>
+      {!v.platform && <SelfSetupBox world={world.data} />}
       <Flow v={v} />
       {v.platform ? (
         <p className="mb-6 text-sm text-muted-foreground">This workspace uses your own Bitwarden, set up already. The list below is read from it.</p>

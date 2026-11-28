@@ -101,11 +101,28 @@ export function onboardingInstructions(o: { owner: string; product: string; agai
   ].join("\n");
 }
 
+/**
+ * What the workspace did by itself from its Bitwarden before the call ("it's born, and the first thing it does,
+ * it initializes itself ... one human can guide it through a phone call"): what came back, and the steps still the
+ * human's, which the call walks through one at a time. Read from the hosted self-setup report (world_restore), if any.
+ */
+export function setupKnows(s?: { restored: string[]; steps: string[] }): string[] {
+  if (!s) return [];
+  const out: string[] = [];
+  if (s.restored.length) out.push(`- Their workspace set itself up from their Bitwarden before this call: ${s.restored.map((x) => clip(x, 160)).join(" ")}`);
+  if (s.steps.length)
+    out.push(
+      `- Steps it could not do by itself, for this call (walk them through these one at a time, after their objective or when they ask what is left; never read ids): ${s.steps.map((x, i) => `${i + 1}. ${clip(x, 200)}`).join(" ")}`,
+    );
+  return out;
+}
+
 /** what the onboarding call knows at its start: the workspace, what they typed at sign-up, objectives already written. */
-export function onboardingKnows(o: { workspace: string; owner: string; words?: string; objectives: string[] }): string {
+export function onboardingKnows(o: { workspace: string; owner: string; words?: string; objectives: string[]; setup?: { restored: string[]; steps: string[] } }): string {
   const out = [`# This call's workspace (read only, as of the call's start)`, `- Workspace: ${clip(o.workspace, 80)}, owner ${clip(o.owner, 80)}.`];
   out.push(o.words?.trim() ? `- What they typed at sign-up as their first thing to get done: "${clip(o.words, 400)}". Ask whether to start from that.` : "- They typed nothing at sign-up about what they want done.");
   out.push(o.objectives.length ? `- Objectives already on their Home: ${o.objectives.map((t) => `"${clip(t, 100)}"`).join(", ")}. Their first objective is written: help with what is next, never write a second one unless they ask for it.` : "- No objective on their Home yet: finding and writing their first one is this call's job.");
+  out.push(...setupKnows(o.setup));
   return out.join("\n");
 }
 

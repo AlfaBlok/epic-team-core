@@ -3203,6 +3203,28 @@ export interface Socials {
   working: boolean;
 }
 
+/** what a workspace set up by itself from its own Bitwarden, and what it still needs (GET /tenants/:id/restore). */
+export interface SelfSetupNeed {
+  id: "bitwarden" | "ai" | "socials" | "logins";
+  label: string;
+  state: "restored" | "missing";
+  detail: string;
+}
+export interface SelfSetup {
+  world: string;
+  report: {
+    at: string;
+    firstAt: string;
+    how: "first wake" | "owner";
+    vault: boolean;
+    needs: SelfSetupNeed[];
+    restored: number;
+    missing: number;
+    callSteps: string[];
+  } | null;
+  working: boolean;
+}
+
 export interface Onboarding {
   world: string;
   product?: "social" | "team";

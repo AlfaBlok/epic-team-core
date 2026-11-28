@@ -1,4 +1,4 @@
-import type { Onboarding, OnboardingTick, Socials } from "@/api";
+import type { Onboarding, OnboardingTick, SelfSetup, Socials } from "@/api";
 import { ownerName, socialWorld } from "@/lib/identity";
 
 /**
@@ -51,5 +51,29 @@ export function mockSocials(world = socialWorld()): Socials {
     connected: 1,
     platform: false,
     working: false,
+  };
+}
+
+/** the mock's self-setup, a workspace born and set up from its Bitwarden with one step left for the call. */
+export function mockRestore(world = socialWorld()): SelfSetup {
+  const at = new Date().toISOString();
+  return {
+    world,
+    working: false,
+    report: {
+      at,
+      firstAt: at,
+      how: "first wake",
+      vault: true,
+      restored: 3,
+      missing: 1,
+      callSteps: ["Bring back your AI: on Your AI, sign in each Claude seat again, or save your Anthropic API key in the shared Bitwarden collection."],
+      needs: [
+        { id: "bitwarden", label: "Your Bitwarden", state: "restored", detail: "Open: the team's helper sees 4 items in the collection you shared." },
+        { id: "ai", label: "Your AI", state: "missing", detail: "Claude seat 1 is in your Bitwarden, but Anthropic refused its sign-in: sign it in again." },
+        { id: "socials", label: "Your socials", state: "restored", detail: "X is back: your team signs in from your Bitwarden." },
+        { id: "logins", label: "Your other logins", state: "restored", detail: "Booking system: your team can sign in to these." },
+      ],
+    },
   };
 }

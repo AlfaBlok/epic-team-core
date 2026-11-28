@@ -326,6 +326,8 @@ export const TENANT_SAFE: [string, RegExp][] = [
   // Connect your socials, read from the path world only (its own vault files); start is the owner's (below)
   ["GET", new RegExp(`^/api/tenants/${ID}/socials$`)],
   ["POST", new RegExp(`^/api/tenants/${ID}/socials/start$`)],
+  // set up from your Bitwarden (hosted onboarding/selfSetup.ts): the path world's own report; run it again is the owner's (below)
+  ["GET|POST", new RegExp(`^/api/tenants/${ID}/restore$`)],
   // the performance view (daily KPI series, best post), read from the path world's social repo only (social/kpis.ts worldRepos + socialRepo).
   ["GET", new RegExp(`^/api/tenants/${ID}/social/kpis$`)],
   // the site numbers (daily counts only, no email): the path world's plan decides; a tester's world gets shown: false.
@@ -597,6 +599,7 @@ const OWNER_ONLY: [string, RegExp][] = [
   ["DELETE", new RegExp(`^/api/tenants/${ID}/server$`)],
   ["POST", new RegExp(`^/api/tenants/${ID}/repo/connect$`)], // which repo the workspace's team writes, owner login only
   ["POST", new RegExp(`^/api/tenants/${ID}/socials/start$`)], // the owner's Bitwarden email makes the team's helper, owner login only
+  ["POST", new RegExp(`^/api/tenants/${ID}/restore$`)], // set up again from their Bitwarden opens their vault: the owner's login only
   ["GET", new RegExp(`^/api/tenants/${ID}/github/(start|repos|check)$`)], // the owner's own GitHub: never an agent token
   ["POST", new RegExp(`^/api/tenants/${ID}/github/repo(/new)?$`)],
   ["PUT", new RegExp(`^/api/job-worlds/${ID}$`)], // a coupon turns a world's job servers on (money), owner only
