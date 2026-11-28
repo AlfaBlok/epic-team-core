@@ -89,7 +89,8 @@ else
 fi
 chown -R "$U:$U" "$O/core"   # npm builds as the team user, never as root
 as_team sh -c "cd '$O/core/console/server' && npm ci --no-audit --no-fund --loglevel=error >/dev/null"
-as_team sh -c "cd '$O/core/console/web' && npm ci --no-audit --no-fund --loglevel=error >/dev/null && npm run -s build >/dev/null"
+as_team sh -c "cd '$O/core/console/web' && npm ci --no-audit --no-fund --loglevel=error >/dev/null && VITE_API=real npm run -s build >/tmp/epicteam-web-build.log 2>&1" \
+  || die "the web build failed; see /tmp/epicteam-web-build.log"
 chown -R root:root "$O/core" && chmod -R go-w "$O/core" && chmod 755 "$O/core/dispatcher/"*.py "$O/core/install-wake.sh"
 SHA=$(git -C "$O/core" rev-parse --short HEAD)
 ok "core $SHA built: console server and web"

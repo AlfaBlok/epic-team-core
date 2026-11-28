@@ -147,6 +147,7 @@ export const RELEASE_RULE =
   "it goes live at once (no release hour, no quiet hours: the owner never approved a wait), one deploy at a time, backs up the database, swaps, checks health and rolls back by itself when the health check fails. " +
   "`deploy.sh --rollback --by <run id> --reason <why>` puts the previous release back at once. " +
   "There is no staging step: never park a change for staging or for a later slot, never wait for a promote; say `live <sha>` on the row only after the live revision shows it. " +
+  "Build and test on the team's dev copy, never on production (`hosted/console/scripts/devcopy.sh deploy`: its own data, nothing goes out, TEST workspaces live there; its README section says how); it is no gate before production. " +
   "`--incident <what is broken>` only labels a real incident's release in the log.";
 
 /** the write rule of an assignment with write on: only within its scope. */

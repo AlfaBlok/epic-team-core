@@ -47,7 +47,7 @@ You need a Linux or macOS server with git, Node 22 and Python 3.10 or newer.
 
    ```sh
    cd console/server && npm ci
-   cd ../web && npm ci && npm run build
+   cd ../web && npm ci && VITE_API=real npm run build
    ```
 
 3. Start it:
