@@ -26,7 +26,16 @@ export type Manager = {
   assignment?: string;
   /** its ElevenLabs voice ("if we have eight types of character, we should have eight voices"), matched to its name and face. */
   voice?: string;
+  /**
+   * its voice on a Spanish (or Catalan) call when not the same as `voice` (28 Nov, his call_d70ea6cf:
+   * "te llamas Leo, pero tienes voz de mujer": every Spanish call spoke in one woman's voice, whoever answered).
+   */
+  voiceEs?: string;
 };
+
+/** a manager's voice on a call in this language: its Spanish voice on a Spanish or Catalan call, when it has one. */
+export const voiceOf = (m: Manager | undefined, lang: string = "en"): string | undefined => (m ? (lang !== "en" && m.voiceEs && VOICE_ID_RE.test(m.voiceEs) ? m.voiceEs : m.voice) : undefined);
+const VOICE_ID_RE = /^[A-Za-z0-9]{12,40}$/;
 
 export const MANAGERS_FILE = "docs/personas/managers.json";
 
@@ -60,18 +69,32 @@ const VOICE_ID = /^[A-Za-z0-9]{12,40}$/;
 /** the tag name a manager's voice is asked for with on a switched call: its first name, plain letters (Lucía: Lucia). */
 export const voiceLabel = (name: string) =>
   (name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").split(/[^A-Za-z]+/).find(Boolean) ?? "Manager").replace(/^./, (c) => c.toUpperCase());
-export function readManagerVoice(homeDir: string | undefined): CallVoice | undefined {
+export function readManagerVoice(homeDir: string | undefined, lang: string = "en"): CallVoice | undefined {
   if (!homeDir) return undefined;
   try {
-    const v = (JSON.parse(fs.readFileSync(path.join(homeDir, MANAGERS_FILE), "utf8")) as { managerVoice?: unknown }).managerVoice;
+    const doc = JSON.parse(fs.readFileSync(path.join(homeDir, MANAGERS_FILE), "utf8")) as { managerVoice?: unknown; managerVoiceEs?: unknown };
+    const v = lang !== "en" && typeof doc.managerVoiceEs === "string" && VOICE_ID.test(doc.managerVoiceEs) ? doc.managerVoiceEs : doc.managerVoice;
     return typeof v === "string" && VOICE_ID.test(v) ? { label: "Manager", voice_id: v, description: "an objective's manager with no name of its own" } : undefined;
   } catch {
     return undefined;
   }
 }
-/** every voice a call may switch to on the same line: one per named manager, plus the plain manager's. */
-export function callVoices(all: Manager[], plain?: CallVoice): CallVoice[] {
-  const out = all.filter((m) => m.voice && VOICE_ID.test(m.voice) && m.face).map((m) => ({ label: voiceLabel(m.name), voice_id: m.voice!, description: `${m.name}, ${m.role === "board" ? "the board manager" : "a campaign manager"}` }));
+/**
+ * the voice of a call with no person (the social briefer, the desk line) in this language: `plainVoiceEs` on a Spanish or
+ * Catalan call (his call_bace8f21: "vuelves a hablar con una voz así como de película"), else the agent's own.
+ */
+export function readPlainVoice(homeDir: string | undefined, lang: string = "en"): string | undefined {
+  if (!homeDir || lang === "en") return undefined;
+  try {
+    const v = (JSON.parse(fs.readFileSync(path.join(homeDir, MANAGERS_FILE), "utf8")) as { plainVoiceEs?: unknown }).plainVoiceEs;
+    return typeof v === "string" && VOICE_ID.test(v) ? v : undefined;
+  } catch {
+    return undefined;
+  }
+}
+/** every voice a call may switch to on the same line: one per named manager, plus the plain manager's (in the call's language). */
+export function callVoices(all: Manager[], plain?: CallVoice, lang: string = "en"): CallVoice[] {
+  const out = all.filter((m) => voiceOf(m, lang) && VOICE_ID.test(voiceOf(m, lang)!) && m.face).map((m) => ({ label: voiceLabel(m.name), voice_id: voiceOf(m, lang)!, description: `${m.name}, ${m.role === "board" ? "the board manager" : "a campaign manager"}` }));
   return [...out, ...(plain && !out.some((v) => v.label === plain.label) ? [plain] : [])].filter((v, i, a) => a.findIndex((x) => x.label === v.label) === i);
 }
 /** the voice line a switch answer adds: who speaks now, in whose voice (the tag is never said aloud). */

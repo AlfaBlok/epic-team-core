@@ -69,7 +69,7 @@ export function pickObjective<T extends SwitchCard>(cards: T[], to: string): T |
   return score ? best : undefined;
 }
 
-const isDesk = (to: string) => /^(desk|back|team desk|the desk|home|all|everything)$/i.test(to.trim()) || /\bdesk\b/i.test(to);
+export const isDesk = (to: string) => /^(desk|back|team desk|the desk|home|all|everything)$/i.test(to.trim()) || /\bdesk\b/i.test(to);
 
 /**
  * the switch_to answer: `{ name, result }`. `name` is who is on the line now (the page shows it); `result` goes into the
@@ -84,7 +84,7 @@ export async function switchAnswer(
     const back = o.deskPack ? await o.deskPack().catch(() => "") : "";
     return {
       name: o.home,
-      result: [`SWITCHED: you are the ${o.home} again, over all of ${ownerName()}'s objectives. Say in one line that you are back as the ${o.home}; everything said on this call stays.`, back].filter(Boolean).join("\n\n"),
+      result: [`SWITCHED: you are now the ${o.home}, over all of ${ownerName()}'s objectives, on this same call. Say in one line, in the call's language, who you are now (never that you are "back" unless you were on this call before); everything said on this call stays.`, back].filter(Boolean).join("\n\n"),
     };
   }
   const cards = await o.cards();

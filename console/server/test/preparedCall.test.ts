@@ -20,17 +20,19 @@ const card = (over: Partial<Parameters<typeof objectiveOpening>[0]> = {}) => ({
 });
 
 describe("prepared call openings ", () => {
-  it("an objective's manager opens on the big picture: its line, then what is new; the proposal waits in its rule", () => {
+  it("an objective's manager says who it is, where it stands, and that it leads through the big things", () => {
     const o = objectiveOpening(card());
-    expect(o).toMatch(/^Hi \w+, the Launch Acme manager here\. In one line: 1 of 3 key results green\. What's new since we last spoke\?$/);
+    expect(o).toMatch(/^Hi \w+, the manager of Acme: Launch Acme here\. In one line: 1 of 3 key results green\. I'll lead you through 2 big things, one at a time\. Shall I start with the first\?$/);
     expect(o).not.toContain('"');
-    expect(objectiveRule(card())).toContain("the proposal you hold is: we open work this week on 'Posts a day', since nothing moves it yet.");
+    expect(objectiveRule(card())).toContain("for the first one: we open work this week on 'Posts a day', since nothing moves it yet.");
+    expect(objectiveRule(card())).toContain("2. This week's one step");
   });
 
   it("a ready pitch is the proposal it holds; else his first open question, without codes", () => {
-    expect(objectiveRule(card(), { onboarding: "## The pitch (phase 3)\n1. What we found: x" })).toContain("the proposal you hold is: I walk you through the one-week plan we prepared");
+    expect(objectiveRule(card(), { onboarding: "## The pitch (phase 3)\n1. What we found: x" })).toContain("for the first one: I walk you through the one-week plan we prepared");
+    expect(objectiveRule(card(), { onboarding: "## The pitch (phase 3)\n1. What we found: x", asks: ["Question: Keep the 49 price?"] })).toMatch(/\d\. Waiting on him in his inbox, to ask and settle on this call: Question: Keep the 49 price/);
     const k = card({ keyResults: [{ label: "Testers", state: "red", value: "0", target: "5", tickets: ["E907-S3"] }] });
-    expect(objectiveRule(k, { open: ["Does Sam keep the prices? (card E907-S4)"] })).toContain("the proposal you hold is: we settle one open question first: does Sam keep the prices?");
+    expect(objectiveRule(k, { open: ["Does Sam keep the prices? (card E907-S4)"] })).toContain("for the first one: we settle one open question first: does Sam keep the prices?");
   });
 
   it("a campaign's manager reads its spine's Status and Next action", () => {
@@ -56,12 +58,12 @@ describe("prepared call openings ", () => {
   });
 
   it("a manager with its own name greets by it", () => {
-    expect(objectiveOpening(card(), { person: "Ana" })).toMatch(/^Hi \w+, Ana here, the Launch Acme manager\. In one line/);
+    expect(objectiveOpening(card(), { person: "Ana" })).toMatch(/^Hi \w+, Ana here, the manager of Acme: Launch Acme\. In one line/);
     expect(boardOpening([{ name: "A: B", light: "red" }], "Team desk partner", "Lea")).toMatch(/^Hi \w+, Lea here, your Team desk partner, on the board of your 1 objectives/);
   });
 
   it("the folded objectives are not in the manager's name", () => {
-    expect(objectiveOpening(card({ name: "Hub: Launch Hub (with: Hub: Finish the move, Hub: Get…" }))).toMatch(/^Hi \w+, the Launch Hub manager here\./);
+    expect(objectiveOpening(card({ name: "Hub: Launch Hub (with: Hub: Finish the move, Hub: Get…" }))).toMatch(/^Hi \w+, the manager of Hub: Launch Hub here\./);
   });
 
   it("spoken words: no links, codes or cut words", () => {

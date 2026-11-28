@@ -1,10 +1,10 @@
+import fs from "node:fs";
 import type { Context, Hono } from "hono";
 import { z } from "zod";
 import { notJordi } from "../status/mark.js";
 import { VoiceError, type Voice } from "./voice.js";
 import { homeWorld, ownerName, sites } from "../identity.js";
 import { currentAuth, runWithAuth } from "../auth/identity.js";
-import { teamLink } from "../notify/notice.js";
 
 const usageIn = z.object({ eventId: z.string().min(1).max(120), kind: z.enum(["response", "transcription"]), usage: z.record(z.unknown()) });
 const endIn = z.object({
@@ -31,7 +31,9 @@ const cardIn = z.object({
 });
 /** `lang`: the call's language from the call screen's pick, English when absent. */
 const langIn = z.enum(["en", "es"]).optional();
-const startIn = z.object({ focus: z.object({ section: z.string().trim().min(1).max(120), cards: z.array(cardIn).max(60) }).optional(), lang: langIn });
+/** `resume`: a call that goes on from one just cut (the length cap, a locked phone), with that call's last lines (voice.ts resumeBlock). */
+const resumeIn = z.object({ reason: z.enum(["limit", "away"]), lines: z.array(z.object({ who: z.string().max(10), text: z.string().max(4000) })).max(40) }).optional();
+const startIn = z.object({ focus: z.object({ section: z.string().trim().min(1).max(120), cards: z.array(cardIn).max(60) }).optional(), lang: langIn, resume: resumeIn });
 const toolIn = z.object({ name: z.string().min(1).max(60), args: z.record(z.unknown()).optional() });
 const settingsIn = z.object({
   enabled: z.boolean().optional(),
@@ -54,7 +56,7 @@ const VOICE_WORLD = homeWorld();
  * off switch can be flipped OFF by any caller of this world (an agent that sees something wrong), back on only by the owner.
  * The switch and the model are the platform's, for every world's calls too; `worldVoice` sets a world's own cap.
  */
-export function mountVoice(api: Hono, voice: Voice, o: { world: () => string | undefined; worldVoice?: (world: string) => Voice }) {
+export function mountVoice(api: Hono, voice: Voice, o: { world: () => string | undefined; worldVoice?: (world: string) => Voice; /** a call's kept recording (voice/callAudio.ts), undefined when none. */ audioFile?: (id: string) => string | undefined }) {
   const inWorld = () => (o.world() ?? VOICE_WORLD) === VOICE_WORLD;
   const bad = (c: Context, m: string) => c.json({ error: { code: "validation_error", message: m } }, 400);
 
@@ -73,6 +75,17 @@ export function mountVoice(api: Hono, voice: Voice, o: { world: () => string | u
       if (!inWorld()) return c.json({ error: { code: "world_scope", message: "call transcripts are read on the owner's own console" } }, 403);
       const t = voice.wholeText(c.req.param("id") ?? "");
       return t ? c.text(t) : c.json({ error: { code: "not_found", message: "no such call" } }, 404);
+    }),
+  );
+  // a call's recording, both voices (voice/callAudio.ts keeps it a minute or so after the call): his own console only.
+  api.get(
+    "/voice/calls/:id/audio",
+    guard((c) => {
+      if (!inWorld()) return c.json({ error: { code: "world_scope", message: "call recordings are played on the owner's own console" } }, 403);
+      const f = o.audioFile?.(c.req.param("id") ?? "");
+      if (!f) return c.json({ error: { code: "not_found", message: "no recording kept for this call (yet): it is kept about a minute after the call ends" } }, 404);
+      const buf = fs.readFileSync(f);
+      return new Response(buf, { headers: { "content-type": "audio/mpeg", "content-length": String(buf.length), "content-disposition": `inline; filename="${c.req.param("id")}.mp3"`, "cache-control": "private, max-age=3600" } });
     }),
   );
   api.put(
@@ -151,15 +164,15 @@ export function mountOwnCall(
   // call routes run as the home world, so the call, its record and his words land exactly where they land from his own console.
   if (o.ownWorld) asHomeWorld(api, prefix, o.ownWorld);
   const inWorld = () => (o.world() ?? VOICE_WORLD) === VOICE_WORLD;
-  // the owner: "why so difficult": where it can run, so a page that cannot call links there instead of a dead greyed Call.
-  const elsewhere = o.page ? `${teamLink().replace(/\/$/, "")}${o.page}` : undefined;
+  // never a link to the other app (28 Nov, vn_cc825282: "If I'm in Epic Social, I'm in Epic Social"): where it
+  // cannot run, the state says so and the page shows no Call (the "Call on <the other app>" link is gone).
   api.get(
     `${prefix}/state`,
     // onState: the page opened, so a call may follow (the marketing call warms its live numbers then).
     guard((c) =>
       inWorld()
         ? (o.onState?.(), c.json(call.state()))
-        : c.json({ available: false, enabled: false, reason: `${what} is only on ${ownerName()}'s own console`, ...(elsewhere ? { elsewhere } : {}) }),
+        : c.json({ available: false, enabled: false, reason: `${what} is only on ${ownerName()}'s own console` }),
     ),
   );
   // another world: a 404 (this call is the home world's own, never part of a customer's console).
@@ -281,7 +294,7 @@ function mountCalls(api: Hono, prefix: string, pick: (c: Context) => Voice | Res
     ownerOnly(async (c, voice) => {
       const p = startIn.safeParse((await body(c)) ?? {});
       if (!p.success) return bad(c, "focus is optional: { section, cards: [{ kind, id, title, … }] } (at most 60 cards)");
-      return c.json(await voice.start(p.data.focus, p.data.lang), 201);
+      return c.json(await voice.start(p.data.focus, p.data.lang, p.data.resume), 201);
     }),
   );
   // the call page opened: the next call's link is made now, so his press does not wait on the key (owner only)

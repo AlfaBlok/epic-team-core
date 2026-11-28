@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
-import { BOARD_ENTRY, campaignEntries, DirectoryList, objectiveEntries } from "./PhoneDirectory";
+import { BOARD_ENTRY, campaignEntries, DirectoryList, objectiveEntries, TopCall } from "./PhoneDirectory";
 import type { ScorecardNode } from "@/api/pursuit-types";
 
 // one phone directory lists everyone he can call, the board first, then each objective's or
@@ -36,5 +36,24 @@ describe("the phone directory", () => {
     expect(calls[0].getAttribute("href")).toBe("/chat?call=partner");
     expect(calls[0].getAttribute("aria-label")).toBe("Call the Team desk partner");
     expect(screen.getAllByTestId("directory-title")[1].textContent).toBe("Cars: Market Mi Proximo Descapotable, the long name kept whole");
+  });
+
+  // 28 Nov (vn_cc825282 "If I'm in Epic Social, I'm in Epic Social"; dx_80944520 "why is it that I don't have a call
+  // directory?"): the social product lists its own campaigns, and every line calls inside the app he is in (a path, never a host).
+  it("every line of the the social product directory calls inside the app he is in", () => {
+    const entries = [BOARD_ENTRY, ...campaignEntries([{ id: "ms_a", title: "Social testers" }, { id: "ms_b", title: "Epic launch campaign" }])];
+    expect(entries.map((e) => e.who)).toEqual(["Team desk partner", "Social testers manager", "Epic launch campaign manager"]);
+    for (const e of entries) expect(e.href).toMatch(/^\/[^/]/);
+  });
+
+  it("the phone at the top calls the Team desk partner in the same app", () => {
+    render(
+      <MemoryRouter>
+        <TopCall />
+      </MemoryRouter>,
+    );
+    const a = screen.getByTestId("topbar-call");
+    expect(a.getAttribute("href")).toBe("/chat?call=partner");
+    expect(a.getAttribute("aria-label")).toBe("Call your Team desk partner");
   });
 });

@@ -161,7 +161,8 @@ export const TENANT_SAFE: [string, RegExp][] = [
   // chat; quick status lists only the milestone's world's rows. Rule 3 404s another world's milestone. routeList5.test.ts
   ["GET", new RegExp(`^/api/milestones/${ID}/voice/(state|calls)$`)],
   ["POST", new RegExp(`^/api/milestones/${ID}/voice/calls$`)],
-  ["POST", new RegExp(`^/api/milestones/${ID}/voice/calls/${ID}/(beat|usage|end|ask)$`)],
+  // lookup: switch_to on a call of his own workspace (28 Nov: "Me puedes pasar con el Team Desk"); a customer world's voice has no lookup (404).
+  ["POST", new RegExp(`^/api/milestones/${ID}/voice/calls/${ID}/(beat|usage|end|ask|lookup)$`)],
   ["GET", new RegExp(`^/api/milestones/${ID}/voice/calls/${ID}/(status|ask/${ID})$`)],
   // Hang up the world's call a page does not hold: ends only the Voice's own world's active call (voice.ts endActive).
   ["POST", new RegExp(`^/api/(milestones/${ID}/voice|tenants/${ID}/desk/voice)/active/end$`)],
@@ -178,7 +179,7 @@ export const TENANT_SAFE: [string, RegExp][] = [
   ["POST", /^\/api\/voice\/speak$/],
   ["GET", new RegExp(`^/api/tenants/${ID}/desk/voice/(state|calls)$`)],
   ["POST", new RegExp(`^/api/tenants/${ID}/desk/voice/calls$`)],
-  ["POST", new RegExp(`^/api/tenants/${ID}/desk/voice/calls/${ID}/(beat|usage|end|ask)$`)],
+  ["POST", new RegExp(`^/api/tenants/${ID}/desk/voice/calls/${ID}/(beat|usage|end|ask|lookup)$`)],
   ["GET", new RegExp(`^/api/tenants/${ID}/desk/voice/calls/${ID}/(status|ask/${ID})$`)],
   // a new workspace's onboarding call (voice/routes.ts mountOnboardingVoice): one Voice per path world, which must
   // be the caller's (the request-scoped store's getTenant, another world a 404); every call route is its owner's own
@@ -195,6 +196,13 @@ export const TENANT_SAFE: [string, RegExp][] = [
   ["POST", /^\/api\/voice\/marketing\/(calls|calls\/warm|active\/end)$/],
   ["POST", new RegExp(`^/api/voice/marketing/calls/${ID}/(${CALL_POSTS})$`)],
   ["GET", new RegExp(`^/api/voice/marketing/calls/${ID}/(status|ask/${ID})$`)],
+  // the Team desk partner's Call (voice/routes.ts mountCoachVoice "/voice/coach"), the briefer's rule (28 Nov,
+  // vn_cc825282 "If I call the Epic Social guy, I call him from Epic Social"): off these lists his the social product login met
+  // 403 world_scope, so the social product had no Partner and no phone directory.
+  ["GET", /^\/api\/voice\/coach\/(state|calls)$/],
+  ["POST", /^\/api\/voice\/coach\/(calls|calls\/warm|active\/end)$/],
+  ["POST", new RegExp(`^/api/voice/coach/calls/${ID}/(${CALL_POSTS})$`)],
+  ["GET", new RegExp(`^/api/voice/coach/calls/${ID}/(status|ask/${ID})$`)],
   // an objective's own Call (voice/routes.ts mountObjectiveVoice), the briefer's rule: ownerOnly, home world only.
   ["GET", new RegExp(`^/api/objectives/${ID}/voice/(state|calls)$`)],
   ["POST", new RegExp(`^/api/objectives/${ID}/voice/(calls|calls/warm|active/end)$`)],
@@ -494,6 +502,13 @@ export const DOOR_SAFE: [string, RegExp][] = [
   ["POST", /^\/api\/voice\/marketing\/(calls|calls\/warm|active\/end)$/],
   ["POST", new RegExp(`^/api/voice/marketing/calls/${ID}/(${CALL_POSTS})$`)],
   ["GET", new RegExp(`^/api/voice/marketing/calls/${ID}/(status|ask/${ID})$`)],
+  // the Team desk partner's Call (voice/routes.ts mountCoachVoice "/voice/coach"), the briefer's rule (28 Nov,
+  // vn_cc825282 "If I call the Epic Social guy, I call him from Epic Social"): off these lists his the social product login met
+  // 403 world_scope, so the social product had no Partner and no phone directory.
+  ["GET", /^\/api\/voice\/coach\/(state|calls)$/],
+  ["POST", /^\/api\/voice\/coach\/(calls|calls\/warm|active\/end)$/],
+  ["POST", new RegExp(`^/api/voice/coach/calls/${ID}/(${CALL_POSTS})$`)],
+  ["GET", new RegExp(`^/api/voice/coach/calls/${ID}/(status|ask/${ID})$`)],
   // an objective's own Call (voice/routes.ts mountObjectiveVoice), the briefer's rule: ownerOnly, home world only.
   ["GET", new RegExp(`^/api/objectives/${ID}/voice/(state|calls)$`)],
   ["POST", new RegExp(`^/api/objectives/${ID}/voice/(calls|calls/warm|active/end)$`)],
@@ -672,6 +687,13 @@ const OWN_DATA_WORLD_CALLS: [string, RegExp][] = [
   ["POST", /^\/api\/voice\/marketing\/(calls|calls\/warm|active\/end)$/],
   ["POST", new RegExp(`^/api/voice/marketing/calls/${ID}/(${CALL_POSTS})$`)],
   ["GET", new RegExp(`^/api/voice/marketing/calls/${ID}/(status|ask/${ID})$`)],
+  // the Team desk partner's Call (voice/routes.ts mountCoachVoice "/voice/coach"), the briefer's rule (28 Nov,
+  // vn_cc825282 "If I call the Epic Social guy, I call him from Epic Social"): off these lists his the social product login met
+  // 403 world_scope, so the social product had no Partner and no phone directory.
+  ["GET", /^\/api\/voice\/coach\/(state|calls)$/],
+  ["POST", /^\/api\/voice\/coach\/(calls|calls\/warm|active\/end)$/],
+  ["POST", new RegExp(`^/api/voice/coach/calls/${ID}/(${CALL_POSTS})$`)],
+  ["GET", new RegExp(`^/api/voice/coach/calls/${ID}/(status|ask/${ID})$`)],
   // an objective's own Call (voice/routes.ts mountObjectiveVoice), the briefer's rule: ownerOnly, home world only.
   ["GET", new RegExp(`^/api/objectives/${ID}/voice/(state|calls)$`)],
   ["POST", new RegExp(`^/api/objectives/${ID}/voice/(calls|calls/warm|active/end)$`)],

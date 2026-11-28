@@ -118,7 +118,8 @@ export interface CallHands {
 }
 
 export interface VoiceApi {
-  start(focus?: { section: string; cards: Record<string, unknown>[] }): Promise<StartAnswer>;
+  /** `resume`: this call goes on from one just cut (the length cap, a locked phone), with its last lines (the console picks up that topic). */
+  start(focus?: { section: string; cards: Record<string, unknown>[] }, resume?: CallResume): Promise<StartAnswer>;
   beat(id: string): Promise<{ call: CallInfo; monthUsd: number; stop?: string }>;
   usage(id: string, ev: { eventId: string; kind: "response" | "transcription"; usage: unknown }): Promise<{ call: CallInfo; monthUsd: number; stop?: string }>;
   end(id: string, body: { reason: string; transcript: Line[] }, beacon?: boolean): Promise<unknown>;
@@ -162,7 +163,14 @@ export const RESUME_GREETING = "Sorry, we got cut off when your phone locked. I'
  * 20 minutes, mid-answer, by the line's own length cap. A call he is still talking on now goes on as a new call just before
  * the cap (the console's call memory gives the voice the talk so far), opening with this line; a quiet call ends as before.
  */
-export const LIMIT_GREETING = "We reached the twenty-minute mark, so I reconnected the line. I still have everything we said. Go on.";
+/** the call just cut that a new call goes on from (server voice.ts resumeBlock): why, and its last lines. */
+export type CallResume = { reason: "limit" | "away"; lines: { who: string; text: string }[] };
+/** the last lines of the call just cut, for the next call to pick up its exact topic (his call_57ef3a95: a summary instead). */
+export const resumeLines = (lines: { who: string; text: string }[]) => lines.filter((l) => (l.who === "owner" || l.who === "voice") && l.text.trim()).slice(-16).map((l) => ({ who: l.who, text: l.text.slice(0, 1200) }));
+export const LIMIT_GREETING = "The call reached its length limit, so I reconnected the line. I still have everything we said. Go on.";
+/** the same reconnect lines on a Spanish call (his calls are mostly Spanish; call_57ef3a95 heard the English one). */
+export const LIMIT_GREETING_ES = "La llamada ha llegado a su límite de tiempo y he vuelto a conectar. Sigo teniendo todo lo que hemos hablado. Sigue.";
+export const RESUME_GREETING_ES = "Perdona, se ha cortado al bloquearse el teléfono. Ya estoy. ¿Por dónde íbamos?";
 /** the line rolls over this long before the call's length cap (the agent's own cap counts from a moment earlier). */
 export const ROLLOVER_EARLY_S = 15;
 /** the call rolls over only if he spoke within this long; otherwise the cap ends it. */
@@ -432,7 +440,7 @@ export class CallEngine {
     return this.start({ focused: true });
   }
 
-  async start(o: { notice?: string; resumed?: boolean; focused?: boolean; greeting?: string } = {}): Promise<void> {
+  async start(o: { notice?: string; resumed?: boolean; focused?: boolean; greeting?: string; resume?: CallResume } = {}): Promise<void> {
     if (this.v.phase === "starting" || this.v.phase === "connecting" || this.v.phase === "live") return;
     if (!o.focused && !o.resumed) this.focus = undefined;
     this.set({ onCard: undefined });
@@ -443,13 +451,15 @@ export class CallEngine {
       this.mic = await this.media.microphone();
       this.watchMic(this.mic);
       await this.endUnended();
-      const s = this.focus ? await this.api.start({ section: this.focus.section, cards: this.focus.cards }) : await this.api.start();
+      const s = this.focus ? await this.api.start({ section: this.focus.section, cards: this.focus.cards }, o.resume) : await this.api.start(undefined, o.resume);
       this.limits = s.limits;
       this.warned = false;
       this.timeLine = undefined;
       this.lang = getCallLang();
       this.turnDetection = s.turnDetection ?? NORMAL_TURN;
-      this.greeting = o.greeting ?? (o.resumed ? RESUME_GREETING : s.greeting?.trim() || undefined);
+      const es = this.lang === "es";
+      const resumeLine = o.resume?.reason === "limit" ? (es ? LIMIT_GREETING_ES : LIMIT_GREETING) : es ? RESUME_GREETING_ES : RESUME_GREETING;
+      this.greeting = o.resume ? resumeLine : (o.greeting ?? (o.resumed ? RESUME_GREETING : s.greeting?.trim() || undefined));
       this.set({ callId: s.call.id, phase: "connecting" });
       if (s.provider === "elevenlabs" && s.signedUrl) return await this.startEleven(s);
       const pc = (this.pc = this.media.peer());
@@ -1338,8 +1348,9 @@ export class CallEngine {
     const max = this.limits.callMaxMin;
     try {
       this.line("tool", `${max}-minute mark: the call goes on as a new call`);
+      const last = resumeLines(this.v.lines);
       await this.hangup("call_limit");
-      await this.start({ resumed: true, focused: !!this.focus, greeting: LIMIT_GREETING, notice: `The call reached ${max} minutes at ${hhmm(this.clock.now())}, so it went on as a new call. Nothing was lost: the voice remembers the talk.` });
+      await this.start({ resumed: true, focused: !!this.focus, greeting: LIMIT_GREETING, resume: { reason: "limit", lines: last }, notice: `The call reached ${max} minutes at ${hhmm(this.clock.now())}, so it went on as a new call. Nothing was lost: the voice remembers the talk.` });
     } finally {
       this.rolling = false;
     }
@@ -1479,7 +1490,7 @@ export class CallEngine {
       this.set({ notice: `${what} at ${hhmm(d.at)}. That was a while ago, so it did not reconnect: press Call to talk again.` });
       return;
     }
-    await this.start({ resumed: true, notice: `${what}. We lost you for ${lostFor(now - d.since)}. Reconnected at ${hhmm(now)}; the desk remembers the call.` });
+    await this.start({ resumed: true, resume: { reason: "away", lines: resumeLines(this.v.lines) }, notice: `${what}. We lost you for ${lostFor(now - d.since)}. Reconnected at ${hhmm(now)}; the desk remembers the call.` });
   }
 
   /** The microphone went mute or ended under a live call (an iPhone while locked): take it again and send the new track. */

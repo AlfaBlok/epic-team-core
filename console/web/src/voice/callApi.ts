@@ -50,13 +50,13 @@ export function fetchVoiceApi(f: typeof fetch = (...a) => fetch(...a), base = "/
     return j as T;
   };
   return {
-    start: async (focus) => {
+    start: async (focus, resume) => {
       // Bitwarden slow to give the call's key (key_wait), or the console restarting mid-start (a proxy 502/503/504
       // with no console answer, a dropped connection): the page stays on "Connecting…" and starts again. No call row is made
       // before the key is in hand, so a start again never makes two calls.
       for (let i = 0; ; i++) {
         try {
-          return await call("POST", "/calls", { ...(focus ? { focus } : {}), lang: getCallLang() });
+          return await call("POST", "/calls", { ...(focus ? { focus } : {}), lang: getCallLang(), ...(resume ? { resume } : {}) });
         } catch (e) {
           if (!startAgain(e)) throw e;
           if (i >= START_AGAIN_MS.length) throw (e as { code?: string }).code === "key_wait" ? new Error(KEY_LATE_TEXT) : e;

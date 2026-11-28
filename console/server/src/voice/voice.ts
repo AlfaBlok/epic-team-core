@@ -31,8 +31,9 @@ export const KEY_TTL_S = 60;
 export const MONTH_CAP_USD = 25;
 /** a world's own calls (its campaign chats) have their own month budget, this much unless the platform sets one. */
 export const WORLD_MONTH_CAP_USD = 5;
-export const CALL_MAX_MIN = 20;
-export const CALL_WARN_MIN = 18;
+/** 28 Nov (his call_d70ea6cf cut at 20 minutes mid-thread): 45 minutes, the time left said at 43. */
+export const CALL_MAX_MIN = 45;
+export const CALL_WARN_MIN = 43;
 /**
  * the call's length and when the voice says the time left. A TEST console may shorten both
  * (CONSOLE_CALL_MAX_MIN, CONSOLE_CALL_WARN_MIN, minutes, decimals allowed, never longer than the default) to hear the
@@ -98,6 +99,8 @@ export const callWholeNote = () =>
 export const wholeCallRequestId = (callId: string) => `voice-transcript-whole-${callId}`;
 /** where the whole transcript of a call reads on the console (the post links it). */
 export const callTranscriptUrl = (callId: string) => `${teamLink().replace(/\/+$/, "")}/api/voice/calls/${callId}/transcript`;
+/** where a call's recording plays on the console (voice/callAudio.ts keeps it). */
+export const callAudioUrl = (callId: string) => `${teamLink().replace(/\/+$/, "")}/api/voice/calls/${callId}/audio`;
 
 export type CallLine = { who: string; text: string; feedback?: string };
 /** One note a call passed on live with its relay tool (his words, short), kept on the call (voice_calls.relays). */
@@ -147,7 +150,7 @@ export function wholeCallText(db: DB, c: { id: string; startedAt: string; second
   ];
   const relayed = parts.length ? parts.join(" ") : "Nothing reached a desk live during this call: no call question, no note passed on.";
   const ended = c.endReason && !["hangup", "bye"].includes(c.endReason) ? ` · ended: ${c.endReason}` : "";
-  const head = [`${CALL_TRANSCRIPT_HEAD} · ${when} · ${dur} · ${usd(c.costUsd)} (${c.model})${ended} · ${c.id}`, `${callWholeNote()} ${relayed}`, `Whole transcript: ${callTranscriptUrl(c.id)}`];
+  const head = [`${CALL_TRANSCRIPT_HEAD} · ${when} · ${dur} · ${usd(c.costUsd)} (${c.model})${ended} · ${c.id}`, `${callWholeNote()} ${relayed}`, `Whole transcript: ${callTranscriptUrl(c.id)}`, ...(c.model === ELEVEN_MODEL_LABEL ? [`Recording, both voices (kept a minute or so after the call): ${callAudioUrl(c.id)}`] : [])];
   // the desk's message size (TRANSCRIPT_MAX, 30,000): a longer call keeps every one of his lines and cuts the voice's first.
   const MAX = 29_000;
   let out = [...head, "", ...(body.length ? body : ["(nothing was said)"])].join("\n");
@@ -441,6 +444,22 @@ export interface VoiceCall {
   afterCheck?: CallCheck;
 }
 
+/** the reconnect line of a call that goes on from a cut one, in the call's language (the page says the same). */
+export const RESUME_EN = { limit: "The call reached its length limit, so I reconnected the line. I still have everything we said. Go on.", away: "Sorry, we got cut off when your phone locked. I'm back. Where were we?" } as const;
+export const RESUME_ES = { limit: "La llamada ha llegado a su límite de tiempo y he vuelto a conectar. Sigo teniendo todo lo que hemos hablado. Sigue.", away: "Perdona, se ha cortado al bloquearse el teléfono. Ya estoy. ¿Por dónde íbamos?" } as const;
+/** the call just cut that a new call goes on from: why it was cut and its last lines (owner / voice), newest last. */
+export type CallResume = { reason: "limit" | "away"; lines: { who: string; text: string }[] };
+/** the rule a call that goes on from a cut one reads first and last: the exact topic, no summary, no new opening. */
+export function resumeBlock(r: CallResume): string {
+  const lines = r.lines.slice(-16).map((l) => `${l.who === "owner" ? ownerName() : l.who === "voice" ? "You" : "(call)"}: ${l.text.replace(/\s+/g, " ").slice(0, 400)}`);
+  return [
+    `# This call goes on from the one just cut (${r.reason === "limit" ? "its length cap" : "his phone locked or the line dropped"})`,
+    `The line was reconnected in the middle of the talk. The reconnect line already told him so. Pick up exactly where the call was: the topic of the last lines below, his last point or your last question. No greeting, no summary of where we stand, no new proposal, no "what's new": the next thing you say continues that topic. If his last words were cut, ask him in one short line to finish his point.`,
+    "The last lines of that call, newest last:",
+    ...(lines.length ? lines : ["(none reached the page: ask him in one short line where he wants to pick up)"]),
+  ].join("\n");
+}
+
 /** What the browser needs to open the call: the 1-minute key and the limits the page enforces. */
 export interface CallStart {
   call: VoiceCall;
@@ -584,8 +603,10 @@ export interface VoiceDeps {
   /** the coach's relay_to_desk: his words to the Team desk or the social desk (POST …/calls/:cid/relay). */
   /** `n`: this note's number on the call, kept in the call's row (a restart mid-call never gives two notes one request id). */
   relay?: (callId: string, args: Record<string, unknown>, n: number) => Promise<Record<string, unknown>>;
-  /** the ElevenLabs voice of who answers this call (each manager its own voice); none: the agent's own. English only. */
-  speakerVoice?: () => string | undefined;
+  /** the ElevenLabs voice of who answers this call in the call's language (each manager its own voice); none: the agent's own. */
+  speakerVoice?: (lang: CallLang) => string | undefined;
+  /** who answers, in Spanish, for a Spanish greeting with no known form ("tu partner de the social product"): the first line always says who. */
+  whoEs?: () => string | undefined;
   /** the briefer's read-only lookups during a call: exact rows from one source, as text (POST …/calls/:cid/lookup). */
   lookup?: (callId: string, name: string, args: Record<string, unknown>) => Promise<string>;
   /**
@@ -999,7 +1020,12 @@ export function createVoice(d: VoiceDeps) {
   }
 
   /** `lang`: the language he picked on the call screen: Spanish runs on the Spanish agent and voice. */
-  async function start(focus?: InboxFocus, lang: CallLang = "en"): Promise<CallStart> {
+  /**
+   * `resume`: this call goes on from one that was just cut (the length cap, a locked phone): the last lines of that call.
+   * It opens with the page's reconnect line, skips the prepared opening and picks up the exact topic (his call_57ef3a95
+   * after the 20-minute cut went back to a general summary instead of the EpicTeam price he was on).
+   */
+  async function start(focus?: InboxFocus, lang: CallLang = "en", resume?: CallResume): Promise<CallStart> {
     closeStale();
     const no = refusal();
     if (no) throw new VoiceError(409, no.code, no.message);
@@ -1020,7 +1046,7 @@ export function createVoice(d: VoiceDeps) {
       d.context ? inTime("context", d.context, "", d.contextWaitMs) : "",
       d.objectiveCards ? inTime("objective cards", d.objectiveCards, [] as ObjectiveCard[]) : ([] as ObjectiveCard[]),
       d.earlier ? inTime("earlier asks", () => d.earlier!(world), "") : "",
-      d.opening && !focus ? inTime("opening", async () => (await d.opening!()) ?? "", "", d.contextWaitMs) : "",
+      d.opening && !focus && !resume ? inTime("opening", async () => (await d.opening!()) ?? "", "", d.contextWaitMs) : "",
     ]);
     ctxMs = Date.now() - t0;
     // a call whose inbox could not be read in time starts as before (no inbox, no walk tools).
@@ -1028,14 +1054,14 @@ export function createVoice(d: VoiceDeps) {
     const pack = focus && walkCards ? focusPack({ section: focus.section, cards: walkCards }, objectives) : walkCards ? inboxPack(walkCards, objectives) : "";
     // a call that holds his objectives walks them one by one too (the briefing), on the whole-inbox call and a section's.
     const briefing = objectiveCards.length ? (d.walkRule ?? briefingRule)(objectiveCards.length) : "";
-    const instructionsEn = withGreeting((d.instructions ?? voiceInstructions)(), opening) + `\n${CALL_FLOW_RULE}\n${(d.roster ?? teamRoster)()}` + (pack ? `\n\n${pack}` : "") + (briefing ? `\n\n${briefing}` : "") + (context ? `\n\n${context}` : "") + (brief ? `\n\n${brief}` : "") + (earlier ? `\n\n${earlier}` : "") + (recall ? `\n\n${recall}` : "");
+    const instructionsEn = (resume ? `${resumeBlock(resume)}\n\n` : "") + withGreeting((d.instructions ?? voiceInstructions)(), opening) + `\n${CALL_FLOW_RULE}\n${(d.roster ?? teamRoster)()}` + (pack ? `\n\n${pack}` : "") + (briefing ? `\n\n${briefing}` : "") + (context ? `\n\n${context}` : "") + (brief ? `\n\n${brief}` : "") + (earlier ? `\n\n${earlier}` : "") + (recall ? `\n\n${recall}` : "") + (resume ? `\n\n${resumeBlock(resume)}` : "");
     const tools = d.tools?.() ?? VOICE_TOOLS;
     // the voice presses his button on every card it walks, the whole inbox's as a section's.
     const walkTools = [...(walkCards ? [...INBOX_TOOLS, PRESS_TOOL] : []), ...(objectiveCards.length && !d.walkRule ? OBJECTIVE_TOOLS : [])];
     const greetingEn = focus && walkCards ? focusGreeting({ section: focus.section, cards: walkCards }) : greetingOf(instructionsEn);
     // a Spanish call: its greeting in Spanish, its prompt led by the Spanish rule (the same facts and tools below it)
-    const greeting = lang === "es" ? spanishGreeting(greetingEn) : greetingEn;
-    const instructions = lang === "es" ? spanishInstructions(instructionsEn, greetingEn, greeting!) : instructionsEn;
+    const greeting = resume ? (lang === "es" ? RESUME_ES[resume.reason] : RESUME_EN[resume.reason]) : lang === "es" ? spanishGreeting(greetingEn, d.whoEs?.()) : greetingEn;
+    const instructions = lang === "es" ? spanishInstructions(instructionsEn, greetingEn, greeting!) : resume && greetingEn ? instructionsEn.split(`"${greetingEn}"`).join(`"${greeting}"`) : instructionsEn;
     const cfg = sessionConfig(mdl, instructions, [...tools, ...walkTools] as unknown as typeof VOICE_TOOLS, historyTokens());
     if (provider() === "elevenlabs" && d.eleven) {
       // ElevenLabs Agents on the grant: a signed link for one call, the same instructions and greeting per call.
@@ -1048,7 +1074,7 @@ export function createVoice(d: VoiceDeps) {
       if (objectiveCards.length) db.prepare("UPDATE voice_calls SET objectives = ? WHERE id = ?").run(JSON.stringify(objectiveCards), id);
       // each step's time in the log, so a slow start names its part (key and link, or the context read)
       console.log(`[voice] ${id} starts on ElevenLabs Agents (${link.agentId}${lang === "es" ? ", Spanish" : ""}) in ${Date.now() - t0} ms: link ${(link as { warm?: boolean }).warm ? "made when the page opened" : `${linkMs ?? "?"} ms`}, context ${ctxMs} ms`);
-      return { call: must(id), clientSecret: "", expiresAt: Math.floor(now() / 1000) + 15 * 60, model: ELEVEN_MODEL_LABEL, limits: limits(), turnDetection: cfg.session.audio.input.turn_detection, ...(greeting ? { greeting } : {}), provider: "elevenlabs", signedUrl: link.signedUrl, agentId: link.agentId, instructions, ...(lang === "en" && d.speakerVoice?.() ? { voiceId: d.speakerVoice() } : {}) };
+      return { call: must(id), clientSecret: "", expiresAt: Math.floor(now() / 1000) + 15 * 60, model: ELEVEN_MODEL_LABEL, limits: limits(), turnDetection: cfg.session.audio.input.turn_detection, ...(greeting ? { greeting } : {}), provider: "elevenlabs", signedUrl: link.signedUrl, agentId: link.agentId, instructions, ...(d.speakerVoice?.(lang) ? { voiceId: d.speakerVoice(lang) } : {}) };
     }
     const key = await d.mint(cfg);
     const id = `call_${crypto.randomBytes(4).toString("hex")}`;

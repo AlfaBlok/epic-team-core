@@ -70,19 +70,57 @@ export function objectiveProposal(c: LevelCard, o: { onboarding?: string; open?:
 /** a spoken sentence's end: a question keeps its mark, anything else gets a full stop. */
 const end = (s: string) => (/[?.!]$/.test(s) ? s : `${s}.`);
 
-/**
- * an objective manager's first words: who, where it stands in one line, then the big-picture question (his
- * call_2332dcc1: "you went a little bit too quickly into specifics ... you are more about the bigger picture ... let me
- * talk"). Our proposal waits in the call's rule (OBJECTIVE_PREPARED_RULE) until he has said what is on his mind.
- */
-export function objectiveOpening(c: LevelCard, o: { onboarding?: string; open?: string[]; person?: string } = {}): string {
-  const who = o.person ? `${sayable(o.person)} here, the ${levelName(c.name)}` : `the ${levelName(c.name)} here`;
-  return `Hi ${ownerName()}, ${who}. In one line: ${cut(c.krs, 60)}. What's new since we last spoke?`;
+/** what this objective's manager has ready for him today: the research and the one-week pitch, when written. */
+export function readyFor(onboarding?: string): "research and pitch" | "research" | "pitch" | undefined {
+  const research = !!onboarding && /^## Research\b/m.test(onboarding) && /\S/.test((onboarding.split(/^## Research\b[^\n]*\n/m)[1] ?? "").split(/^## /m)[0] ?? "");
+  const pitch = pitchReady(onboarding);
+  return research && pitch ? "research and pitch" : research ? "research" : pitch ? "pitch" : undefined;
 }
-/** the objective call's prepared rule: the proposal it holds back, and never re-asking what his answers settle. */
-export const objectiveRule = (c: LevelCard, o: { onboarding?: string; open?: string[] } = {}) =>
+const READY_WORDS = { "research and pitch": "the research and the one-week pitch", research: "the research", pitch: "the one-week pitch" } as const;
+const FIRST_WORDS = { "research and pitch": "the research", research: "the research", pitch: "the pitch" } as const;
+
+/**
+ * The big things this objective's manager leads him through today, in order, at most five (his call_d70ea6cf, 28 Nov
+ * 16:34Z: "sigo siendo un poco yo que te oriento a ti ... hay como cinco grandes cosas que tienes que hablar conmigo y que me
+ * lleves"; and "me deberías ofrecer tú ... 'Hoy tengo disponible el resultado del research'"): what is ready for him
+ * first, then what waits on him in his inbox (asked and answered on the call), the red key results nothing moves, his
+ * open questions, what is still open in the brief.
+ */
+export function managerAgenda(c: LevelCard, o: { onboarding?: string; open?: string[]; asks?: string[] } = {}): string[] {
+  const out: string[] = [];
+  const r = readyFor(o.onboarding);
+  if (r === "research and pitch" || r === "research") out.push("The research, ready for him: who the rivals are, what they sell and what they charge, and where our gap is");
+  if (r === "research and pitch" || r === "pitch") out.push("The one-week pitch, ready for him: walk it slide by slide, one sentence each, and get his yes, no or change");
+  for (const a of (o.asks ?? []).slice(0, 2)) out.push(`Waiting on him in his inbox, to ask and settle on this call: ${cut(a, 200)}`);
+  const idle = c.keyResults.filter((k) => k.state !== "green" && !k.tickets?.length).slice(0, 2);
+  for (const k of idle) out.push(`The key result '${cut(k.label, 120)}'${k.value ? `, now ${cut(k.value, 40)}${k.target ? ` against ${cut(k.target, 40)}` : ""}` : ""}: nothing moves it yet; propose the step that would`);
+  for (const q of (o.open ?? []).map((x) => cut(x, 160)).filter((x) => x.length > 8).slice(0, 2)) out.push(`An open question on it: ${q}`);
+  const b = briefOpen(o.onboarding);
+  if (b) out.push(`Still open in the brief: ${cut(b, 160)}`);
+  if (out.length < 5) out.push("This week's one step that turns the next key result green");
+  return [...new Set(out)].slice(0, 5);
+}
+
+/**
+ * an objective manager's first words: who and whose manager (his call_f00697ec asked "¿quién eres tú?" twice), what is
+ * ready for him today, and that it leads him through the big things, one at a time (his call_d70ea6cf, which replaces the
+ * 14:09Z "what's new since we last spoke" opening of call_2332dcc1: the newest word wins).
+ */
+export function objectiveOpening(c: LevelCard, o: { onboarding?: string; open?: string[]; person?: string; asks?: string[] } = {}): string {
+  const full = sayable(c.name.replace(/\s*\(with:.*$/, ""));
+  const who = o.person ? `${sayable(o.person)} here, the manager of ${full}` : `the manager of ${full} here`;
+  const r = readyFor(o.onboarding);
+  const n = managerAgenda(c, o).length;
+  const stand = r ? `Ready for you today: ${READY_WORDS[r]}.` : `In one line: ${cut(c.krs, 60)}.`;
+  return `Hi ${ownerName()}, ${who}. ${stand} I'll lead you through ${n} big things, one at a time. Shall I start with ${r ? FIRST_WORDS[r] : "the first"}?`;
+}
+/** the objective call's prepared rule: it leads through its agenda, and never re-asks what his answers settle. */
+export const objectiveRule = (c: LevelCard, o: { onboarding?: string; open?: string[]; asks?: string[] } = {}) =>
   [
-    `This call is prepared. Your greeting said where it stands in one line and asked what is new since you last spoke. Let him talk first. When he has said what is on his mind, the proposal you hold is: ${end(objectiveProposal(c, o))} Bring it in your words, and settle it with him.`,
+    `This call is prepared and you lead it (his words, 28 Nov: "hay como cinco grandes cosas que tienes que hablar conmigo y que me lleves"). Your greeting said who you are, what is ready for him and that you lead him through the big things. Your agenda for this call, in this order:`,
+    ...managerAgenda(c, o).map((a, i) => `${i + 1}. ${a}`),
+    `Take one item at a time: in one or two sentences say where it stands and what is ready, give your view and one proposal with its reason (for the first one: ${end(objectiveProposal(c, o))}), and settle it with him: his decision is passed with relay_to_desk as he says it. Then say which item is next and go on. He never has to guess what you have or steer you. When he raises something else, follow him, then bring him back to the next item. Before the call ends, say in one line which items are settled and which are left.`,
+    "A question waiting on him in his inbox is asked here like any item: read it in plain words with our recommendation, take his answer and pass it with relay_to_desk, naming the question.",
     "His recorded answers settle their points (his newest words in force, the brief, what earlier calls decided, all below): never ask any of them again; build on them and say which one you build on.",
   ].join("\n");
 

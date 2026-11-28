@@ -1,4 +1,5 @@
-import { useSearchParams } from "react-router-dom";
+import { Navigate, useSearchParams } from "react-router-dom";
+import { useSkin } from "@/lib/skin";
 import { PageHeader } from "@/components/common";
 import { useCallDock } from "./CallPanel";
 import { socialPartner } from "./whoAnswers";
@@ -8,7 +9,7 @@ import { socialPartner } from "./whoAnswers";
  * product's campaigns, their plans and numbers, and talks strategy with him: the number one blocker, who each campaign is
  * for, the message, the channels, the timeline. Each decision he agrees lands on the social desk (or the Team desk) as
  * one request. Same call path as the coach and the briefing call.
- * Named for the social product (the owner, 25 Nov); the social console's menu links it; every console serves it at /marketing; the team product's own strategy call stays at /strategy.
+ * Named for the social product (the owner, 25 Nov); the social console's menu links it; only the social skin serves it at /marketing (28 Nov); the team product's own strategy call stays at /strategy.
  */
 export const MARKETING_BASE = "/api/voice/marketing";
 
@@ -23,10 +24,15 @@ export const brieferName = socialPartner;
 
 /**
  * The owner could not find its button ("I don't see the button ... You keep moving it around"): the briefer
- * is served here on every console, the team console too, so the page opens in the app he is signed in to (the old
+ * is served on the social console, in the app he is signed in to (28 Nov: never on the team console; the old
  * forward to the social console's own site met a sign-in screen there). Its Call sits at the top, and this place stays.
  */
 export function MarketingPage() {
+  const social = !!useSkin().campaigns;
+  const [params] = useSearchParams();
+  // 28 Nov (vn_cc825282, 28 Nov: "I don't have in Epic Team a page for an Epic Social"): the the social product partner lives
+  // in the social product only. On EpicTeam this address opens the Team desk (its Partner call when a card asked for a call).
+  if (!social) return <Navigate to={params.get("call") === "1" ? "/chat?call=partner" : "/chat"} replace />;
   return <BrieferPage />;
 }
 

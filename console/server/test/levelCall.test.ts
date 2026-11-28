@@ -128,8 +128,8 @@ _d("each call says who answers, by name", () => {
   });
   _i("an objective's call is its manager; a campaign's call is its manager, in the greeting", () => {
     _e(_ln("Acme: Get 5 testers")).toBe("Get 5 testers manager");
-    _e(_og("Acme: Launch Acme")).toMatch(/the Launch Acme manager here/);
-    _e(_greetingOf(_oi("Acme: Launch Acme"))).toMatch(/Launch Acme manager/);
+    _e(_og("Acme: Launch Acme")).toMatch(/the manager of Acme: Launch Acme here/);
+    _e(_greetingOf(_oi("Acme: Launch Acme"))).toMatch(/manager of Acme: Launch Acme/);
     const base = `You are the desk line.\n${_lead} "Hi, I'm the desk line. How can I help?" Never again.`;
     _e(_greetingOf(_cg(base, "Spring launch", _lead))).toMatch(/the Spring launch manager here/);
   });

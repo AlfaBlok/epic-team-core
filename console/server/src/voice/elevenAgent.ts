@@ -35,6 +35,11 @@ export const ELEVEN_TTS_MODEL_ES = "eleven_flash_v2_5";
  */
 export const ELEVEN_STABILITY_ES = 0.8;
 /**
+ * The longest call (28 Nov, his call_d70ea6cf was cut at 20 minutes mid-thread, on EpicTeam's price): 45 minutes,
+ * the agent's own cap and the page's (voice.ts CALL_MAX_MIN); past it the page goes on as a new call on the same topic.
+ */
+export const ELEVEN_MAX_CALL_S = 45 * 60;
+/**
  * A call in Catalan (the owner on call_065c7b6e, 27 Nov: does ElevenLabs speak Catalan? if so, a Catalan offer). The voice
  * check found it: Catalan is listed for Eleven v4 Turbo and v3, a TEST agent set to `ca` was accepted on v4 Turbo and
  * refused on Flash v2.5. The same steady Spanish voice speaks it (the check's TEST sentence), on v4 Turbo.
@@ -96,11 +101,11 @@ export function agentBody(prompt: string, firstMessage: string, tools: ToolDef[]
       },
       tts:
         lang === "es"
-          ? { voice_id: ELEVEN_VOICE_ID_ES, model_id: ELEVEN_TTS_MODEL_ES, stability: ELEVEN_STABILITY_ES }
+          ? { voice_id: ELEVEN_VOICE_ID_ES, model_id: ELEVEN_TTS_MODEL_ES, stability: ELEVEN_STABILITY_ES, ...(voices.length ? { supported_voices: voices } : {}) }
           : lang === "ca"
-            ? { voice_id: ELEVEN_VOICE_ID_ES, model_id: ELEVEN_TTS_MODEL_CA, stability: ELEVEN_STABILITY_ES }
+            ? { voice_id: ELEVEN_VOICE_ID_ES, model_id: ELEVEN_TTS_MODEL_CA, stability: ELEVEN_STABILITY_ES, ...(voices.length ? { supported_voices: voices } : {}) }
             : { voice_id: ELEVEN_VOICE_ID, model_id: ELEVEN_TTS_MODEL, ...(voices.length ? { supported_voices: voices } : {}) },
-      conversation: { max_duration_seconds: 20 * 60 },
+      conversation: { max_duration_seconds: ELEVEN_MAX_CALL_S },
       // his silence for this long and the agent speaks up ("Are you still with me?", the call's own instructions)
       turn: { turn_timeout: ELEVEN_TURN_TIMEOUT_S },
     },
@@ -136,7 +141,7 @@ export interface ElevenLink {
  * The console's door to ElevenLabs Agents: `link()` finds (or makes, once) the desk agent and returns a signed link
  * for one call. `key` reads agent-team-console/ELEVENLABS_API_KEY per call, held in memory only.
  */
-type ElevenOpts = { /** the agent's name on the account (default: the Team desk's); the objectives coach has its own. */ name?: string; tags?: string[]; key: () => Promise<string | undefined>; prompt: () => string; firstMessage: () => string; tools: () => ToolDef[]; f?: typeof fetch; known?: { get(): string | undefined; set(id: string): void }; /** the agent as made on the account (default agentBody); the public clinic receptionist (clinicDemo.ts) takes no overrides. */ body?: typeof agentBody; /** the voices a call may switch to on the same line (the managers'). */ voices?: () => SwitchVoice[] };
+type ElevenOpts = { /** the agent's name on the account (default: the Team desk's); the objectives coach has its own. */ name?: string; tags?: string[]; key: () => Promise<string | undefined>; prompt: () => string; firstMessage: () => string; tools: () => ToolDef[]; f?: typeof fetch; known?: { get(): string | undefined; set(id: string): void }; /** the agent as made on the account (default agentBody); the public clinic receptionist (clinicDemo.ts) takes no overrides. */ body?: typeof agentBody; /** the voices a call may switch to on the same line (the managers', in the agent's language). */ voices?: (lang?: CallLang) => SwitchVoice[] };
 
 /** one door per language: English is the agent as before, Spanish and Catalan each its own agent, found again by its
  * name. `known` (the agent id kept in the console) belongs to the door's own language: `knownLang` (default English). */
@@ -180,7 +185,7 @@ function elevenLine(o: ElevenOpts, lang: CallLang) {
       const found = await api(k, "GET", `/v1/convai/agents?search=${encodeURIComponent(agentName)}&page_size=30`);
       id = (found.agents ?? []).find((a: any) => a.name === agentName)?.agent_id;
     }
-    const body = (o.body ?? agentBody)(o.prompt(), o.firstMessage(), o.tools(), agentName, o.tags, lang, lang === "en" ? (o.voices?.() ?? []) : []);
+    const body = (o.body ?? agentBody)(o.prompt(), o.firstMessage(), o.tools(), agentName, o.tags, lang, o.voices?.(lang) ?? []);
     // found: brought in step with this console's greeting once per start, in the background (the call
     // never waits on it; each call overrides the prompt and greeting anyway); gone from the account: the signed link's
     // 404 makes it again (link()).
@@ -273,19 +278,31 @@ export type ElevenCalls = { link(lang?: CallLang): Promise<ElevenLink & { warm?:
  * within a minute of the call's start, the nearest one, then its transcript. Lines as the page sends them (`owner` /
  * `voice` / `tool`); undefined when none is found or ElevenLabs does not answer (the caller tries again later).
  */
+/**
+ * the ElevenLabs conversation of a call: the agent's conversation that started nearest the call's start (within 90 s),
+ * undefined when none. Shared by the transcript read-back and the call's recording (callAudio.ts).
+ */
+export async function elevenConversationId(k: string, agentId: string, startedAt: string, f: typeof fetch = fetch): Promise<string | undefined> {
+  const t = Math.floor(Date.parse(startedAt) / 1000);
+  if (!Number.isFinite(t) || !agentId) return undefined;
+  const r = await f(`https://api.elevenlabs.io/v1/convai/conversations?agent_id=${encodeURIComponent(agentId)}&call_start_after_unix=${t - 120}&call_start_before_unix=${t + 120}&page_size=20`, { headers: { "xi-api-key": k }, signal: AbortSignal.timeout(20_000) });
+  if (!r.ok) throw new VoiceError(502, "elevenlabs_refused", `ElevenLabs refused the conversation list (${r.status})`);
+  const list = (await r.json()) as any;
+  const near = ((list?.conversations ?? []) as any[])
+    .filter((c) => c?.conversation_id && Math.abs(Number(c.start_time_unix_secs) - t) <= 90)
+    .sort((a, b) => Math.abs(Number(a.start_time_unix_secs) - t) - Math.abs(Number(b.start_time_unix_secs) - t))[0];
+  return near ? String(near.conversation_id) : undefined;
+}
+
 export async function elevenTranscript(k: string, agentId: string, startedAt: string, f: typeof fetch = fetch): Promise<{ conversationId: string; lines: { who: string; text: string }[] } | undefined> {
   const get = async (p: string) => {
     const r = await f(`https://api.elevenlabs.io${p}`, { headers: { "xi-api-key": k }, signal: AbortSignal.timeout(20_000) });
     if (!r.ok) throw new VoiceError(502, "elevenlabs_refused", `ElevenLabs refused the transcript read (${r.status})`);
     return (await r.json()) as any;
   };
-  const t = Math.floor(Date.parse(startedAt) / 1000);
-  if (!Number.isFinite(t) || !agentId) return undefined;
-  const list = await get(`/v1/convai/conversations?agent_id=${encodeURIComponent(agentId)}&call_start_after_unix=${t - 120}&call_start_before_unix=${t + 120}&page_size=20`);
-  const near = ((list?.conversations ?? []) as any[])
-    .filter((c) => c?.conversation_id && Math.abs(Number(c.start_time_unix_secs) - t) <= 90)
-    .sort((a, b) => Math.abs(Number(a.start_time_unix_secs) - t) - Math.abs(Number(b.start_time_unix_secs) - t))[0];
-  if (!near) return undefined;
+  const id = await elevenConversationId(k, agentId, startedAt, f);
+  if (!id) return undefined;
+  const near = { conversation_id: id };
   const conv = await get(`/v1/convai/conversations/${encodeURIComponent(near.conversation_id)}`);
   const lines: { who: string; text: string }[] = [];
   for (const m of (conv?.transcript ?? []) as any[]) {

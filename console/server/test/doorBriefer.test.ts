@@ -103,6 +103,7 @@ describe("the social briefer's Call in the owner's own workspace on a customer s
     expect((await state(social("owner", { door: true }))).available).toBe(false);
     const other = await state(session("w-social"));
     expect(other.available).toBe(false);
-    expect(other.elsewhere).toMatch(/^https?:\/\/[^/]+\/marketing$/);
+    // never a link to the other app (28 Nov): the call runs here or not at all
+    expect(other.elsewhere).toBeUndefined();
   });
 });

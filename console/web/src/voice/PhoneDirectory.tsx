@@ -74,7 +74,22 @@ export function DirectoryList({ entries, onPick }: { entries: DirectoryEntry[]; 
   );
 }
 
-/** the button at the top left and its sheet. */
+/**
+ * the phone at the top (the owner, 28 Nov, ^e-ce8227: "You need a phone button at the objective level. You need a phone
+ * button at the overall level. One opens up with the context of the team desk"): one tap calls his Team desk partner, in
+ * the app he is in (a relative link: it never opens the other app, 28 Nov). Each objective's page has its own Call.
+ */
+export function TopCall() {
+  return (
+    <Button asChild variant="ghost" size="icon" className="shrink-0 text-emerald-700 dark:text-emerald-400" data-testid="topbar-call">
+      <Link to={BOARD_ENTRY.href} aria-label={`Call your ${TEAM_DESK_PARTNER}`} title={`Call your ${TEAM_DESK_PARTNER}`}>
+        <Phone className="h-5 w-5" />
+      </Link>
+    </Button>
+  );
+}
+
+/** the button at the top left and its sheet, and the phone beside it (both only where calls can start, both apps). */
 export function PhoneDirectory() {
   const [open, setOpen] = useState(false);
   const [can, setCan] = useState(false);
@@ -100,6 +115,7 @@ export function PhoneDirectory() {
       <Button variant="ghost" size="icon" className="shrink-0" aria-label="Phone directory: everyone you can call" title="Phone directory" onClick={() => setOpen(true)} data-testid="topbar-directory">
         <BookUser className="h-5 w-5" />
       </Button>
+      <TopCall />
       <Sheet open={open} onOpenChange={setOpen}>
         <SheetContent className="flex w-[26rem] max-w-[100vw] flex-col gap-3 overflow-y-auto px-3 pt-[calc(env(safe-area-inset-top)+1rem)]" data-testid="directory-sheet" aria-describedby={undefined}>
           <div className="grid gap-0.5 pr-8">

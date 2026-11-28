@@ -224,7 +224,7 @@ import { noticeRef, parseNoticeRef } from "./plug/marks.js";
 import { ensureAuth } from "./auth/schema.js";
 import { authModeFromEnv, credentialWorld, currentAuth, outsideRequest, runWithAuth, type AuthMode } from "./auth/identity.js";
 import { customerHosts, doorLogins, mountAuth, requestHost, socialHosts } from "./auth/gate.js";
-import { customerLogins, mountOAuth, storeCreds } from "./auth/oauth.js";
+import { customerLogins, isOwnerLoginEmail, mountOAuth, storeCreds } from "./auth/oauth.js";
 import { mountWorldGithub } from "./tenancy/worldGithub.js";
 import { socialHead, TEAM_HEAD } from "./brand.js";
 import { requestScopedStore } from "./auth/scopedStore.js";
@@ -233,10 +233,11 @@ import { createVoiceNoteRelay, defaultMemoryHookSecretFile, mountVoiceHook, moun
 import { byMilestonePriority, byObjective, storeRanks, worldRanks } from "./inbox/priority.js";
 import { createAfterCall } from "./voice/afterCall.js";
 import { createWholeCall } from "./voice/wholeCall.js";
+import { callAudioDir, callAudioFile, createCallAudio } from "./voice/callAudio.js";
 import { CALL_TRANSCRIPT_HEAD, createVoice, GREETING_LEAD, VoiceError, keyOrWait, INBOX_TOOLS, OBJECTIVE_TOOLS, OPENING_LINE, PRESS_TOOL, VOICE_TOOLS, voiceInstructions, openAiMinter, openAiStoreFile, quickStatusText, type DeskPort, type Minter, type Voice } from "./voice/voice.js";
 import { mountCampaignVoice, mountCoachVoice, mountObjectiveVoice, mountOnboardingVoice, mountOwnCall, mountVoice, mountWorldDeskVoice } from "./voice/routes.js";
-import { SWITCH_TOOL, switchAnswer, switchRule } from "./voice/switchTo.js";
-import { boardManager, callVoices, faceUrl, facePath, managerByName, managerOfObjective, readManagers, readManagerVoice, teamLine, voiceLabel, voiceRule } from "./voice/managers.js";
+import { isDesk, SWITCH_TOOL, switchAnswer, switchRule } from "./voice/switchTo.js";
+import { boardManager, callVoices, faceUrl, facePath, managerByName, managerOfObjective, readManagers, readManagerVoice, readPlainVoice, teamLine, voiceLabel, voiceOf, voiceRule } from "./voice/managers.js";
 import { asksOf, campaignGreeting, levelKnows, levelName, objectiveCallInstructions, objectiveNoteText, partnerRule, spineState, type LevelCard } from "./voice/levelCall.js";
 import { boardOpening, campaignOpening, objectiveOpening, objectiveRule, PREPARED_RULE } from "./voice/prepared.js";
 import { elevenlabsTranscriber, localTranscriber, mountTranscription, pickedTranscriber } from "./voice/transcription.js";
@@ -592,7 +593,7 @@ export function createApp(
     /** Call the desk: the OpenAI client-key minter and the clock (tests fake both). */
     /** the demo clinic's invite mails (clinicInvites.ts; tests fake it). */
     clinicInviteMail?: import("./auth/emailAccess.js").MailSender;
-    voice?: { mint?: Minter; /** the ElevenLabs Agents door (tests fake it; off in tests unless given). */ eleven?: ElevenCalls; /** the objectives coach's door (tests). */ coachEleven?: ElevenCalls; /** the briefing call's door (tests). */ briefingEleven?: ElevenCalls; /** the senior marketing call's door (tests). */ marketingEleven?: ElevenCalls; /** the team product's strategy call's door (tests). */ strategyEleven?: ElevenCalls; /** a new workspace's onboarding call's door (tests). */ onboardingEleven?: ElevenCalls; /** the clinic receptionist's door per clinic (tests). */ clinicEleven?: (c: import("./clinicDemo.js").Clinic) => ElevenCalls; /** the Catalan intake line's door (tests). */ clinicIntakeEleven?: ElevenCalls; now?: () => number; /** how often ended calls are checked (0 = only by tests' tick). */ afterCallTickMs?: number; /** how often accepted voice notes not yet posted are finished again (0 = off; tests). */ resumeNotesMs?: number; /** rework: voice notes' transcriber and audio folder (tests). */ transcribe?: Transcriber; notesDir?: string; /** voice feedback's structurer (tests). */ structure?: Structurer; /** the reply voice (tests). */ speak?: Parameters<typeof mountReplyVoice>[1] };
+    voice?: { mint?: Minter; /** the ElevenLabs Agents door (tests fake it; off in tests unless given). */ eleven?: ElevenCalls; /** the objectives coach's door (tests). */ coachEleven?: ElevenCalls; /** the briefing call's door (tests). */ briefingEleven?: ElevenCalls; /** the senior marketing call's door (tests). */ marketingEleven?: ElevenCalls; /** the team product's strategy call's door (tests). */ strategyEleven?: ElevenCalls; /** a new workspace's onboarding call's door (tests). */ onboardingEleven?: ElevenCalls; /** the clinic receptionist's door per clinic (tests). */ clinicEleven?: (c: import("./clinicDemo.js").Clinic) => ElevenCalls; /** the Catalan intake line's door (tests). */ clinicIntakeEleven?: ElevenCalls; now?: () => number; /** how often ended calls are checked (0 = only by tests' tick). */ afterCallTickMs?: number; /** how often accepted voice notes not yet posted are finished again (0 = off; tests). */ resumeNotesMs?: number; /** rework: voice notes' transcriber and audio folder (tests). */ transcribe?: Transcriber; notesDir?: string; /** 28 Nov: where call recordings are kept (tests). */ callAudioDir?: string; /** voice feedback's structurer (tests). */ structure?: Structurer; /** the reply voice (tests). */ speak?: Parameters<typeof mountReplyVoice>[1] };
     /** where chat attachments are kept (tests). */
     chatAttachmentsDir?: string;
     /**
@@ -3417,32 +3418,36 @@ export function createApp(
   const managersLine = (homeIsBoard: boolean) =>
     teamLine(readManagers(pursuits.homeDir()), (id) => pursuits.doc()?.pursuits.find((p) => p.id === id)?.name, homeIsBoard);
   // "if we have eight types of character, we should have eight voices": every voice a switched call may speak in.
-  const callVoicesNow = () => callVoices(readManagers(pursuits.homeDir()), readManagerVoice(pursuits.homeDir()));
+  const callVoicesNow = (lang: string = "en") => callVoices(readManagers(pursuits.homeDir()), readManagerVoice(pursuits.homeDir(), lang), lang);
   const switchOn = async (home: string, callId: string, args: Record<string, unknown>, deskPack?: () => Promise<string>) => {
     // "pass me to Sam" names a person: that manager's objective (or the board manager's desk) is where the call goes
     const people = readManagers(pursuits.homeDir());
     const named = managerByName(people, String(args.to ?? ""));
     const to = named ? (named.role === "board" ? "desk" : (named.objective ?? String(args.to ?? ""))) : String(args.to ?? "");
-    const r0 = await switchAnswer(to, {
-      home,
+    // "Me puedes pasar con el Team Desk" (his call_f00697ec with Sophia, refused): from any call, the desk or the board
+    // manager by name brings the Team desk partner onto the same line, with the board's whole package.
+    const toPartner = home !== TEAM_DESK_PARTNER && (named?.role === "board" || (!named && isDesk(to) && !/^back$/i.test(to.trim())));
+    const r0 = await switchAnswer(toPartner ? "desk" : to, {
+      home: toPartner ? TEAM_DESK_PARTNER : home,
+      ...(toPartner ? { deskPack: async () => coachKnows(await voiceObjectiveCards()) } : {}),
       cards: levelCards,
       pack: async (card) => {
         const c = card as LevelCard;
         return levelOf("objective", c.name, [c], { plan: levelPlan(c.id, c.name) });
       },
-      ...(deskPack ? { deskPack } : {}),
+      ...(deskPack && !toPartner ? { deskPack } : {}),
       objectiveName: levelName,
     });
     // who is on the line now, by name and face (the owner: "you see that face, and you see that name")
     const cards = r0.objective ? await levelCards().catch(() => [] as LevelCard[]) : [];
     const objectiveId = r0.objective ? cards.find((c) => c.name === r0.objective)?.id : undefined;
-    const who = r0.name === home ? boardManager(people) : r0.objective ? managerOfObjective(people, objectiveId) : undefined;
+    const who = r0.name === home || r0.name === TEAM_DESK_PARTNER ? boardManager(people) : r0.objective ? managerOfObjective(people, objectiveId) : undefined;
     // the voice of who is on the line now: the named manager's, else the plain manager's for an objective with no person
     const voices = callVoicesNow();
     const voice = r0.name ? (who ? voices.find((v) => v.label === voiceLabel(who.name)) : r0.objective ? voices.find((v) => v.label === "Manager") : undefined) : undefined;
     const said = voiceRule(voice);
     const r1 = who
-      ? { ...r0, person: who.name, ...(faceUrl(who) ? { face: faceUrl(who) } : {}), result: `Your own name on this call is ${who.name} (${who.role === "board" ? "the board manager, over all his objectives" : `the campaign manager of ${r0.objective}`}): say "${who.name} here" first, and give it if he asks who he is talking to.\n\n${r0.result}` }
+      ? { ...r0, person: who.name, ...(faceUrl(who) ? { face: faceUrl(who) } : {}), result: `Your own name on this call is ${who.name} (${who.role === "board" ? `the ${TEAM_DESK_PARTNER}, over all his objectives` : `the manager of ${r0.objective}`}): say your name and role first, in the call's language ("Soy ${who.name}, …" on a Spanish call), and give them if he asks who he is talking to.\n\n${r0.result}` }
       : r0;
     const r = said ? { ...r1, result: `${said}\n\n${r1.result}` } : r1;
     if (r.objective) switchedTo.set(callId, r.objective);
@@ -3479,7 +3484,9 @@ export function createApp(
     return levelOf("campaign", m.title, card ? [card] : [], { state, asks, ...(card ? { plan: levelPlan(card.id, card.name) } : {}) });
   };
   // the phone directory's calls are prepared (voice/prepared.ts, the owner's note): each opens on its own status and our proposal.
-  const objectiveOpeningOf = (card: LevelCard, person?: string) => objectiveOpening(card, { onboarding: onboardingText(pursuits.homeDir(), card.id), open: readWhereWeAre(pursuits.homeDir(), card.id)?.open ?? [], ...(person ? { person } : {}) });
+  // what waits on him in his inbox for this objective: asked and settled on its call (his "call first", 28 Nov)
+  const objectiveAsks = async (card: LevelCard) => asksOf([card], await voiceInbox().catch(() => [] as InboxCard[]));
+  const objectiveOpeningOf = async (card: LevelCard, person?: string) => objectiveOpening(card, { onboarding: onboardingText(pursuits.homeDir(), card.id), open: readWhereWeAre(pursuits.homeDir(), card.id)?.open ?? [], asks: await objectiveAsks(card), ...(person ? { person } : {}) });
   const campaignOpeningOf = async (id: string) => {
     const p = await campaignParts(id);
     return p ? campaignOpening(p.m.title, p.state, p.card, p.card ? { onboarding: onboardingText(pursuits.homeDir(), p.card.id), open: readWhereWeAre(pursuits.homeDir(), p.card.id)?.open ?? [] } : {}) : undefined;
@@ -3502,7 +3509,9 @@ export function createApp(
           key: elevenKeyOrWait,
           prompt: voiceInstructions,
           firstMessage: () => OPENING_LINE,
-          tools: () => [...VOICE_TOOLS, ...INBOX_TOOLS, PRESS_TOOL, ...OBJECTIVE_TOOLS] as any,
+          // a handover to the Team desk partner switches to his voice on the same line
+          voices: callVoicesNow,
+          tools: () => [...VOICE_TOOLS, ...INBOX_TOOLS, PRESS_TOOL, ...OBJECTIVE_TOOLS, SWITCH_TOOL] as any,
           known: {
             get: () => (db.prepare("SELECT value FROM voice_settings WHERE key = 'eleven_agent_id'").get() as { value: string } | undefined)?.value,
             set: (id) => void db.prepare("INSERT INTO voice_settings (key, value) VALUES ('eleven_agent_id', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(id),
@@ -3521,7 +3530,28 @@ export function createApp(
     };
     return earlierAsksBlock(earlierAsks(db, (id) => requestRows.rowsOf(id), { chats }));
   };
+  /**
+   * "Me puedes pasar con el Team Desk" (his call_f00697ec, refused): every call of his own workspaces (the home world, and
+   * a world of his own on the internal plan, like his the social product) hands him to his Team desk partner on the same line.
+   * A customer's world never: its calls know nothing of his objectives.
+   */
+  const ownersWorld = (w: string | undefined) => {
+    if (!w || w === DEFAULT_TENANT) return true;
+    try {
+      return (db.prepare("SELECT plan FROM tenants WHERE id = ?").get(w) as { plan?: string } | undefined)?.plan === "internal";
+    } catch {
+      return false;
+    }
+  };
+  const handoverLine = () =>
+    `When he asks for the Team desk, his ${TEAM_DESK_PARTNER} or ${boardManager(readManagers(pursuits.homeDir()))?.name ?? "the board manager"}, or for another objective's manager by name, hand him over on this same call: say in one line who you pass him to, then call switch_to (to: "desk" for the ${TEAM_DESK_PARTNER}, or the manager's name). Never say you cannot pass the call.`;
   const voice = createVoice({
+    // every call hands over to the Team desk partner on the same line
+    instructions: () => `${voiceInstructions()}\n${handoverLine()}`,
+    tools: () => [...VOICE_TOOLS, SWITCH_TOOL] as any,
+    lookup: async (callId, name, args) => (name === "switch_to" ? switchOn("Team desk line", callId, args) : noLookup()),
+    // a Spanish call with no person speaks in the plain voice (28 Nov: "una voz así como de película"), never one woman's voice for all
+    speakerVoice: (lang) => readPlainVoice(pursuits.homeDir(), lang),
     db,
     earlier: earlierAsksOf,
     mint: voiceMint,
@@ -3590,8 +3620,9 @@ export function createApp(
             : createVoice({
                 ...voiceBase,
                 scope: { world },
-                instructions: () => (socialArea?.worldDeskCall ?? MILESTONE_CALL).instructions(name()),
-                tools: () => (socialArea?.worldDeskCall ?? MILESTONE_CALL).tools(name()),
+                instructions: () => `${(socialArea?.worldDeskCall ?? MILESTONE_CALL).instructions(name())}${ownersWorld(world) ? `\n${handoverLine()}` : ""}`,
+                tools: () => [...(socialArea?.worldDeskCall ?? MILESTONE_CALL).tools(name()), ...(ownersWorld(world) ? [SWITCH_TOOL] : [])] as any,
+                ...(ownersWorld(world) ? { lookup: async (callId: string, n: string, args: Record<string, unknown>) => (n === "switch_to" ? switchOn(`${name()} desk line`, callId, args) : noLookup()) } : {}),
                 desk: { send: (t, page, crid) => worldDesks.send(world, t, page, crid), view: () => worldDesks.view(world) },
                 quickStatus: () => worldDeskStatus(world),
                 brief: () => briefing([treeBrief(worldTree(null, world), { who: "this world's", noun: "campaigns" })], "campaigns"),
@@ -3699,10 +3730,11 @@ export function createApp(
         instructions: () => {
           const t = store.getMilestone(m.id)?.title ?? m.title;
           // who answers, by name (the owner, 27 Nov: "I should see a name of who I'm talking to"): the greeting says it too.
-          return `${campaignGreeting((world === DEFAULT_TENANT ? MILESTONE_CALL : socialArea?.campaignCall ?? MILESTONE_CALL).instructions(t), t, GREETING_LEAD)}\n${partnerRule("campaign", t)}\n${PREPARED_RULE}`;
+          return `${campaignGreeting((world === DEFAULT_TENANT ? MILESTONE_CALL : socialArea?.campaignCall ?? MILESTONE_CALL).instructions(t), t, GREETING_LEAD)}\n${partnerRule("campaign", t)}\n${PREPARED_RULE}${ownersWorld(world) ? `\n${handoverLine()}` : ""}`;
         },
         opening: () => campaignOpeningOf(m.id),
-        tools: () => (world === DEFAULT_TENANT ? MILESTONE_CALL : socialArea?.campaignCall ?? MILESTONE_CALL).tools(store.getMilestone(m.id)?.title ?? m.title),
+        tools: () => [...(world === DEFAULT_TENANT ? MILESTONE_CALL : socialArea?.campaignCall ?? MILESTONE_CALL).tools(store.getMilestone(m.id)?.title ?? m.title), ...(ownersWorld(world) ? [SWITCH_TOOL] : [])] as any,
+        ...(ownersWorld(world) ? { lookup: async (callId: string, n: string, args: Record<string, unknown>) => (n === "switch_to" ? switchOn(levelName(store.getMilestone(m.id)?.title ?? m.title), callId, args) : noLookup()) } : {}),
         desk: { send: (t, page, crid) => milestoneChats.send(m.id, t, page, crid), view: () => milestoneChats.view(m.id) },
         quickStatus: () => campaignStatus(world, m.id, world === DEFAULT_TENANT ? "milestone" : "campaign"),
         brief: () => milestoneBrief(m.id, world),
@@ -3719,7 +3751,9 @@ export function createApp(
   const OWN_VOICE = { error: { code: "own_voice", message: "This workspace talks on its own server and AI: its Call uses your browser's own speech, on the Chat page." } };
   api.use("/tenants/:id/desk/voice/*", async (c, next) => (c.req.method !== "GET" && ownVoice(c.req.param("id")) ? c.json(OWN_VOICE, 409) : next()));
   api.use("/milestones/:id/voice/*", async (c, next) => (c.req.method !== "GET" && ownVoice(milestoneWorld(db, c.req.param("id") ?? "")) ? c.json(OWN_VOICE, 409) : next()));
-  mountVoice(api, voice, { world: () => store.tenant, worldVoice });
+  // every call's recording, both voices, beside its transcript (voice/callAudio.ts; his call_d70ea6cf: "literalmente la voz")
+  const callAudioAt = opts.voice?.callAudioDir ?? callAudioDir();
+  mountVoice(api, voice, { world: () => store.tenant, worldVoice, audioFile: (id) => callAudioFile(callAudioAt, id) });
   // Settings > Transcription (his model pick, the paid backup switch, the model in use, the last 30 days' cost).
   mountTranscription(api, { db, callsOn: () => voice.callsOn(), world: () => store.tenant, home: DEFAULT_TENANT, refuse: (c) => notJordi((n) => c.req.header(n)), ...(opts.voice?.now ? { now: opts.voice.now } : {}) });
   mountCampaignVoice(api, campaignVoice);
@@ -3742,7 +3776,7 @@ export function createApp(
           key: elevenKey,
           prompt: coachInstructions,
           firstMessage: COACH_GREETING,
-          tools: () => [...COACH_TOOLS, SWITCH_TOOL] as any,
+          tools: () => [...COACH_TOOLS, SWITCH_TOOL, ...INBOX_TOOLS, PRESS_TOOL] as any,
           known: {
             get: () => (db.prepare("SELECT value FROM voice_settings WHERE key = 'eleven_coach_agent_id'").get() as { value: string } | undefined)?.value,
             set: (id) => void db.prepare("INSERT INTO voice_settings (key, value) VALUES ('eleven_coach_agent_id', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(id),
@@ -3753,7 +3787,8 @@ export function createApp(
     ...voiceBase,
     eleven: coachEleven,
     // "you are coming in my phone as Marcus. So Marcus sounds very feminine": the board manager's own voice.
-    speakerVoice: () => boardManager(readManagers(pursuits.homeDir()))?.voice,
+    speakerVoice: (lang) => voiceOf(boardManager(readManagers(pursuits.homeDir())), lang),
+    whoEs: () => ((b) => (b ? `${b.name}, tu ${TEAM_DESK_PARTNER}` : `tu ${TEAM_DESK_PARTNER}`))(boardManager(readManagers(pursuits.homeDir()))),
     // the coach runs on ElevenLabs only: never OpenAI's paid realtime voice.
     mint: async () => {
       throw new VoiceError(409, "coach_eleven_only", "The objectives coach runs on ElevenLabs only, and ElevenLabs calls are off on this console.");
@@ -3769,6 +3804,9 @@ export function createApp(
     // prepared (voice/prepared.ts): the board's status and our proposal, greeted by the board manager's own name.
     opening: async () => boardOpening(await voiceObjectiveCards(), TEAM_DESK_PARTNER, boardManager(readManagers(pursuits.homeDir()))?.name),
     tools: () => [...COACH_TOOLS, SWITCH_TOOL] as any,
+    // call first (his 28 Nov: "Having my phone in my pocket and being able to talk ... Why are we not call first?"): the top
+    // call holds his inbox, so a question waiting there is asked and answered on the call (the desk line's walk and press).
+    inbox: voiceInbox,
     lookup: async (callId, name, args) => (name === "switch_to" ? switchOn(TEAM_DESK_PARTNER, callId, args, async () => coachKnows(await voiceObjectiveCards())) : noLookup()),
     desk: { send: (t, page, crid) => desk.send(t, page, crid), view: () => desk.view() },
     quickStatus: noStatus,
@@ -3794,6 +3832,12 @@ export function createApp(
       return { desk: "social", state: p.state, requestId: `coach-${callId}-${n}`, result: "Passed to the social desk, his words only. Tell him in a few words." };
     },
   });
+  // on the social product's site his own Google signs in as a declared customer login (CONSOLE_CUSTOMER_LOGINS,
+  // auth/oauth.ts: the owner's verified Google, mapped to that login), whose world is his social workspace, not the
+  // data world: that owner login is him too, so his calls run there. 28 Nov (vn_cc825282, "If I'm in Epic Social,
+  // I'm in Epic Social"): his Google signs in to the social product as itself (the provider email, not the mapped login), so the
+  // provider email counts too; otherwise every owner call there linked out to the team app. Anyone else's login is never on that list.
+  const isOwnerCustomerLogin = (email: string) => isOwnerLoginEmail(email);
   // the Team desk partner (the coach, voice/coach.ts): the Team desk chat's Partner, also from his own workspace on a customer
   // site and his social app login (ownWorld, like the strategy call it replaces on that button).
   mountCoachVoice(api, coachVoice, { world: () => store.tenant, ownWorld: (w, email) => isHomeDataWorld(db, w) || isOwnerCustomerLogin(email) });
@@ -3849,6 +3893,8 @@ export function createApp(
   let briefingNotes = 0;
   const BRIEFING_WHO = "Team desk manager";
   const briefingVoice = createVoice({
+    // a Spanish call with no person speaks in the plain voice (28 Nov: "una voz así como de película"), never one woman's voice for all
+    speakerVoice: (lang) => readPlainVoice(pursuits.homeDir(), lang),
     ...voiceBase,
     eleven: briefingEleven,
     // where the next briefing starts: this call's start and what it showed, once the call lasted a minute (a press
@@ -3912,7 +3958,7 @@ export function createApp(
   // number one blocker, each campaign's plan) from the marketing brief, its objectives and the campaigns' own plans;
   // his words go to the social desk (campaigns, posts, channels) or the Team desk. The coach's call path, reused.
   // the briefer's read-only lookups (tester mails, posts per day, replies and DMs, site views) beside its relay.
-  const marketingTools = () => [...MARKETING_TOOLS, ...(socialArea?.callLookupTools ?? [])];
+  const marketingTools = () => [...MARKETING_TOOLS, SWITCH_TOOL, ...(socialArea?.callLookupTools ?? [])];
   // the brief, read fresh for each call (a prepared call's opening line sets the greeting).
   const readMarketingBrief = (): string | undefined => {
     const home = resolveRepo(read.reposRoot, homeRepo())?.path;
@@ -3979,9 +4025,13 @@ export function createApp(
     scope: { world: DEFAULT_TENANT },
     contextWaitMs: Number(process.env.CONSOLE_MARKETING_CONTEXT_MS) || 15_000, // the numbers wait 8 s inside it
     // the social product's desk partner, an OKR expert, too.
-    instructions: () => `${marketingInstructions(readMarketingBrief())}\n${partnerRule("desk", socialProduct())}`,
+    instructions: () => `${marketingInstructions(readMarketingBrief())}\n${partnerRule("desk", socialProduct())}\n${switchRule(`${socialProduct()} partner`)}\nWhen he asks for the Team desk, his Team desk partner or ${boardManager(readManagers(pursuits.homeDir()))?.name ?? "the board manager"}, hand him over on this same call: switch_to with to "desk". Never say you cannot pass the call.\n${managersLine(false)}`,
     tools: () => marketingTools() as any,
-    lookup: async (_callId, name, args) => {
+    // "Me puedes pasar con el Team Desk": the Team desk partner (or an objective's manager) comes onto this same line
+    speakerVoice: (lang) => readPlainVoice(pursuits.homeDir(), lang),
+    whoEs: () => `tu partner de ${socialProduct()}`,
+    lookup: async (callId, name, args) => {
+      if (name === "switch_to") return switchOn(`${socialProduct()} partner`, callId, args);
       if (!socialArea?.callLookup) throw new VoiceError(404, "unknown_tool", "no lookups on this console");
       // unscoped, like the numbers: the social world's repos are read as the console, never through his request's world.
       return socialArea.callLookup(name, args, { store: createStore(db), world: socialWorld(), homeDir: resolveRepo(read.reposRoot, homeRepo())?.path, browserUrls: browserArea?.urlsFor(DEFAULT_TENANT) ?? [], browserHeaders: (u) => browserArea?.headersFor(u) ?? {} });
@@ -4033,13 +4083,6 @@ export function createApp(
       return { desk: "team", state: "sent", requestId: `marketing-${callId}-${n}`, result: r.desk === "social" ? "The social desk is not reachable from here: passed to the Team desk, which hands it on. Tell him in a few words." : "Passed to the Team desk as one request. Tell him in a few words." };
     },
   });
-  // on the social product's site his own Google signs in as a declared customer login (CONSOLE_CUSTOMER_LOGINS,
-  // auth/oauth.ts: the owner's verified Google, mapped to that login), whose world is his social workspace, not the
-  // data world: that owner login is him too, so the briefer calls there. Anyone else's login is never on that list.
-  const isOwnerCustomerLogin = (email: string) => {
-    const e = email.trim().toLowerCase();
-    return !!e && customerLogins().some((l) => l.login === e);
-  };
   mountOwnCall(api, "/voice/marketing", marketingVoice, { world: () => store.tenant, onState: () => marketingNumbers.warm(), ownWorld: (w, email) => isHomeDataWorld(db, w) || isOwnerCustomerLogin(email), page: "/marketing" }, `The ${socialProduct()} briefer`);
   // the team product's strategy call (/strategy): its own ElevenLabs agent sets the team product's launch
   // strategy with him from the strategy brief (the launch timeline, what ready waits on, the questions) and its
@@ -4063,6 +4106,8 @@ export function createApp(
         }));
   let strategyNotes = 0;
   const strategyVoice = createVoice({
+    // a Spanish call with no person speaks in the plain voice (28 Nov: "una voz así como de película"), never one woman's voice for all
+    speakerVoice: (lang) => readPlainVoice(pursuits.homeDir(), lang),
     ...voiceBase,
     eleven: strategyEleven,
     mint: async () => {
@@ -4131,23 +4176,26 @@ export function createApp(
         const n = name() ?? id;
         const base = who ? objectiveCallInstructions(n).replace(`the ${levelName(n)} here.`, `${who.name} here, the ${levelName(n)}.`) : objectiveCallInstructions(n);
         // the prepared rule with its held-back proposal comes with the context (objectiveRule, voice/prepared.ts)
-        return `${base}${who ? `\nYour own name is ${who.name}: you are ${who.name}, the campaign manager of this objective. Say "${who.name} here" when you greet him, and give your name if he asks who he is talking to.` : ""}`;
+        return `${base}${who ? `\nYour own name is ${who.name}: you are ${who.name}, the manager of this objective. Say "${who.name} here, the manager of ${n}" when you greet him, and give your name and role if he asks who he is talking to.` : ""}\n${managersLine(false)}`;
       },
       // its manager's own voice (Sophia a woman's, Leo a man's), else the plain manager's.
-      speakerVoice: () => managerOfObjective(readManagers(pursuits.homeDir()), id)?.voice ?? readManagerVoice(pursuits.homeDir())?.voice_id,
+      speakerVoice: (lang) => voiceOf(managerOfObjective(readManagers(pursuits.homeDir()), id), lang) ?? readManagerVoice(pursuits.homeDir(), lang)?.voice_id,
+      whoEs: () => ((w) => `${w ? `${w.name}, ` : ""}el manager del objetivo ${(name() ?? id).replace(/\s*\(with:.*$/, "")}`)(managerOfObjective(readManagers(pursuits.homeDir()), id)),
+      // "Me puedes pasar con el Team Desk": the Team desk partner (or another objective's manager) comes onto this same line
+      lookup: async (callId, tool, args) => (tool === "switch_to" ? switchOn(levelName(name() ?? id), callId, args) : noLookup()),
       // prepared (voice/prepared.ts): its status and our proposal, greeted by its manager's own name.
       opening: async () => {
         const card = (await levelCards()).find((c) => c.id === id);
         return card ? objectiveOpeningOf(card, managerOfObjective(readManagers(pursuits.homeDir()), id)?.name) : undefined;
       },
-      tools: () => MARKETING_TOOLS as any,
+      tools: () => [...MARKETING_TOOLS, SWITCH_TOOL] as any,
       desk: { send: (t, page, crid) => desk.send(t, page, crid), view: () => desk.view() },
       quickStatus: noStatus,
       context: async () => {
         const n = name() ?? id;
         const card = (await levelCards()).find((c) => c.id === id);
         const known = await levelOf("objective", n, card ? [card] : [], { plan: levelPlan(id, n) });
-        return card ? `${objectiveRule(card, { onboarding: onboardingText(pursuits.homeDir(), card.id), open: readWhereWeAre(pursuits.homeDir(), card.id)?.open ?? [] })}\n\n${known}` : known;
+        return card ? `${objectiveRule(card, { onboarding: onboardingText(pursuits.homeDir(), card.id), open: readWhereWeAre(pursuits.homeDir(), card.id)?.open ?? [], asks: await objectiveAsks(card) })}\n\n${known}` : known;
       },
       walkRule: () => "",
       relay: async (callId, args, seq) => {
@@ -4207,6 +4255,8 @@ export function createApp(
     onRecovered: (id) => void memoryForward?.enqueueCall(id),
     ...(opts.voice?.now ? { now: opts.voice.now } : {}),
   });
+  // each ended call's recording from ElevenLabs into the console's data folder (voice/callAudio.ts), on the same timer.
+  const callAudio = process.env.VITEST || process.env.CONSOLE_VOICE_ELEVEN === "off" ? undefined : createCallAudio({ db, key: elevenKeyOrWait, dir: callAudioAt });
   // one timer: the whole-call catch-up first (a dropped call's transcript is kept, so its check sees it), then the check.
   const afterCallMs = opts.voice?.afterCallTickMs ?? (process.env.VITEST ? 0 : 60_000);
   if (afterCallMs > 0)
@@ -4215,7 +4265,8 @@ export function createApp(
         void wholeCall
           .tick()
           .catch((e) => console.error("[voice] whole-call catch-up:", e))
-          .then(() => afterCall.tick().catch((e) => console.error("[voice] after-call check:", e))),
+          .then(() => afterCall.tick().catch((e) => console.error("[voice] after-call check:", e)))
+          .then(() => callAudio?.tick().catch((e) => console.error("[voice] call recordings:", e))),
       afterCallMs,
     ).unref();
   // rework (the owner's review): voice notes in every chat (the Team desk, a milestone's or campaign's chat): recorded in

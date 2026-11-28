@@ -35,18 +35,20 @@ describe("one item at a time, settled before the next", () => {
   });
 });
 
-describe("an objective's manager: the big picture first, the opening question once", () => {
+// 28 Nov: his call_d70ea6cf (16:34Z, newest) replaces the 14:09Z "what's new" opening: the manager says who it
+// is and what is ready, then leads him through the big things ("hay como cinco grandes cosas ... que me lleves").
+describe("an objective's manager: says who it is, offers what is ready, and leads", () => {
   const card = { id: "house", name: "House: Buy a house", light: "red", krs: "2 of 4 key results green", stands: "", keyResults: [{ label: "A flat bought", state: "red" }] } as any;
-  it("greets with what's new, not a proposal; the proposal waits until he has talked", () => {
-    expect(objectiveGreeting("House: Buy a house")).toMatch(/What's new since we last spoke\?$/);
-    const open = objectiveOpening(card, { person: "Sophia" });
-    expect(open).toMatch(/^Hi \w+, Sophia here, the Buy a house manager\. In one line: 2 of 4 key results green\. What's new since we last spoke\?$/);
-    expect(open).not.toMatch(/Our proposal|Shall we start/);
-    expect(objectiveRule(card)).toMatch(/Let him talk first\. When he has said what is on his mind, the proposal you hold is/);
+  it("greets with its name, role and what is ready, never with what's new", () => {
+    expect(objectiveGreeting("House: Buy a house")).not.toMatch(/What's new/);
+    const open = objectiveOpening(card, { person: "Sophia", onboarding: "## Research (phase 2)\nRivals: x\n## The pitch (phase 3), slide by slide\n1. What we found: x" });
+    expect(open).toMatch(/^Hi \w+, Sophia here, the manager of House: Buy a house\. Ready for you today: the research and the one-week pitch\. I'll lead you through \d big things, one at a time\. Shall I start with the research\?$/);
+    expect(objectiveRule(card)).toMatch(/you lead it/);
+    expect(objectiveRule(card)).toMatch(/Your agenda for this call, in this order:\n1\. /);
   });
-  it("asks it once on the whole call, even after a switch, and goes into specifics only when he does", async () => {
-    expect(MANAGER_MANNER).toMatch(/once on this whole call: if it was asked already on this call \(by you, or by the partner before a switch\), never ask it again/);
-    expect(MANAGER_MANNER).toMatch(/Go into specifics .* only when he does/);
+  it("leads after a switch too, and stays on the big picture", async () => {
+    expect(MANAGER_MANNER).toMatch(/Never open with "What's new since we last spoke\?"/);
+    expect(MANAGER_MANNER).toMatch(/Stay on the big picture/);
     expect(objectiveCallInstructions("House: Buy a house")).toContain(MANAGER_MANNER);
     const r = await switchAnswer("Buy a house", { home: "Team desk partner", cards: async () => [card], pack: async () => "pack", objectiveName: levelName });
     expect(r.result).toContain(MANAGER_MANNER);

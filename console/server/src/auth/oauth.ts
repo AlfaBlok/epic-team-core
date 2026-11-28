@@ -150,6 +150,16 @@ export const customerLogins = (env: NodeJS.ProcessEnv = process.env) =>
     .filter((f) => f.length === 4 && f.every(Boolean) && (f[2] === "team" || f[2] === "social"))
     .map(([provider, email, product, login]) => ({ provider, email, product: product as Product, login }));
 
+/**
+ * Is this session email one of the owner's own declared logins (CONSOLE_CUSTOMER_LOGINS)? Its mapped login, or the
+ * provider email itself: on the social site his Google signs in to his own the social product workspace as itself (28 Nov,
+ * vn_cc825282 "If I call the Epic Social guy, I call him from Epic Social"). Only the declared emails, never anyone else.
+ */
+export const isOwnerLoginEmail = (email: string, env: NodeJS.ProcessEnv = process.env): boolean => {
+  const e = email.trim().toLowerCase();
+  return !!e && customerLogins(env).some((l) => l.login === e || l.email === e);
+};
+
 /** The store names of a provider's app for a site's product (see the module comment). */
 export function credNames(provider: ProviderId, product: Product): { id: string[]; secret: string[]; callbackHost?: string } {
   const P = product.toUpperCase();
