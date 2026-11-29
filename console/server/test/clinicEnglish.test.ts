@@ -65,6 +65,15 @@ describe("the Irish demo clinic", () => {
     expect(sent[0].subject).toMatch(/^Your invite/);
     expect(sent[0].text).toMatch(/https:\/\/host1\.example\.com\/clinics\/demo\?i=[a-z0-9]{20}/);
   });
+  it("both demo pages wear the landing page's brand and promise no number (online only)", async () => {
+    const { app } = setup();
+    const NET = { "cf-connecting-ip": "203.0.113.9" };
+    for (const h of [await (await app.request("/api/public/clinic/harbour-dental-demo")).text(), await (await app.request("/api/public/clinic/harbour-dental-demo", { headers: NET })).text()]) {
+      expect(h).toContain("/clinics/fonts/source-serif-4.woff2");
+      expect(h).toContain('class="wordmark" href="/clinics/"');
+      expect(h).not.toMatch(/your (own )?number|ring the number/i);
+    }
+  });
   it("senderAs keeps the address and shows the product", () => {
     expect(senderAs("noreply@example.com", { clinic: "X", sales: { company: "Epic Voice Clinic" } as any })).toBe("Epic Voice Clinic <noreply@example.com>");
   });

@@ -11,6 +11,7 @@ import { sites } from "./identity.js";
 import { tracePage, type FollowUp } from "./clinicFollowUp.js";
 import { questionsIn, whoAnswered, type Leads } from "./clinicLeads.js";
 import { activationPage, clinicPlan, ensureClinicPlans, planOn } from "./clinicPlan.js";
+import { brandFoot, brandHead, brandNav } from "./clinicBrand.js";
 import { INVITE_CALLS_PER_DAY, fromInternet, gated, invitePage, type Invites } from "./clinicInvites.js";
 import {
   CLINIC_SETUP_MAX_S,
@@ -63,6 +64,8 @@ export interface ClinicSales {
   followUp: string;
   /** where a clinic writes to have its data deleted or object (shown in the letter page's privacy note). */
   contact?: string;
+  /** who runs the product, one line for the branded pages' footer. */
+  legal?: string;
 }
 export interface Clinic {
   slug: string;
@@ -149,6 +152,7 @@ export const clinicIn = z.object({
       terms: z.string().max(400).optional(),
       followUp: z.string().max(200),
       contact: z.string().max(120).optional(),
+      legal: z.string().max(200).optional(),
     })
     .optional(),
 });
@@ -1286,55 +1290,87 @@ export const CALL_UI_EN = {
   mic: "The call needs your microphone.",
 };
 
-/** an English clinic's call page (the Irish demo): one button, and the questions callers are likely to ask, each one tap. */
+/** an English clinic's call page (the Irish demo, /clinics/demo?i=…): one button, and the questions callers are likely to
+ * ask, each one tap; in the product's brand of the landing page, online only (a call from the browser, no number). */
 function clinicPageEn(c: Clinic, o: { ring?: boolean } = {}): string {
   const s = c.sales;
   const who = c.receptionist ?? "Reception";
   const days = WEEKDAYS.slice(1).concat(WEEKDAYS[0]).filter((d) => (c.hours[d] ?? []).length);
   const title = s ? `Hear ${who} answer · ${s.company}` : `${c.clinic} · Call reception`;
+  const euro = s?.price.match(/(\d+)\s*euro/i)?.[1];
+  const css = `
+.call{margin-top:40px;max-width:30rem}
+#call,#hang{width:100%;min-height:56px;font-size:1.0625rem}
+#hang{display:none;margin-top:8px}
+#status{min-height:1.5em;margin-top:12px;color:var(--muted);font-size:.9375rem}
+#lines{list-style:none;padding:0;margin:24px 0 0}
+#lines li{padding-block:12px;border-top:1px solid var(--rule);font-family:var(--serif);font-size:1.125rem;line-height:1.4}
+#lines li:last-child{border-bottom:1px solid var(--rule)}
+#lines li b{display:block;font-family:var(--sans);font-size:.8125rem;font-weight:600;color:var(--muted);margin-bottom:2px}
+#lines li.voice b{color:var(--ink-2)}
+#trace{margin-top:16px}
+.qs h2{font-family:var(--sans);font-size:1.25rem;font-weight:600;letter-spacing:0;max-width:none}
+.qs .small{margin-top:6px}
+.asks{list-style:none;padding:0;margin:20px 0 0;border-bottom:1px solid var(--rule)}
+.asks button{display:grid;grid-template-columns:minmax(0,9.5rem) minmax(0,1fr);gap:16px;width:100%;text-align:left;padding:14px 0;border:0;border-top:1px solid var(--rule);background:transparent;color:var(--ink);cursor:pointer}
+.asks button:hover .q{color:var(--ink-2);text-decoration:underline;text-decoration-color:var(--rule);text-underline-offset:.2em}
+.asks .t{font-size:.875rem;font-weight:600;color:var(--muted);padding-top:2px}
+.asks .q{font-family:var(--serif);font-size:1.125rem;line-height:1.35}
+.price-in{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:64px;align-items:center}
+.figure{background:var(--paper-3);border-radius:var(--radius);padding:56px 40px}
+.amount{font-family:var(--serif);font-variant-numeric:tabular-nums;font-size:clamp(4rem,8vw,7rem);line-height:.95;letter-spacing:-0.03em}
+.per{margin-top:12px;font-size:1.25rem}
+.trial{margin-top:20px;color:var(--ink-2);font-weight:600}
+.practice{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:64px;margin-top:40px}
+@media (max-width:60rem){.price-in,.practice{grid-template-columns:minmax(0,1fr);gap:40px}}
+@media (max-width:40rem){.asks button{grid-template-columns:minmax(0,1fr);gap:2px}.figure{padding:40px 24px}}
+`;
   return `<!doctype html>
-<html lang="en-IE"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="robots" content="noindex"><title>${esc(title)}</title>
-<style>
-${PAGE_CSS}
-.asks{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,260px),1fr));gap:8px;margin:0;padding:0;list-style:none}
-.asks button{width:100%;text-align:left;padding:12px 14px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink);font:15px/1.4 Inter,system-ui,sans-serif;cursor:pointer}
-.asks button:hover{border-color:var(--green)}
-.asks button:focus-visible,#call:focus-visible,#hang:focus-visible{outline:2px solid var(--green);outline-offset:2px}
-.asks b{display:block;font-size:13px;font-weight:600;color:var(--green);margin-bottom:2px}
-</style></head><body><main>
-<span class="tag">${s ? `Live demo · ${esc(s.company)}` : esc(c.city)}</span>
-<h1>${s ? `Ring ${esc(c.clinic)} and hear ${esc(who)} answer` : esc(c.clinic)}</h1>
-<p class="punch">${s ? `${esc(who)} is the AI receptionist on this made-up Irish practice's phone line. Ask what your patients ask, the way they ask it.` : `Call reception: ${esc(who)} answers, books and passes on what needs a person.`}</p>
-<div class="flow" aria-hidden="true">${["A patient rings", `${who} answers`, "Booked, noted or put through"].map((f) => `<span>${esc(f)}</span>`).join("<i>→</i>")}</div>
-<button id="call" data-testid="call-start" disabled>${o.ring ? "Answer" : `Call ${esc(who)}`}</button>
-<button id="hang" data-testid="call-hangup">Hang up</button>
+<html lang="en-IE"><head>${brandHead(title, css)}</head><body>
+${brandNav(s?.company ?? c.clinic)}
+<main>
+<section class="hero" aria-labelledby="h"><div class="container split">
+<div>
+<h1 id="h">${s ? `Call ${esc(c.clinic)} and hear ${esc(who)} answer.` : esc(c.clinic)}</h1>
+<p class="lead">${s ? `${esc(who)} is the AI receptionist of this made-up ${esc(c.city)} practice. Ask what your patients ask, the way they ask it.` : `Call reception: ${esc(who)} answers, books and passes on what needs a person.`}</p>
+<div class="call">
+<button id="call" class="btn" data-testid="call-start" disabled>${o.ring ? "Answer" : `Call ${esc(who)}`}</button>
+<button id="hang" class="btn btn-quiet" data-testid="call-hangup">Hang up</button>
 <p id="status" role="status">Getting the line ready…</p>
 <ul id="lines" aria-live="polite"></ul>
 <p id="trace" class="small" hidden><a data-testid="call-trace" href="#">Your call and what is still to do</a>: this page is yours alone, keep it.</p>
-<section id="questions" data-testid="likely-questions"><h2>What callers to an Irish practice ask</h2>
-<p class="small" style="margin:0 0 10px">Tap one to ask it on the call, or say it in your own words.</p>
-<ul class="asks">${LIKELY_QUESTIONS_EN.map((q) => `<li><button type="button" data-ask="${esc(q.ask)}"><b>${esc(q.topic)}</b>${esc(q.ask)}</button></li>`).join("")}</ul>
+</div>
+</div>
+<section id="questions" class="qs" data-testid="likely-questions" aria-labelledby="qh">
+<h2 id="qh">What callers to an Irish practice ask</h2>
+<p class="small">Tap one to ask it on the call, or say it in your own words.</p>
+<ul class="asks">${LIKELY_QUESTIONS_EN.map((q) => `<li><button type="button" data-ask="${esc(q.ask)}"><span class="t">${esc(q.topic)}</span><span class="q">${esc(q.ask)}</span></button></li>`).join("")}</ul>
 </section>
+</div></section>
 ${
   s
-    ? `<section id="offer"><h2>What your clinic gets</h2>
-<p>${esc(s.what)}</p>
-<p class="price">${esc(s.price.replace(/,.*$/, ""))}</p>
-<table>
-<tr><td>Every call to your number, answered</td><td>${esc(s.price.replace(/,.*$/, ""))}</td></tr>
-<tr><td>Free trial on your own number</td><td>${s.trialDays} days</td></tr>
-<tr><td>Setting up</td><td>one 45 minute call</td></tr>
-</table>
-<p class="small">${esc(s.terms ?? "")} Ask ${esc(who)} to have the team ring you.</p></section>`
+    ? `<section id="offer" class="band mist" aria-labelledby="oh"><div class="container price-in">
+${euro ? `<div class="figure"><p class="amount">€${esc(euro)}</p><p class="per">a month per clinic</p><p class="trial">The first ${s.trialDays} days are free.</p></div>` : ""}
+<div><h2 id="oh">What your clinic gets.</h2>
+<ul class="rows">
+<li><span>Setting up</span><span>One 45 minute call with us</span></li>
+<li><span>How it answers</span><span>Online, in a call from your browser</span></li>
+<li><span>Free trial</span><span>${s.trialDays} days, from your own link</span></li>
+<li><span>Leaving</span><span>Cancel any month</span></li>
+</ul>
+<p class="small" style="margin-top:16px">Ask ${esc(who)} on the call and our team gets back to you.</p></div>
+</div></section>`
     : ""
 }
-<section id="clinic"><h2>The practice ${c.madeUp ? "(made up for the demo)" : ""}</h2>
-<table>${days.map((d) => `<tr><td>${dayEn(d)}</td><td>${c.hours[d].map((r) => r.replace("-", "–")).join(", ")}</td></tr>`).join("")}</table>
-<table style="margin-top:12px">${c.services.map((x) => `<tr><td>${esc(x.name)}</td><td>${esc(x.price)}</td></tr>`).join("")}</table>
-</section>
-<p class="small" style="margin-top:24px">${c.madeUp ? "Demo practice: patients, appointments and prices are made up. " : ""}You need a microphone. We keep the text of the call, never the audio. ${esc(who)} never rings anyone: it only answers.${s?.contact ? ` Questions: ${esc(s.contact)}.` : ""}</p>
+<section id="clinic" class="band" aria-labelledby="ch"><div class="container">
+<h2 id="ch">The practice${c.madeUp ? ", made up for the demo" : ""}.</h2>
+<div class="practice">
+<div><h3>Opening hours</h3><ul class="rows">${days.map((d) => `<li><span>${dayEn(d)}</span><span>${c.hours[d].map((r) => r.replace("-", "–")).join(", ")}</span></li>`).join("")}</ul></div>
+<div><h3>Prices</h3><ul class="rows">${c.services.map((x) => `<li><span>${esc(x.name)}</span><span>${esc(x.price)}</span></li>`).join("")}</ul></div>
+</div>
+</div></section>
 </main>
+${brandFoot({ company: s?.company, contact: s?.contact, legal: s?.legal, note: `${c.madeUp ? "Demo practice: patients, appointments and prices are made up. " : ""}You need a microphone. We keep the text of the call, never the audio. ${who} never rings anyone: it only answers.` })}
 ${callScript(c.slug, "/calls", ["free_slots", "book_appointment", "book_follow_up", "file_ticket", "qualify_lead"], who, "", { ui: CALL_UI_EN })}</body></html>`;
 }
 

@@ -82,6 +82,11 @@ describe("the persona check", () => {
     ]);
   });
 
+  it("a milestone he retired (docs/pursuits.json retired.milestones) leaves the list", () => {
+    const s = store([mk("oldsite"), mk("tax")], { oldsite: [{ name: "Delivery Manager", enabled: false }], tax: [{ name: "Delivery Manager", enabled: false }] });
+    expect(milestoneGaps(s, home, new Set(["oldsite"])).map((g) => g.id)).toEqual(["tax"]);
+  });
+
   it("an objective turns when any milestone under its epics has a Delivery Manager on; other worlds are read by repo", () => {
     const s = store([mk("house", { repo: "acme/house_decision" }), mk("team", { repo: "acme/team", path: "docs/spines/root.md" })], {
       team: [{ name: "Delivery Manager", enabled: true }],

@@ -52,7 +52,7 @@ import { PersonaLogTab } from "@/components/personaLogTab";
 import { ConsumptionTab } from "@/components/consumptionTab";
 import { homeFilesOf, pagesOfObjective } from "@/lib/wheelPages";
 import { FoldChevron } from "@/components/foldChevron";
-import { GOAL_INBOX_TAB, GoalPills, RING_ARC_ORDER, ringArcs, SetWheel, STATE_FILL, topObjectives, useGoalSets } from "@/components/goalRing";
+import { GOAL_INBOX_TAB, GoalPills, RING_ARC_ORDER, ringArcs, SetWheel, sidebarObjectives, STATE_FILL, topObjectives, useGoalSets } from "@/components/goalRing";
 export { GOAL_INBOX_TAB, GoalPills, RING_ARC_ORDER, ringArcs, SetWheel, STATE_FILL, topObjectives, useGoalSets };
 import { WhereWeAreBox } from "@/components/whereWeAre";
 import { knownDoor } from "@/lib/useSocial";
@@ -1061,7 +1061,8 @@ export function SidebarGoalSetsOf({
   const { countFor, rows } = useSetInbox(data);
   const { pathname } = useLocation();
   const activeId = pathname.startsWith(`/${SCORECARDS_PATH}/`) ? decodeURIComponent(pathname.slice(SCORECARDS_PATH.length + 2).split("/")[0]) : undefined;
-  const top = topObjectives(data?.nodes);
+  // the one list the phone directory reads too (sidebarObjectives): the groups below draw it in this order.
+  const top = sidebarObjectives(data?.nodes);
   if (!top.length) return null;
   const asks = rows.filter((r) => r.kind === "ask").length;
   const reviews = rows.length - asks;

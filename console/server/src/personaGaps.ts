@@ -53,11 +53,15 @@ type GapStore = {
 const teamsOn = (s: GapStore, milestoneId: string) =>
   s.listAssignments({ milestoneId }).map((a) => ({ persona: s.getPersona(a.personaId)?.name ?? "", enabled: a.enabled, parked: !!a.parkedAt && a.parkedReason !== "settled" }));
 
-/** every live milestone (not settled, not paused) of every world with no Delivery Manager turning it. */
-export function milestoneGaps(s: GapStore, worldOf: (id: string) => string): PersonaGap[] {
+/**
+ * every live milestone (not settled, not paused, not one he retired) of every world with no Delivery Manager turning it.
+ * A milestone the owner retired (docs/pursuits.json `retired.milestones`) is off his list, so it is out of this one too
+ * (its files and page stay; retiring is not deleting).
+ */
+export function milestoneGaps(s: GapStore, worldOf: (id: string) => string, retired: ReadonlySet<string> = new Set()): PersonaGap[] {
   return s
     .listMilestones()
-    .filter((m) => !m.settledAt && !m.paused)
+    .filter((m) => !m.settledAt && !m.paused && !retired.has(m.id))
     .flatMap((m): PersonaGap[] => {
       const t = turnerOf(teamsOn(s, m.id));
       return t === "on" ? [] : [{ kind: "milestone", id: m.id, title: m.title, world: worldOf(m.id), turner: t, why: gapWords(t), milestoneId: m.id }];

@@ -20,6 +20,7 @@ import { SidebarObjective, topObjectives, useGoalSets, useSetInbox } from "@/com
 import { SCORECARDS_PATH, scorecardHref } from "@/lib/scorecards";
 import { SET_NAME } from "@/lib/scorecards";
 import { useSkin } from "@/lib/skin";
+import { DirectoryBody, sidebarEntries, socialHref } from "@/voice/PhoneDirectory";
 
 /**
  * the objectives the config repo gives this app (docs/pursuits.json `apps` holds the skin's id), in the owner's order. An app
@@ -172,6 +173,16 @@ export function SidebarCampaigns({ onNavigate }: { onNavigate?: () => void }) {
       </NavLink>
     </div>
   );
+}
+
+/**
+ * the social skin's phone directory lines: exactly the entries SidebarCampaigns draws (the same useCampaignHome list and
+ * the same pages), one manager each, nothing else.
+ */
+export function SocialDirectory({ onPick }: { onPick?: () => void }) {
+  const { nodes, read, configured } = useCampaignHome();
+  if (!read) return <p className="text-xs text-muted-foreground">Reading your objectives…</p>;
+  return <DirectoryBody entries={sidebarEntries(nodes, socialHref(configured))} onPick={onPick} />;
 }
 
 /** the one-line answer: each campaign's number, then what waits on him. */

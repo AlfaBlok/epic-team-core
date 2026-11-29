@@ -5,6 +5,7 @@ import type { MailSender } from "./auth/emailAccess.js";
 import { clientAddress } from "./clientAddress.js";
 import { esc, type Clinic } from "./clinicDemo.js";
 import { sites } from "./identity.js";
+import { brandFoot, brandHead, brandNav } from "./clinicBrand.js";
 
 /**
  * The demo clinic opens from the internet by invite only (the owner, 27 Nov: "It's not like totally open.
@@ -300,23 +301,66 @@ f.onsubmit = async (e) => {
 </script></body></html>`;
 }
 
-/** the English invite page (the Irish demo): what it is, and the email box that brings the invite. */
+/** the English invite page (the Irish demo, /clinics/demo): what it is and the email box that brings the invite, in the
+ * product's brand of the landing page. Online only: a call from the browser, no number. */
 export function invitePageEn(c: Clinic, o: { bad?: boolean } = {}): string {
   const s = c.sales;
   const who = c.receptionist ?? "our receptionist";
-  return invitePage({ ...c, lang: undefined }, o)
-    .replace('<html lang="es">', '<html lang="en-IE">')
-    .replace(/<title>.*?<\/title>/, `<title>Get your invite · ${esc(s?.company ?? c.clinic)}</title>`)
-    .replace(/<span class="tag">.*?<\/span>/, `<span class="tag">Demo by invite${s ? ` · ${esc(s.company)}` : ""}</span>`)
-    .replace(/<h1>.*?<\/h1>/, `<h1>Hear ${esc(who)}, our AI receptionist, answer the phone</h1>`)
-    .replace(/<p class="punch">.*?<\/p>/, `<p class="punch">The live demo works by invite. Leave your email and we send you your own link.</p>`)
-    .replace(/<div class="flow" aria-hidden="true">.*?<\/div>/, `<div class="flow" aria-hidden="true"><span>Your email</span><i>→</i><span>Your invite</span><i>→</i><span>Talk to ${esc(who)}</span></div>`)
-    .replace('<label for="email">Su correo</label>', '<label for="email">Your email</label>')
-    .replace('placeholder="Su correo"', 'placeholder="Your email"')
-    .replace(">Recibir mi invitación<", ">Send my invite<")
-    .replace("Este enlace de invitación no es válido o ha caducado. Pida uno nuevo.", "This invite link is not valid or has expired. Ask for a new one.")
-    .replace(/<p class="small" style="margin-top:28px">.*?<\/p>/, `<p class="small" style="margin-top:28px">Each invite is for one email and works for ${INVITE_DAYS} days. We use your email only to send the link.</p>`)
-    .replace('"Enviando…"', '"Sending…"')
-    .replace('"No se pudo enviar. Pruebe otra vez."', '"Could not send. Try again."')
-    .replace('"Listo. Le hemos enviado su invitación a " + f.email.value + ". Mire también en correo no deseado."', '"Done. Your invite is on its way to " + f.email.value + ". Check your spam folder too."');
+  const company = s?.company ?? c.clinic;
+  const css = `
+.ask{margin-top:40px;max-width:30rem}
+.ask label{display:block;font-size:.875rem;font-weight:600;color:var(--ink-2);margin-bottom:8px}
+.field{display:flex;gap:8px}
+.field input[type=email]{flex:1;min-width:0;min-height:52px;padding:0 16px;border:1px solid var(--ink);border-radius:var(--radius);background:#fff;color:var(--ink)}
+.field input::placeholder{color:var(--muted)}
+#msg{min-height:1.5em;margin-top:12px;color:var(--ink-2);font-weight:600}
+#msg:empty{margin:0}
+.ask .small{margin-top:12px;max-width:44ch}
+.hide{position:absolute;left:-9999px}
+@media (max-width:40rem){.field{flex-direction:column}}
+`;
+  return `<!doctype html>
+<html lang="en-IE"><head>${brandHead(`Get your invite · ${company}`, css)}</head><body>
+${brandNav(company)}
+<main>
+<section class="hero" aria-labelledby="h"><div class="container split">
+<div>
+<h1 id="h">Hear ${esc(who)} answer a patient.</h1>
+<p class="lead">Call our made-up ${esc(c.city)} practice from your browser and ask what your patients ask. The demo works by invite, one link for each email.</p>
+<form id="ask" class="ask" method="post" action="/api/public/clinic/${esc(c.slug)}/invitacion">
+<label for="email">Your email</label>
+<div class="field">
+<input id="email" name="email" type="email" required maxlength="120" autocomplete="email" placeholder="Your work email" data-testid="invite-email">
+<button id="send" class="btn" data-testid="invite-send">Send my invite</button>
+</div>
+<input class="hide" name="web" tabindex="-1" autocomplete="off" aria-hidden="true">
+<p id="msg" role="status">${o.bad ? "This invite link is not valid or has expired. Ask for a new one." : ""}</p>
+<p class="small">Each invite is for one email and works for ${INVITE_DAYS} days. We use your email only to send the link.</p>
+</form>
+</div>
+<figure class="photo"><img src="/clinics/img/reception.webp" alt="A dental clinic reception in daylight" width="1376" height="768"></figure>
+</div></section>
+<section class="band mist" aria-labelledby="how"><div class="container">
+<h2 id="how">Three steps to the call.</h2>
+<ol class="steps">
+<li><span class="n">1</span><h3>Your email</h3><p>Leave it above. Nothing else to fill in.</p></li>
+<li><span class="n">2</span><h3>Your invite</h3><p>Your own link arrives by email in a minute.</p></li>
+<li><span class="n">3</span><h3>Talk to ${esc(who)}</h3><p>Open it and call from your browser, microphone on.</p></li>
+</ol>
+</div></section>
+</main>
+${brandFoot({ company, contact: s?.contact, legal: s?.legal, note: "The demo practice and its prices are made up. We keep the text of demo calls, never the audio." })}
+<script>
+const f = document.getElementById("ask"), b = document.getElementById("send"), m = document.getElementById("msg");
+f.onsubmit = async (e) => {
+  e.preventDefault(); b.disabled = true; m.textContent = "Sending…";
+  try {
+    const r = await fetch(f.action, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email: f.email.value, web: f.web.value }) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error((j.error && j.error.message) || "Could not send. Try again.");
+    f.email.disabled = true; b.style.display = "none";
+    m.textContent = "Done. Your invite is on its way to " + f.email.value + ". Check your spam folder too.";
+  } catch (err) { m.textContent = err.message; b.disabled = false; }
+};
+</script></body></html>`;
 }

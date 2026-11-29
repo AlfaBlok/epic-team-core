@@ -2,11 +2,13 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
-import { BOARD_ENTRY, campaignEntries, DirectoryList, objectiveEntries, TopCall } from "./PhoneDirectory";
+import { DirectoryBody, objectiveEntries, sidebarEntries, socialHref, TopCall } from "./PhoneDirectory";
+import { sidebarObjectives } from "@/components/goalRing";
+import { appObjectives } from "@/components/campaignHome";
 import type { ScorecardNode } from "@/api/pursuit-types";
 
-// one phone directory lists everyone he can call, the board first, then each objective's or
-// campaign's manager in his order; each Call opens that level's own page with its call starting (?call=1).
+// the owner asked why a directory did not match its own objectives: the directory is the app's sidebar, line for line: one source, one manager per sidebar
+// entry, nothing else. The Team desk partner is the phone at the top.
 
 afterEach(cleanup);
 
@@ -14,36 +16,45 @@ const node = (id: string, name: string, over: Partial<ScorecardNode> = {}): Scor
   ({ id, kind: "pursuit", name, greens: 1, total: 4, state: "red", spines: [], children: [], rows: [], ...over }) as ScorecardNode;
 
 describe("the phone directory", () => {
-  it("lists each objective's manager in his order, folded ones left out, each a prepared call link", () => {
-    const e = objectiveEntries([node("acme-live", "Acme: Launch Acme"), node("one-offs", "Hub: Handle one-offs", { foldedInto: "alignment" } as Partial<ScorecardNode>), node("hub-launch", "Hub: Launch Hub", { greens: 1, total: 16 }), node("old", "Old: Parked one", { parked: true })]);
-    expect(e.map((x) => x.who)).toEqual(["Launch Acme manager", "Launch Hub manager"]);
-    expect(e[1]).toMatchObject({ title: "Hub: Launch Hub", about: "1 of 16 key results green", href: "/sets/hub-launch?call=1", light: "red" });
+  it("console skin: one line per sidebar entry, in the sidebar's order (groups first), folded ones left out like the sidebar", () => {
+    const nodes = [
+      node("acme-live", "Acme: Launch Acme", { group: "business" } as Partial<ScorecardNode>),
+      node("one-offs", "Hub: Handle one-offs", { foldedInto: "alignment" } as Partial<ScorecardNode>),
+      node("hub-launch", "Hub: Launch Hub", { greens: 1, total: 16, group: "central" } as Partial<ScorecardNode>),
+      node("old", "Old: Parked one", { parked: true }),
+    ];
+    const e = objectiveEntries(nodes);
+    expect(e.map((x) => x.key)).toEqual(sidebarObjectives(nodes).map((n) => n.id));
+    expect(e.map((x) => x.who)).toEqual(["Launch Hub manager", "Launch Acme manager", "Parked one manager"]);
+    expect(e[0]).toMatchObject({ title: "Hub: Launch Hub", about: "1 of 16 key results green", href: "/sets/hub-launch?call=1", light: "red" });
   });
 
-  it("lists each campaign's manager on its chat with the call starting", () => {
-    expect(campaignEntries([{ id: "ms_1", title: "Acme testers" }])).toEqual([{ key: "ms_1", title: "Acme testers", who: "Acme testers manager", href: "/milestones/ms_1?tab=chat&call=1" }]);
+  it("social skin: the objectives its config names (apps), the same list its sidebar draws, each on its objective page", () => {
+    const nodes = [node("acme-live", "Acme: Launch Acme", { apps: ["social"] } as Partial<ScorecardNode>), node("other", "Other: Do another thing"), node("hub-van", "Hub: Market the van", { apps: ["social"] } as Partial<ScorecardNode>)];
+    const side = appObjectives(nodes, "social");
+    const e = sidebarEntries(side, socialHref(true));
+    expect(e.map((x) => x.key)).toEqual(["acme-live", "hub-van"]);
+    expect(e.map((x) => x.href)).toEqual(["/sets/acme-live?call=1", "/sets/hub-van?call=1"]);
   });
 
-  it("draws the board first, then every manager with its own Call, the full name never cut", () => {
-    const entries = [BOARD_ENTRY, ...objectiveEntries([node("a", "Cars: Market Mi Proximo Descapotable, the long name kept whole")])];
+  it("social skin with no configured objectives: its campaigns, each on its chat with the call starting, inside the app", () => {
+    const e = sidebarEntries([node("ms_1", "Acme testers")], socialHref(false));
+    expect(e[0]).toMatchObject({ key: "ms_1", who: "Acme testers manager", href: "/milestones/ms_1?tab=chat&call=1" });
+    expect(e[0].href).toMatch(/^\/[^/]/);
+  });
+
+  it("draws only the sidebar's entries, the full name never cut, and names the phone at the top for the Team desk", () => {
     render(
       <MemoryRouter>
-        <DirectoryList entries={entries} />
+        <DirectoryBody entries={objectiveEntries([node("a", "Hub: Market the long named product, the long name kept whole")])} />
       </MemoryRouter>,
     );
     const calls = screen.getAllByTestId("directory-call");
-    expect(calls).toHaveLength(2);
-    expect(calls[0].getAttribute("href")).toBe("/chat?call=partner");
-    expect(calls[0].getAttribute("aria-label")).toBe("Call the Team desk partner");
-    expect(screen.getAllByTestId("directory-title")[1].textContent).toBe("Cars: Market Mi Proximo Descapotable, the long name kept whole");
-  });
-
-  // 28 Nov (vn_cc825282 "If I'm in Epic Social, I'm in Epic Social"; dx_80944520 "why is it that I don't have a call
-  // directory?"): the social product lists its own campaigns, and every line calls inside the app he is in (a path, never a host).
-  it("every line of the the social product directory calls inside the app he is in", () => {
-    const entries = [BOARD_ENTRY, ...campaignEntries([{ id: "ms_a", title: "Social testers" }, { id: "ms_b", title: "Epic launch campaign" }])];
-    expect(entries.map((e) => e.who)).toEqual(["Team desk partner", "Social testers manager", "Epic launch campaign manager"]);
-    for (const e of entries) expect(e.href).toMatch(/^\/[^/]/);
+    expect(calls).toHaveLength(1);
+    expect(calls[0].getAttribute("href")).toBe("/sets/a?call=1");
+    expect(screen.getAllByTestId("directory-entry")[0].getAttribute("data-set")).toBe("a");
+    expect(screen.getAllByTestId("directory-title")[0].textContent).toBe("Hub: Market the long named product, the long name kept whole");
+    expect(screen.getByTestId("directory-count").textContent).toContain("The phone at the top calls your Team desk partner");
   });
 
   it("the phone at the top calls the Team desk partner in the same app", () => {

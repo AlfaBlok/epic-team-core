@@ -4,7 +4,7 @@
 import type { KeyboardEvent, MouseEvent } from "react";
 import { useNavigate } from "react-router-dom";
 import { api } from "@/api";
-import type { ScorecardNode, ScorecardRow, ScorecardRowState, ScorecardsBody } from "@/api/pursuit-types";
+import { OBJECTIVE_GROUPS, type ScorecardNode, type ScorecardRow, type ScorecardRowState, type ScorecardsBody } from "@/api/pursuit-types";
 import { CountPill, PILL_TITLES } from "@/components/homeSection";
 import { useSharedQuery } from "@/lib/data";
 
@@ -108,4 +108,16 @@ export function GoalPills({ c, to, onNavigate, milestoneId, ids = { ask: "sideba
 
 /** the top objectives in his order, less the ones shown inside another (their file's `foldedInto`). */
 export const topObjectives = (nodes: ScorecardNode[] | undefined) => (nodes ?? []).filter((n) => !n.foldedInto);
+
+/**
+ * the console skin's sidebar entries, top to bottom: his groups in their order (central first), each in his order, then
+ * the ones in no group. One list for the sidebar and the phone directory (the owner asked why a directory did not match
+ * its own objectives), so the two never differ.
+ */
+export function sidebarObjectives(nodes: ScorecardNode[] | undefined): ScorecardNode[] {
+  const top = topObjectives(nodes);
+  if (!top.some((n) => n.group)) return top;
+  const known = (g: unknown) => OBJECTIVE_GROUPS.some((x) => x.id === g);
+  return [...OBJECTIVE_GROUPS.flatMap((g) => top.filter((n) => n.group === g.id)), ...top.filter((n) => !known(n.group))];
+}
 

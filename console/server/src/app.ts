@@ -2336,9 +2336,11 @@ export function createApp(
       /* no file: his pursuits only */
     }
     const objectives: ObjectiveIn[] = [...(body?.pursuits ?? []).filter((p) => !p.parked).map((p) => ({ id: p.id, name: p.name, epics: p.epics })), ...other];
-    const every = [...objectiveGaps(objectives, all, world), ...milestoneGaps(all, world)];
+    // the milestones the owner retired (docs/pursuits.json `retired.milestones`) are off this list too
+    const retired = new Set(body ? (withMilestones(body, all).retiredMilestones ?? []) : []);
+    const every = [...objectiveGaps(objectives, all, world), ...milestoneGaps(all, world, retired)];
     const gaps = every.filter((g) => !isTestWorld(g.world));
-    return c.json({ ok: !gaps.some(isGap), gaps, testsLeftOut: every.length - gaps.length, checked: { objectives: objectives.length, milestones: all.listMilestones().filter((m) => !m.settledAt && !m.paused).length }, at: new Date().toISOString() });
+    return c.json({ ok: !gaps.some(isGap), gaps, testsLeftOut: every.length - gaps.length, checked: { objectives: objectives.length, milestones: all.listMilestones().filter((m) => !m.settledAt && !m.paused && !retired.has(m.id)).length }, at: new Date().toISOString() });
   });
   // the people he calls, by name and face (docs/personas/managers.json); the call directory draws it
   api.get("/managers", (c) => {

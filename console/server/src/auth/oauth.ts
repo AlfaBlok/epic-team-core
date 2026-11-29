@@ -33,8 +33,8 @@ import { ENABLE_SCOPE, expectedChannels, projectNumberOf, resultPage, YOUTUBE_KE
  *   GOOGLE_OAUTH_CLIENT_ID, GOOGLE_OAUTH_CLIENT_SECRET          one Google client, both sites' callbacks
  *   GITHUB_OAUTH_TEAM_CLIENT_ID, GITHUB_OAUTH_TEAM_CLIENT_SECRET     cloud.epicteam.app (was app.epicteam.app)
  *   GITHUB_OAUTH_SOCIAL_CLIENT_ID, GITHUB_OAUTH_SOCIAL_CLIENT_SECRET cloud.social.app (was app.social.app)
- * (GOOGLE_OAUTH_<TEAM|SOCIAL>_CLIENT_ID/_SECRET, when set, win for that site.)
- * `<GOOGLE|GITHUB>_OAUTH_<TEAM|SOCIAL>_CALLBACK_HOST` (env or store, optional) sends the provider back to that
+ * (GOOGLE_OAUTH_<TEAM|SOCIAL>_CLIENT_ID/_SECRET, set in env, win for that site; env only.)
+ * `<GOOGLE|GITHUB>_OAUTH_<TEAM|SOCIAL>_CALLBACK_HOST` (env only, optional) sends the provider back to that
  * host instead of this one, for a renamed site whose new callback the app does not list yet: cloud.epicteam.app with
  * `app.epicteam.app`, whose Traefik route redirects the callback (path and query kept) to cloud.epicteam.app, where this
  * browser's state cookie is. Remove the value once the app lists the new callback.
@@ -172,14 +172,18 @@ export function credNames(provider: ProviderId, product: Product): { id: string[
 /**
  * Env, else the console's store; cached 5 minutes, values never logged. A missing name is cached 30 minutes: sign-in
  * pages ask for names no store has on every load, and a store read can be slow; a new key shows within that, a restart at once.
+ * Only each list's last name (the app's own key) is looked up in the store; the optional ones (a site's own
+ * Google client, the callback host) are env only: no store held any of the 8, so each look-up was an empty read every
+ * half hour (about 200 since 28 Nov).
  */
 export function storeCreds(o: { env?: NodeJS.ProcessEnv; read?: (file: string) => Promise<string | undefined>; now?: () => number } = {}): CredsOf {
   const env = o.env ?? process.env;
   const read = o.read ?? sudoRead;
   const now = o.now ?? Date.now;
   const cache = new Map<string, { v: string | undefined; at: number }>();
-  const value = async (name: string) => {
+  const value = async (name: string, envOnly = false) => {
     if (env[name]?.trim()) return env[name]!.trim();
+    if (envOnly) return undefined;
     const c = cache.get(name);
     if (c && now() - c.at < (c.v ? 5 : 30) * 60_000) return c.v;
     const v = (await read(keyFile(name)).catch(() => undefined))?.trim() || undefined;
@@ -187,8 +191,8 @@ export function storeCreds(o: { env?: NodeJS.ProcessEnv; read?: (file: string) =
     return v;
   };
   const first = async (names: string[]) => {
-    for (const n of names) {
-      const v = await value(n);
+    for (const [i, n] of names.entries()) {
+      const v = await value(n, i < names.length - 1);
       if (v) return v;
     }
     return undefined;
@@ -199,7 +203,7 @@ export function storeCreds(o: { env?: NodeJS.ProcessEnv; read?: (file: string) =
     const clientId = await first(n.id);
     const clientSecret = clientId ? await first(n.secret) : undefined;
     if (!clientId || !clientSecret) return undefined;
-    const via = n.callbackHost ? (await value(n.callbackHost))?.toLowerCase() : undefined;
+    const via = n.callbackHost ? (await value(n.callbackHost, true))?.toLowerCase() : undefined;
     const callbackHost = via && /^[a-z0-9.-]+$/.test(via) ? via : undefined;
     return { clientId, clientSecret, ...(callbackHost ? { callbackHost } : {}) };
   };
