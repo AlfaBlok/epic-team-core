@@ -248,6 +248,10 @@ export const TENANT_SAFE: [string, RegExp][] = [
   ["GET", /^\/api\/auth\/sites$/],
   ["GET", /^\/api\/auth\/reach$/], // Setup: sign-in metadata of the instances the world's team reads (no cookies)
   ["GET", /^\/api\/auth\/egress$/], // the egresses' online state (no addresses)
+  // the posts the pre-send check held, from the instances the world posts through (its own, then the one it borrows; a
+  // tester world never borrows), and the owner's Release of one, sent only to a world in that same list (auth/routes.ts)
+  ["GET", /^\/api\/social\/held$/],
+  ["POST", new RegExp(`^/api/social/held/${ID}/\\d{1,9}/release$`)],
   ["GET", /^\/api\/persona-templates$/], // generic templates (files in the code repo/personas/templates, no world data)
   // the team skills library (the code repo skills/team-skills.json, no world data) for the persona editor's pick-list; its
   // used-by lists come from the request-scoped store (the caller's world's personas only). manifestEdits.test.ts
@@ -618,6 +622,7 @@ const OWNER_ONLY: [string, RegExp][] = [
   ["GET", new RegExp(`^/api/tenants/${ID}/github/(start|repos|check)$`)], // the owner's own GitHub: never an agent token
   ["POST", new RegExp(`^/api/tenants/${ID}/github/repo(/new)?$`)],
   ["PUT", new RegExp(`^/api/job-worlds/${ID}$`)], // a coupon turns a world's job servers on (money), owner only
+  ["POST", new RegExp(`^/api/social/held/${ID}/\\d{1,9}/release$`)], // letting a held post go out: the owner's press, never an agent token
   ["PUT", new RegExp(`^/api/capacity/${ID}$`)], // a world's included AI seats (money), owner only (hosted cycle/capacity.ts)
   ["POST", /^\/api\/ai-logins$/], // a login onto a workspace's shelf (money, the owner's key), owner only (hosted cycle/aiLogins.ts)
   ["PATCH", new RegExp(`^/api/ai-logins/${ID}$`)],

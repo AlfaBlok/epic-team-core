@@ -55,7 +55,7 @@ export const NEUTRAL_SITES: Sites = { teamUrl: "https://team.example.com", socia
 
 declare global {
   // eslint-disable-next-line no-var
-  var __IDENTITY__: (Partial<Identity> & { sites?: Partial<Sites> }) | undefined;
+  var __IDENTITY__: (Partial<Identity> & { sites?: Partial<Sites>; hosts?: boolean }) | undefined;
 }
 
 /** the sites the page carries, field by field over the neutral defaults */
@@ -109,6 +109,13 @@ export function identity(): Identity {
     ...(str(w?.vault) ? { vault: str(w?.vault) } : {}),
   };
 }
+
+/**
+ * the console has the hosted layer's servers area (GET /api/runs/hosts, the Hosts view): the server writes `hosts: true`
+ * into the page only then (server identityPage.ts). A self-hosted one-team console has none, so its pages
+ * never ask for which server ran what.
+ */
+export const hasHostsArea = (): boolean => globalThis.__IDENTITY__?.hosts === true;
 
 /** where a pasted key goes, as people read it: the password manager when one is set, else the secret store. */
 export const keyVaultName = (): string | undefined => identity().vault;

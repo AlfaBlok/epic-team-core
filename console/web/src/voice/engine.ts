@@ -1239,6 +1239,18 @@ export class CallEngine {
           return `Not written (${(e as Error).message.slice(0, 120)}). Tell them in one line that it did not go through and that the chat on their Home can add it. Never say it is written.`;
         }
       },
+      // the onboarding helper walks their own Bitwarden by invite (its call's relay, desk "bitwarden"); never a password or a code.
+      bitwarden_step: async (a) => {
+        if (!this.api.relay) return "This line cannot read their Bitwarden steps. Tell them the Connect your socials page has them.";
+        const action = a.action === "start" ? "start" : "check";
+        try {
+          const r = await this.api.relay(id, { desk: "bitwarden", action, ...(action === "start" ? { email: String(a.email ?? "").trim(), server: a.server === "eu" ? "eu" : "com" } : {}) });
+          this.line("tool", action === "start" ? "started their Bitwarden helper" : `Bitwarden: ${String(r.state ?? "checked")}`);
+          return r.result ?? "No answer. Tell them the Connect your socials page has the steps.";
+        } catch (e) {
+          return `Not done (${(e as Error).message.slice(0, 120)}). Tell them in one line, and that the Connect your socials page has the same steps. Never say a step is done.`;
+        }
+      },
       ...Object.fromEntries(
         LOOKUP_TOOLS.map((n) => [
           n,

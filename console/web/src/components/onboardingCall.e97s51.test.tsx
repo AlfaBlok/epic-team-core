@@ -41,6 +41,14 @@ describe(" the onboarding call on a new workspace's Home", () => {
     expect(onboardingBase("et-ana-1")).toBe("/api/tenants/et-ana-1/onboarding/voice");
   });
 
+  it("objective written, Bitwarden not given: the same Call, for their Bitwarden, password theirs", async () => {
+    stubState({ available: true, enabled: true, due: true, next: "bitwarden", limits: { monthCapUsd: 5, callMaxMin: 60 } });
+    render(<OnboardingCall world="et-ana-1" />);
+    await screen.findByTestId("call-start-compact");
+    await waitFor(() => expect(screen.getByTestId("onboarding-call").textContent).toContain("Give your workspace its Bitwarden"));
+    expect(screen.getByTestId("onboarding-call-answer").textContent).toContain("Your master password stays yours");
+  });
+
   it("not due (its first objective is written) or no call here: nothing at all", async () => {
     stubState({ available: true, enabled: true, due: false });
     const { container } = render(

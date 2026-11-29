@@ -687,6 +687,31 @@ export interface SignedInCheck {
   ask?: { code: string; path: string; raisedAt: string };
 }
 
+/** a post or reply the pre-send check held (GET /api/social/held, the Team Browser outbox's `held` items). */
+export interface HeldItem {
+  id: number;
+  /** the world whose Team Browser holds it (Release goes there) */
+  world: string;
+  /** x, reddit, linkedin … */
+  site: string;
+  account: string;
+  /** social_post, social_reply, x_post … */
+  action: string;
+  /** the words the check read */
+  text: string;
+  title?: string;
+  /** the campaign repo the item went out for */
+  campaign?: string;
+  /** the check's reason, its quote of the wrong words inside */
+  reason: string;
+  /** wrong_product, wrong_account, wrong_fact, reply_link … */
+  kind?: string;
+  /** when it was held (ISO) */
+  at: string;
+  /** a test item of the check's proof run (nothing real waits on it) */
+  test: boolean;
+}
+
 /** a Team Browser egress's online state (GET /api/auth/egress, from the browser's health poller; no address). */
 export interface EgressStatus {
   /** Egress name in the Team Browser's map: `laptop` is the owner's laptop. */

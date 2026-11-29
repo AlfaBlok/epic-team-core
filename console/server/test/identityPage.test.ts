@@ -49,7 +49,32 @@ describe("the app page carries the identity", () => {
       const app = createApp(openDb(":memory:"), { staticDir: dir });
       const res = await app.request("/some/page");
       expect(res.status).toBe(200);
-      expect(await res.text()).toContain(`window.__IDENTITY__={"owner":"Sam","homeWorld":"acme","homeRepo":"acme_team","mainHost":"main","workerHost":"worker","memory":"Memory","socialWorld":"social","opsRepo":"ops","org":"Acme","socialProduct":"SocialApp","deployer":"Deployer","vault":"Vault","sites":{`);
+      expect(await res.text()).toContain(`window.__IDENTITY__={"owner":"Sam","homeWorld":"acme","homeRepo":"acme_team","mainHost":"main","workerHost":"worker","memory":"Memory","socialWorld":"social","opsRepo":"ops","org":"Acme","socialProduct":"SocialApp","deployer":"Deployer","vault":"Vault","hosts":true,"sites":{`); // the test setup loads the hosted plugs (its hosts area)
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("the app page says which hosted areas it has", () => {
+  it("the bare one-team core writes no hosts flag, so a self-hosted Runs page never asks for run hosts", () => {
+    expect(identityScript(ID)).not.toContain('"hosts"');
+    expect(identityScript(ID, sites(), { hosts: false })).not.toContain('"hosts"');
+  });
+  it("a console with the hosts area says so, and the made page changes with it", () => {
+    expect(identityScript(ID, sites(), { hosts: true })).toContain('"hosts":true');
+    const f = { raw: Buffer.from("<html><head></head></html>"), etag: '"e"' };
+    expect(identityIndex(f, ID, { hosts: true }).raw.toString()).toContain('"hosts":true');
+    expect(identityIndex(f, ID).raw.toString()).not.toContain('"hosts"');
+  });
+  it("the bare core app serves its page without the flag", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "e88s128-"));
+    fs.writeFileSync(path.join(dir, "index.html"), "<html><head></head><body></body></html>");
+    try {
+      const app = createApp(openDb(":memory:"), { staticDir: dir, hosted: [] });
+      const html = await (await app.request("/runs")).text();
+      expect(html).toContain("window.__IDENTITY__=");
+      expect(html).not.toContain('"hosts"');
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }

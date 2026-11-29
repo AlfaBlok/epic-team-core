@@ -110,12 +110,19 @@ export function GoalPills({ c, to, onNavigate, milestoneId, ids = { ask: "sideba
 export const topObjectives = (nodes: ScorecardNode[] | undefined) => (nodes ?? []).filter((n) => !n.foldedInto);
 
 /**
+ * the console skin's own objectives: the top ones, less those the config repo gives only to another app (docs/pursuits.json
+ * `apps` names apps and not "console"). An app is a configuration: an objective another app holds alone is listed there,
+ * not here. An objective with no `apps` is the console's, as before.
+ */
+export const consoleObjectives = (nodes: ScorecardNode[] | undefined) => topObjectives(nodes).filter((n) => !n.apps?.length || n.apps.includes("console"));
+
+/**
  * the console skin's sidebar entries, top to bottom: his groups in their order (central first), each in his order, then
  * the ones in no group. One list for the sidebar and the phone directory (the owner asked why a directory did not match
  * its own objectives), so the two never differ.
  */
 export function sidebarObjectives(nodes: ScorecardNode[] | undefined): ScorecardNode[] {
-  const top = topObjectives(nodes);
+  const top = consoleObjectives(nodes);
   if (!top.some((n) => n.group)) return top;
   const known = (g: unknown) => OBJECTIVE_GROUPS.some((x) => x.id === g);
   return [...OBJECTIVE_GROUPS.flatMap((g) => top.filter((n) => n.group === g.id)), ...top.filter((n) => !known(n.group))];

@@ -20,6 +20,7 @@ import { TicketsPage } from "@/pages/Lists";
 
 beforeEach(() => window.localStorage.clear());
 afterEach(() => {
+  globalThis.__IDENTITY__ = undefined;
   cleanup();
   vi.restoreAllMocks();
 });
@@ -151,6 +152,7 @@ describe("T48-S17 the other ListPane lists: Runs and Tickets", () => {
   const assignments: Assignment[] = [{ id: "as_1", milestoneId: "ms_1", personaId: "pe_1", cadence: { type: "interval", everyMinutes: 240 }, enabled: true }];
 
   it("Wakes and Open tickets use the same fold section and pill as Team home", async () => {
+    globalThis.__IDENTITY__ = { hosts: true }; // the hosted console shows Live runs by host
     vi.spyOn(api, "listMilestones").mockResolvedValue([]);
     vi.spyOn(api, "listPersonas").mockResolvedValue([]);
     vi.spyOn(api, "listAssignments").mockResolvedValue(assignments);

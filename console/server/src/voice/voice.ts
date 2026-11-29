@@ -107,7 +107,7 @@ export type CallLine = { who: string; text: string; feedback?: string };
 export type RelayedNote = { n: number; at: string; desk: string; state?: string; requestId?: string; words: string; key?: string; result?: string };
 /** the words of a relayed note kept for the whole-call post: enough for the desk to match the point, not the whole note. */
 export const RELAY_WORDS_MAX = 240;
-const relayDeskName = (desk: string) => (desk === "team" ? "the Team desk" : desk === "social" ? "the social desk" : desk === "objective" ? "the workspace's objectives" : `the ${desk} desk`);
+const relayDeskName = (desk: string) => (desk === "team" ? "the Team desk" : desk === "social" ? "the social desk" : desk === "objective" ? "the workspace's objectives" : desk === "bitwarden" ? "their Bitwarden steps" : `the ${desk} desk`);
 /** the notes this call passed on live (oldest first); none on an older call or one that relayed nothing. */
 export function relayedNotes(db: DB, callId: string): RelayedNote[] {
   try {

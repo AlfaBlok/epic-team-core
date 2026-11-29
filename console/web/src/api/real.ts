@@ -1,6 +1,6 @@
 import type { ReviewItem } from "./review-types";
 import type { ApiClient } from "./client";
-import type { ChatRead, EgressStatus, Me } from "./types";
+import type { ChatRead, EgressStatus, HeldItem, Me } from "./types";
 import type { OwnerResponse } from "./inbox-types";
 import { answerJoined, joinedFor } from "@/lib/sameTopic";
 import { landed, UNDO_MS } from "@/lib/press";
@@ -630,6 +630,8 @@ export function createRealClient(): ApiClient {
     startAuthSync: (input) => call("POST", "/auth-sync", input),
     getAuthSync: (token) => call("GET", `/auth-sync/${encodeURIComponent(token)}`),
     listSignedInCheck: () => call("GET", "/auth/check"),
+    listHeld: () => call<{ items: HeldItem[] }>("GET", "/social/held").then((r) => r.items),
+    releaseHeld: (world, id) => call("POST", `/social/held/${encodeURIComponent(world)}/${id}/release`).then(() => undefined),
     listEgress: (posting) => call<{ egresses: EgressStatus[] }>("GET", `/auth/egress${posting ? "?posting=1" : ""}`).then((r) => r.egresses),
   };
   return client;

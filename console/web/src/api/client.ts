@@ -42,6 +42,7 @@ import type {
   AuthSite,
   AuthReach,
   EgressStatus,
+  HeldItem,
   SignedInCheck,
   PersonaTemplate,
   AuthSync,
@@ -676,6 +677,10 @@ export interface ApiClient {
   /** the Team Browser egresses' online state (Sign-ins shows the laptop's). */
   /** `posting`: the egresses the world's posts go out through (its own Team Browser, then the one it borrows). */
   listEgress(posting?: boolean): Promise<EgressStatus[]>;
+  /** the posts and replies the pre-send check held (the world's Team Browser outbox). */
+  listHeld(): Promise<HeldItem[]>;
+  /** let one held item go out: its words pass the check from now on and the team sends them again. */
+  releaseHeld(world: string, id: number): Promise<void>;
   /** the hourly signed-in check, one row per site (empty when this world's browser keeps none). */
   listSignedInCheck(): Promise<SignedInCheck[]>;
 

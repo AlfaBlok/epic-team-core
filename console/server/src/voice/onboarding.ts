@@ -68,14 +68,84 @@ export const ONBOARDING_TOOLS = [
   },
   {
     type: "function",
+    name: "bitwarden_step",
+    description:
+      "Their workspace's own Bitwarden, by invite: 'check' reads where they stand and the one next click to say; 'start' makes their team's helper once they told you the email they use for Bitwarden and whether they sign in at bitwarden.com or bitwarden.eu. Call check before each step you walk, and again after they say they did it. Never pass a password or a code.",
+    parameters: {
+      type: "object",
+      properties: {
+        action: { type: "string", enum: ["check", "start"], description: "check: where they stand now. start: make their helper (needs email and server)." },
+        email: { type: "string", description: "start only: the email they sign in to Bitwarden with, as they spelled it." },
+        server: { type: "string", enum: ["com", "eu"], description: "start only: com for vault.bitwarden.com, eu for vault.bitwarden.eu." },
+      },
+      required: ["action"],
+      additionalProperties: false,
+    },
+  },
+  {
+    type: "function",
     name: "hang_up",
     description: "End the call when they clearly say they are done, after one short goodbye.",
     parameters: { type: "object", properties: {}, additionalProperties: false },
   },
 ];
 
+/**
+ * The owner's ask ("a guided call gives a new workspace its Bitwarden by invite"): the call walks the owner through
+ * giving their workspace its own Bitwarden. The steps are the Connect your
+ * socials screen's (the hosted onboarding/socials.ts): their own free organization, one collection, an invite to
+ * the team's helper, their Confirm. The team never hears, sees or types their master password, and never passes a
+ * human check or a code for them: those stay on their own screen.
+ *
+ *   their email ──▶ start: the team makes the helper ──▶ they invite it to one collection ──▶ the helper accepts
+ *        ──▶ they press Confirm ──▶ ready: the workspace sets itself up from its own vault
+ *
+ * The hosted layer plugs the guide in (setOnboardingVault); a core console alone has none and the call never offers it.
+ */
+export type VaultStage = "start" | "make" | "invite" | "confirm" | "save" | "ready";
+export interface VaultStep {
+  stage: VaultStage;
+  /** what to tell them now (plain words, no ids), for the agent */
+  say: string;
+}
+export interface VaultGuide {
+  /** one step of the call's bitwarden_step: check (and nudge the helper) or start (make the helper) */
+  step(world: string, a: { action: "check" | "start"; email?: string; server?: "com" | "eu" }): Promise<VaultStep>;
+  /** where the workspace stands now, from the files on this host (no step run); undefined = no guide for this workspace */
+  peek(world: string): VaultStep | undefined;
+}
+let vaultGuide: VaultGuide | undefined;
+export const setOnboardingVault = (g: VaultGuide | undefined) => void (vaultGuide = g);
+export const onboardingVault = (): VaultGuide | undefined => vaultGuide;
+/** the stages where the Bitwarden is not given yet: the call stays on Home for it. */
+export const vaultLeft = (stage: VaultStage | undefined) => !!stage && stage !== "save" && stage !== "ready";
+
+/** the bitwarden_step arguments (the page sends them through the call's relay route as desk "bitwarden"). Throws on a bad one. */
+export function onboardingVaultIn(args: Record<string, unknown>): { action: "check" | "start"; email?: string; server?: "com" | "eu" } {
+  const action = args.action === "start" ? "start" : args.action === "check" || args.action == null ? "check" : undefined;
+  if (!action) throw new Error("action is check or start");
+  if (action === "check") return { action };
+  const email = String(args.email ?? "").trim().toLowerCase().replace(/\s+/g, "");
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) || email.length > 200) throw new Error("start needs the email they use for Bitwarden");
+  return { action, email, server: args.server === "eu" ? "eu" : "com" };
+}
+
+/** how the call walks the Bitwarden steps (only on a console whose hosted layer plugged the guide in). */
+export function vaultWalk(product: string): string[] {
+  return [
+    "# Their Bitwarden, by invite (after their objective, or first if they ask for it)",
+    `Their ${product} workspace keeps every login (their socials, their AI key) in their own Bitwarden, a password manager. Their team gets one shared collection in it, never the rest of their vault. Walk them through it one step at a time with bitwarden_step:`,
+    "- Call bitwarden_step with action check first; it says where they stand and the one next thing to say. Say only that step, wait until they say it is done, then check again.",
+    "- To start, ask which email they use for Bitwarden and whether they sign in at bitwarden.com or bitwarden.eu (most people: .com). No account yet: they make a free one at bitwarden.com themselves, on their own screen. Then call bitwarden_step with action start.",
+    "- The steps are on their screen too: the Connect your socials page shows their helper's address with a copy button. Tell them to copy it from there; never spell an address or read an id aloud.",
+    "- Never ask for, hear or repeat their master password or any code. If they start to say one, stop them kindly: it is theirs only. If Bitwarden shows them a human check (a captcha) or asks for a code, that is theirs to do on their own screen; never offer to do it for them.",
+    "- The helper accepts their invite by itself within a minute or two; while you wait, check again. When check says ready, tell them their workspace now sets itself up from their Bitwarden in the next few minutes.",
+    "- If bitwarden_step fails, say so in one line and tell them the Connect your socials page has the same steps; never say a step is done when it is not.",
+  ];
+}
+
 /** the onboarding helper's standing instructions, for one workspace's owner. */
-export function onboardingInstructions(o: { owner: string; product: string; again?: boolean }): string {
+export function onboardingInstructions(o: { owner: string; product: string; again?: boolean; vault?: boolean }): string {
   const who = first(o.owner);
   return [
     "# Style: the most important rules on this call",
@@ -89,12 +159,13 @@ export function onboardingInstructions(o: { owner: string; product: string; agai
     `${GREETING_LEAD} "${onboardingGreeting(o.owner, { product: o.product, again: o.again })}" Never greet again.`,
     ...(o.again ? ["You have spoken with them before: the earlier conversation below says what was said. Pick up from there, never start over or ask again what they already told you."] : []),
     `What ${o.product} is, if they ask: a team of AI agents that works on their objectives over time. They stop typing one prompt at a time and set one objective; their team moves it, and they see each key result turn green.`,
-    "Your one job: find their one objective and its first key result, then write it.",
+    o.vault ? "Your job: find their one objective and its first key result and write it, then give their workspace its Bitwarden (below) if it has none yet." : "Your one job: find their one objective and its first key result, then write it.",
     "- Ask what they want their team to get done, then listen: let them talk as long as they like. Ask a further question only for what is still missing (why it matters, what done looks like), one at a time.",
     "- Then propose, in their words: one objective (short) and one first key result, one plain check anyone can see is true, with a number or a date when they gave one ('10 paying customers by 31 January', 'the sign-up page is live').",
     `- Propose both in one line ("From what you said, I'd set your objective as … with the first key result … Shall I write it?"). If they change it, say the new version once and ask that one yes again. On their yes, call write_objective once. Then tell them it is on their Home now, and that their team works on it from there.`,
     "- If write_objective fails, say so in one line and tell them the chat on their Home can add it; never say it is written when it is not.",
     "- After it is written, stay as long as they like: answer what they ask about how it works next (their Home shows the objective; their team's personas work on it once their own server is connected; they can type or send a voice note in the chat any time). Never invent a feature, a price or a date.",
+    ...(o.vault ? vaultWalk(o.product) : []),
     "Speak their language (English or Spanish).",
     `Time: the call has no fixed end; they can talk as long as they like, up to about ${ONBOARDING_CALL_MIN} minutes on one call. When a system message says time is nearly up, say aloud how many minutes are left and that they can call again.`,
     `Ending: when ${who} clearly says they are done ('bye', 'that's all', 'thanks, that's it', 'adiós'), say one short goodbye and call hang_up. Never hang up on your own initiative or on a phrase inside a sentence.`,
@@ -118,11 +189,12 @@ export function setupKnows(s?: { restored: string[]; steps: string[] }): string[
 }
 
 /** what the onboarding call knows at its start: the workspace, what they typed at sign-up, objectives already written. */
-export function onboardingKnows(o: { workspace: string; owner: string; words?: string; objectives: string[]; setup?: { restored: string[]; steps: string[] } }): string {
+export function onboardingKnows(o: { workspace: string; owner: string; words?: string; objectives: string[]; setup?: { restored: string[]; steps: string[] }; vault?: VaultStep }): string {
   const out = [`# This call's workspace (read only, as of the call's start)`, `- Workspace: ${clip(o.workspace, 80)}, owner ${clip(o.owner, 80)}.`];
   out.push(o.words?.trim() ? `- What they typed at sign-up as their first thing to get done: "${clip(o.words, 400)}". Ask whether to start from that.` : "- They typed nothing at sign-up about what they want done.");
   out.push(o.objectives.length ? `- Objectives already on their Home: ${o.objectives.map((t) => `"${clip(t, 100)}"`).join(", ")}. Their first objective is written: help with what is next, never write a second one unless they ask for it.` : "- No objective on their Home yet: finding and writing their first one is this call's job.");
   out.push(...setupKnows(o.setup));
+  if (o.vault) out.push(vaultLeft(o.vault.stage) ? `- Their Bitwarden is not given yet (step: ${o.vault.stage}). ${clip(o.vault.say, 300)}` : `- Their Bitwarden is given: ${clip(o.vault.say, 200)}`);
   return out.join("\n");
 }
 

@@ -37,6 +37,7 @@ import {
   type ScorecardIndex,
 } from "@/lib/scorecards";
 import { cn } from "@/lib/utils";
+import { useSkin } from "@/lib/skin";
 import { CardAge, cardAgeWords } from "@/components/common";
 import { lazyPage } from "@/lib/lazyPage";
 import { spineViewHref } from "@/lib/nodes";
@@ -52,8 +53,8 @@ import { PersonaLogTab } from "@/components/personaLogTab";
 import { ConsumptionTab } from "@/components/consumptionTab";
 import { homeFilesOf, pagesOfObjective } from "@/lib/wheelPages";
 import { FoldChevron } from "@/components/foldChevron";
-import { GOAL_INBOX_TAB, GoalPills, RING_ARC_ORDER, ringArcs, SetWheel, sidebarObjectives, STATE_FILL, topObjectives, useGoalSets } from "@/components/goalRing";
-export { GOAL_INBOX_TAB, GoalPills, RING_ARC_ORDER, ringArcs, SetWheel, STATE_FILL, topObjectives, useGoalSets };
+import { consoleObjectives, GOAL_INBOX_TAB, GoalPills, RING_ARC_ORDER, ringArcs, SetWheel, sidebarObjectives, STATE_FILL, topObjectives, useGoalSets } from "@/components/goalRing";
+export { consoleObjectives, GOAL_INBOX_TAB, GoalPills, RING_ARC_ORDER, ringArcs, SetWheel, STATE_FILL, topObjectives, useGoalSets };
 import { WhereWeAreBox } from "@/components/whereWeAre";
 import { knownDoor } from "@/lib/useSocial";
 
@@ -1952,7 +1953,9 @@ export function GoalSetsPage() {
   const tab = ALL_TABS.find((t) => t.id === params.get("tab"))?.id ?? "table";
   const { data, error, loading } = useGoalSets();
   const inbox = useSetInbox(data);
-  const sets = topObjectives(data?.nodes).map((n) => ({ n, krs: keyResultsOf(n) }));
+  // the console skin lists its own objectives (consoleObjectives), the social skin every one its world reads.
+  const skin = useSkin().id;
+  const sets = (skin === "console" ? consoleObjectives(data?.nodes) : topObjectives(data?.nodes)).map((n) => ({ n, krs: keyResultsOf(n) }));
   const allKrs = sets.flatMap((s) => s.krs);
   return (
     <div className="mx-auto grid w-full min-w-0 max-w-5xl gap-3" data-testid="goal-sets-page">

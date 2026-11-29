@@ -121,6 +121,7 @@ import { createLeases, mountClaims } from "./review/leases.js";
 import { createCheckoutSync, mountCheckoutSync, type CheckoutSync } from "./status/checkoutSync.js";
 import { createJobServers, mountJobServers, type JobServers } from "./status/jobServers.js";
 import { createReview, liveCheckDepsFromEnv, mountReview, reviewItemsOf, runReview, type LiveCheckDeps } from "./review/review.js";
+import { postInbox } from "./review/postInbox.js";
 import { createAgentWake } from "./review/agentWake.js";
 import type { PostReview } from "./review/postCards.js";
 import { createWebPush, mountWebPush, vapidFromEnv, type PushTransport, type Vapid } from "./notify/webpush.js";
@@ -244,7 +245,7 @@ import { elevenlabsTranscriber, localTranscriber, mountTranscription, pickedTran
 import { agentBody, elevenCalls, elevenTranscript, type ElevenCalls } from "./voice/elevenAgent.js";
 import { RECALL_HOURS } from "./voice/recall.js";
 import { earlierAsks, earlierAsksBlock } from "./voice/earlierAsks.js";
-import { ONBOARDING_CALL_MIN, ONBOARDING_PAGE, ONBOARDING_TOOLS, onboardingGreeting, onboardingInstructions, onboardingKnows, onboardingObjectiveIn, onboardingRoster } from "./voice/onboarding.js";
+import { ONBOARDING_CALL_MIN, ONBOARDING_PAGE, ONBOARDING_TOOLS, onboardingGreeting, onboardingInstructions, onboardingKnows, onboardingObjectiveIn, onboardingRoster, onboardingVault, onboardingVaultIn, vaultLeft } from "./voice/onboarding.js";
 import { mountReplyVoice } from "./voice/speak.js";
 import { mountListenPage, mountReplyNote } from "./voice/replyNote.js";
 import { BRIEFING_AGENT_NAME, BRIEFING_GREETING, BRIEFING_MIN_S, BRIEFING_PAGE, BRIEFING_TOOLS, briefingInstructions, briefingKnows, briefingNoteText, briefingSince, briefingWalkRule, reviewCards, snapshotOf, type ReviewSnapshot } from "./voice/briefing.js";
@@ -278,7 +279,7 @@ import { driftLine, type DriftResult } from "./readModel/drift.js";
 import type { AnswerJobs } from "./inbox/answerJobs.js";
 import { viewWaiting, computeWaiting, computeStatus, type WaitingPayload } from "./readModel/views.js";
 import { sameRepo } from "./adapters/repoNames.js";
-import { homeRepo, homeWorld, type HostId, keyFile, mainHost, memoryName, ownerName, ownerPattern, platformWorld, sites as siteConfig, socialProduct, socialWorld, workerHost } from "./identity.js";
+import { homeRepo, homeWorld, type HostId, identity as consoleIdentity, keyFile, mainHost, memoryName, ownerName, ownerPattern, platformWorld, sites as siteConfig, socialProduct, socialWorld, workerHost } from "./identity.js";
 import { identityIndex, originFile } from "./identityPage.js";
 import { chatCopyMessages, createRequestRows, hisMessages, requestsIn } from "./desk/requests.js";
 import { saidInAny, saidRequest, saidWords } from "./desk/said.js";
@@ -1956,6 +1957,7 @@ export function createApp(
   // a card is a spine row in `review` (the read model's review view); the owner's buttons write the row.
   // held posts are cards in the same list (bound once the social writer is mounted, below)
   let postReview: PostReview | undefined;
+  const postInboxOf = postInbox(db, crossOpt?.pairs ?? process.env.CONSOLE_DESK_PAIRS);
   // a card the owner approved closes the open asks it clearly settles (bound once the inbox is mounted, below)
   let settleApproved: ((r: { ref: string; repo: string; path: string; title: string; by: string; sha?: string }) => void) | undefined;
   // the asks log, bound once it is made (below): a duplicate tap on a review card writes into it
@@ -1963,6 +1965,7 @@ export function createApp(
   const review = createReview(db, {
     store,
     posts: () => postReview,
+    postsHere: () => postInboxOf.postsHere(viewWorld()), // no post approvals on a team inbox paired with a social one
     onApproved: () => settleApproved,
     // E948-S139: a card closed as Duplicate or already answered goes into the ask gate's repeat memory (the asks log)
     onDuplicate: () => (d) => askLogRef?.duplicate(d),
@@ -5168,6 +5171,26 @@ export function createApp(
       return undefined; // no self-setup table on this console (core alone)
     }
   };
+  /** where the workspace's own Bitwarden stands (hosted guide), when this console has one for it. */
+  const vaultOf = (w: string) => {
+    try {
+      return onboardingVault()?.peek(w);
+    } catch {
+      return undefined;
+    }
+  };
+  /**
+   * the Bitwarden part leads Home only for a workspace made since the self-setup shipped (CONSOLE_VAULT_CALL_SINCE, else
+   * CONSOLE_SELF_SETUP_SINCE, default 28 Nov): an older workspace with its objective never sees the call come back.
+   */
+  const vaultCallNew = (w: string) => {
+    const since = process.env.CONSOLE_VAULT_CALL_SINCE || process.env.CONSOLE_SELF_SETUP_SINCE || "2026-11-28";
+    const t = db.prepare("SELECT created_at FROM tenants WHERE id = ?").get(w) as { created_at?: string } | undefined;
+    return !!t?.created_at && String(t.created_at) >= since;
+  };
+  const vaultDue = (w: string) => vaultCallNew(w) && vaultLeft(vaultOf(w)?.stage);
+  /** the call leads Home until the first objective is written and, where a guide is plugged in, its Bitwarden is given. */
+  const onboardingDue = (w: string) => !!teamWorkspace(w) && !!store.getTenant(w) && (!workspaceObjectives(w).length || vaultDue(w));
   const onboardingVoices = new Map<string, Voice>();
   const onboardingVoice = (w: string): Voice | undefined => {
     const t = teamWorkspace(w);
@@ -5188,14 +5211,28 @@ export function createApp(
       worldOn: () => true,
       callMaxMin: ONBOARDING_CALL_MIN,
       // a second call picks up where the last one left off (its words come back in the call's recall window)
-      instructions: () => onboardingInstructions({ owner: owner(), product: teamProduct(), again: calledBefore(w) }),
+      instructions: () => onboardingInstructions({ owner: owner(), product: teamProduct(), again: calledBefore(w), vault: !!vaultOf(w) }),
       roster: () => onboardingRoster(teamProduct()),
       tools: () => ONBOARDING_TOOLS as any,
       desk: { send: (t2, page, crid) => worldDesks.send(w, t2, page, crid), view: () => worldDesks.view(w) },
       quickStatus: noStatus,
-      context: () => onboardingKnows({ workspace: String(teamWorkspace(w)?.name || w), owner: owner(), words: signupWords(w), objectives: workspaceObjectives(w), setup: selfSetupOf(w) }),
+      context: () => onboardingKnows({ workspace: String(teamWorkspace(w)?.name || w), owner: owner(), words: signupWords(w), objectives: workspaceObjectives(w), setup: selfSetupOf(w), vault: vaultOf(w) }),
       walkRule: () => "",
       relay: async (callId, args, seq) => {
+        // the call walks their Bitwarden by invite (the hosted guide; never a password or a code)
+        if (args.desk === "bitwarden") {
+          const g = onboardingVault();
+          if (!g || !vaultOf(w)) throw new VoiceError(404, "no_vault_guide", "this console cannot walk a Bitwarden");
+          let a: ReturnType<typeof onboardingVaultIn>;
+          try {
+            a = onboardingVaultIn(args);
+          } catch (e) {
+            throw new VoiceError(400, "bad_vault_step", (e as Error).message);
+          }
+          const st = await g.step(w, a);
+          console.log(`[voice] ${callId} onboarding bitwarden ${a.action} ${w}: ${st.stage}`);
+          return { desk: "bitwarden", state: st.stage, result: st.say };
+        }
         let r: ReturnType<typeof onboardingObjectiveIn>;
         try {
           r = onboardingObjectiveIn(args);
@@ -5223,9 +5260,11 @@ export function createApp(
       const w = c.req.param("id") ?? "";
       return store.getTenant(w) ? onboardingVoice(w) : undefined;
     },
+    (c) => onboardingDue(c.req.param("id") ?? ""),
     (c) => {
       const w = c.req.param("id") ?? "";
-      return !!teamWorkspace(w) && !!store.getTenant(w) && !workspaceObjectives(w).length;
+      // what the call is for now: the first objective, else their Bitwarden (the Home card says which)
+      return { next: !workspaceObjectives(w).length ? "objective" : vaultDue(w) ? "bitwarden" : "done" };
     },
   );
   // templates for the New persona picker; a customer workspace reads them with its owner's name (tenancy/workspaceText.ts)
@@ -6328,7 +6367,7 @@ export function createApp(
       // the app page on a social host names the social product in its head (title, link-preview tags, share image).
       // the app page carries the identity (owner, home world, home repo) before the bundle, so its first paint names them.
       // the steps kit's voice page opens on this console's https address (the kit names the neutral one)
-      const base = target === index ? identityIndex(staticFile(target)) : target === path.join(staticDir, "steps-kit.js") ? originFile(staticFile(target)) : staticFile(target);
+      const base = target === index ? identityIndex(staticFile(target), consoleIdentity(), { hosts: !!hostsArea }) : target === path.join(staticDir, "steps-kit.js") ? originFile(staticFile(target)) : staticFile(target);
       const f = target === index && onSocial ? socialIndex(base) : base;
       const immutable = rel.startsWith("/assets/") && target !== index;
       const accepts = c.req.header("accept-encoding") ?? "";

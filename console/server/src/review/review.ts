@@ -405,6 +405,8 @@ export interface ReviewOptions {
   showTest?: boolean;
   /** held posts as cards (late-bound: the social writer mounts after the review API). */
   posts?: () => PostReview | undefined;
+  /** whether held posts are cards on the caller's world's inbox (a team world paired with a social world: no). */
+  postsHere?: () => boolean;
   /** a card he approved (row done): one answer closes many looks for open asks his approval settles (late-bound). */
   onApproved?: () => ((r: { ref: string; repo: string; path: string; title: string; by: string; sha?: string }) => void) | undefined;
   /** E948-S139: a card he closed as Duplicate or already answered goes into the ask gate's repeat memory (the asks log, late-bound). */
@@ -647,7 +649,7 @@ export function createReview(db: DB, o: ReviewOptions) {
   /** the caller's world's held posts the Writer is done with, as cards (never snoozed, never a gate verdict). */
   async function postCards(): Promise<ReviewItem[]> {
     const p = o.posts?.();
-    if (!p) return [];
+    if (!p || o.postsHere?.() === false) return [];
     return (await p.list().catch(() => [] as PostCard[])).map((c) => c as unknown as ReviewItem);
   }
 

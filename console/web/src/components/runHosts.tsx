@@ -5,7 +5,7 @@ import { ErrorBox } from "@/components/common";
 import { FoldSection, useSectionOpen } from "@/components/homeSection";
 import { niceMax, viewerTimeZone } from "@/components/activeAgents";
 import { cn } from "@/lib/utils";
-import { mainHost, workerHost } from "../lib/identity";
+import { hasHostsArea, mainHost, workerHost } from "../lib/identity";
 
 /**
  * the Runs page's "Live runs by host" chart. How many runs were live at each moment of the last 24 hours (default)
@@ -25,7 +25,12 @@ const RANGE_LABEL: Record<RunHostRange, string> = { "24h": "24 h", "7d": "7 d" }
 
 const H = 140; // plot height in px
 
+/** the section only where the console has the servers area to ask (a self-hosted console has one host and no such read) */
 export function RunHostsSection() {
+  return hasHostsArea() ? <RunHostsChart /> : null;
+}
+
+function RunHostsChart() {
   const tz = useMemo(viewerTimeZone, []);
   const [range, setRange] = useState<RunHostRange>("24h");
   const [open, setOpen] = useSectionOpen("runs-hosts");

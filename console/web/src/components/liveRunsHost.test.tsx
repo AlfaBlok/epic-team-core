@@ -11,9 +11,12 @@ import { bandPath, edgePath, RunHostsSection } from "@/components/runHosts";
 
 beforeEach(() => {
   window.localStorage.clear();
+  globalThis.__IDENTITY__ = { hosts: true }; // the hosted console: the server writes it into the page
+
   if (!("PointerEvent" in window)) (window as unknown as { PointerEvent: typeof MouseEvent }).PointerEvent = MouseEvent;
 });
 afterEach(() => {
+  globalThis.__IDENTITY__ = undefined;
   cleanup();
   vi.restoreAllMocks();
 });
@@ -37,6 +40,20 @@ const series = (range: "24h" | "7d", unknown = 0): RunHostsSeries => {
 };
 
 describe("T48-S29 Live runs by host", () => {
+  it("a self-hosted console (no hosts area in the page) never asks for run hosts and shows no section", async () => {
+    globalThis.__IDENTITY__ = undefined;
+    const spy = vi.spyOn(api, "getRunHosts").mockRejectedValue(new ApiError(404, "run hosts not found", "not_found"));
+    render(
+      <MemoryRouter>
+        <RunHostsSection />
+      </MemoryRouter>,
+    );
+    await new Promise((r) => setTimeout(r, 20));
+    expect(spy).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("run-hosts")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("through the door (403 platform_private) the section is not shown at all", async () => {
     vi.spyOn(api, "getRunHosts").mockRejectedValue(new ApiError(403, "the platform is managed from the private console", "platform_private"));
     render(

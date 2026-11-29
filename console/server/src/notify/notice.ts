@@ -16,8 +16,11 @@ export function linkBase(env: NodeJS.ProcessEnv = process.env): string | undefin
   const to = (env.CONSOLE_LINK_URL ?? "").trim().replace(/\/+$/, "");
   return env.CONSOLE_DOOR_PLATFORM?.trim() === "1" && /^https:\/\/[^/\s]+$/.test(to) ? to : undefined;
 }
-/** paths that never move: the public forms and webhooks are not served on the customer site (traefik agent-team-customer.yml). */
-const STAYS_ON_TEAM_SITE = /^\/api\/(?:public|hooks)\//;
+/**
+ * paths that never move: the public forms and webhooks are not served on the customer site (traefik agent-team-customer.yml),
+ * except the token routes it does serve: the steps kit and the owner's one-tap approvals.
+ */
+const STAYS_ON_TEAM_SITE = /^\/api\/(?:public\/(?!(?:steps|vault-ok)\/)|hooks\/)/;
 
 /**
  * The owner's pages that already open on the customer site too (CONSOLE_LINK_URL, e.g. the cloud address of the same

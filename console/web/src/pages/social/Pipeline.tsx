@@ -27,6 +27,7 @@ import { worldId } from "@/lib/useSocial";
 import { describeWrite, scopeOf, undoOf, useSocialScreen, type WriteNote } from "@/lib/useSocialWrite";
 import { dayLabel, OutLink, PostActions, PostBadge, slotLabel, SocialScreen, takeAsk, useEgress, WriteNoteLine, type CardAsk, type Write, ScopedNote } from "./parts";
 import { ownerName } from "@/lib/identity";
+import { HeldByCheck } from "./HeldByCheck";
 
 /**
  * Pipeline (deck v3 slide 14): every post from idea to live. Four columns, Ideas, Drafts, Scheduled, Posted, and a post visibly moves through them. Draft it now
@@ -1211,6 +1212,7 @@ export function PipelinePage({ now, approval = true }: { now?: Date; approval?: 
         return (
           <>
             <PageNote sources={[src]} />
+            <HeldByCheck campaign={src.repo || null} />
             <PipelineBoard sources={[src]} now={now} addIdea approval={approval ? { on: approvesEveryPost(s.data, scope?.campaign ?? null), campaign: scope?.campaign ?? null, src } : undefined} />
           </>
         );
@@ -1339,6 +1341,7 @@ export function AllPipelinePage({ now }: { now?: Date }) {
         </div>
       )}
       {error && <ErrorBox error={error} />}
+      <HeldByCheck />
       {unread.map((u) => (
         <div key={u.campaign} role="status" className="mb-2 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive" data-testid="campaign-unread">
           Not on the board: {u.campaign} could not be read ({u.why}). It comes back on the next refresh.

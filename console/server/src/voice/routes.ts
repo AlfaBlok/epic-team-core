@@ -232,16 +232,17 @@ export function mountWorldDeskVoice(api: Hono, voiceFor: (c: Context) => Voice |
  * (no objective of its own yet); the state read carries it so the page shows the one Call button only then. Every call
  * route is the workspace owner's own (mountCalls' ownerOnly: a member's login is refused).
  */
-export function mountOnboardingVoice(api: Hono, voiceFor: (c: Context) => Voice | undefined, due: (c: Context) => boolean) {
+export function mountOnboardingVoice(api: Hono, voiceFor: (c: Context) => Voice | undefined, due: (c: Context) => boolean, more: (c: Context) => Record<string, unknown> = () => ({})) {
   const pick = (c: Context) => voiceFor(c) ?? c.json({ error: { code: "not_found", message: `no onboarding call for world ${c.req.param("id")}` } }, 404);
   api.get(
     "/tenants/:id/onboarding/voice/state",
     guard((c) => {
       const v = pick(c);
-      return v instanceof Response ? v : c.json({ ...v.state(), due: due(c) });
+      return v instanceof Response ? v : c.json({ ...v.state(), due: due(c), ...more(c) });
     }),
   );
-  // a workspace that has its first objective starts no new onboarding call (a call already on runs to its end).
+  // a workspace that has its first objective (and its Bitwarden, where the call walks it) starts no new onboarding call
+  // (a call already on runs to its end).
   api.post("/tenants/:id/onboarding/voice/calls", async (c, next) => (due(c) ? next() : c.json({ error: { code: "onboarding_done", message: "Your first objective is written: call from your team desk instead." } }, 409)));
   mountCalls(api, "/tenants/:id/onboarding/voice", pick);
 }
@@ -353,7 +354,11 @@ function mountCalls(api: Hono, prefix: string, pick: (c: Context) => Voice | Res
   api.post(
     `${prefix}/calls/:cid/relay`,
     ownerOnly(async (c, voice) => {
-      const p = z.object({ desk: z.string().min(1).max(20), words: z.string().min(1).max(8000), note: z.string().max(2000).optional(), objective: z.string().max(300).optional(), campaign: z.string().max(300).optional(), key: z.string().max(80).optional() }).safeParse(await body(c));
+      // the onboarding call's Bitwarden step carries action (and on start the owner's Bitwarden email and server), no words
+      const p = z
+        .object({ desk: z.string().min(1).max(20), words: z.string().min(1).max(8000).optional(), note: z.string().max(2000).optional(), objective: z.string().max(300).optional(), campaign: z.string().max(300).optional(), key: z.string().max(80).optional(), action: z.enum(["check", "start"]).optional(), email: z.string().max(200).optional(), server: z.enum(["com", "eu"]).optional() })
+        .refine((x) => (x.desk === "bitwarden" ? !!x.action : !!x.words))
+        .safeParse(await body(c));
       if (!p.success) return bad(c, 'desk ("team" or "social") and words (his words) are required');
       return c.json(await voice.relay(c.req.param("cid") ?? "", p.data), 201);
     }),

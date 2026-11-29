@@ -15,6 +15,8 @@ export const onboardingBase = (world: string) => `/api/tenants/${encodeURICompon
 export function OnboardingCall({ world, onWritten }: { world: string; onWritten?: () => void }) {
   const base = onboardingBase(world);
   const [due, setDue] = useState<boolean | undefined>();
+  // once the first objective is written, the same call walks their Bitwarden by invite until it is given
+  const [next, setNext] = useState<string | undefined>();
   const call = useCallDock({
     base,
     callee: "your onboarding helper",
@@ -28,6 +30,7 @@ export function OnboardingCall({ world, onWritten }: { world: string; onWritten?
         if (!r.ok) return setDue(false), undefined;
         const s = await r.json();
         setDue(!!s.due);
+        setNext(typeof s.next === "string" ? s.next : undefined);
         return s;
       } catch {
         setDue(false);
@@ -45,10 +48,21 @@ export function OnboardingCall({ world, onWritten }: { world: string; onWritten?
   return (
     <section className="grid min-w-0 gap-3 rounded-md border px-4 py-4 sm:px-5" data-testid="onboarding-call" aria-label="Start with a call">
       <div className="grid min-w-0 gap-1">
-        <h1 className="text-xl font-semibold leading-tight tracking-tight sm:text-2xl">Start with a call</h1>
-        <p className="text-sm text-muted-foreground" data-testid="onboarding-call-answer">
-          Your onboarding helper asks for your one objective and writes it here with its first key result. Ten minutes, or as long as you like.
-        </p>
+        {next === "bitwarden" ? (
+          <>
+            <h1 className="text-xl font-semibold leading-tight tracking-tight sm:text-2xl">Give your workspace its Bitwarden</h1>
+            <p className="text-sm text-muted-foreground" data-testid="onboarding-call-answer">
+              Your onboarding helper walks you through inviting your team to one collection of your Bitwarden. Your master password stays yours.
+            </p>
+          </>
+        ) : (
+          <>
+            <h1 className="text-xl font-semibold leading-tight tracking-tight sm:text-2xl">Start with a call</h1>
+            <p className="text-sm text-muted-foreground" data-testid="onboarding-call-answer">
+              Your onboarding helper asks for your one objective and writes it here with its first key result. Ten minutes, or as long as you like.
+            </p>
+          </>
+        )}
       </div>
       {!call.onCall && <div data-testid="onboarding-call-button">{call.button}</div>}
       {call.onCall && call.bar}

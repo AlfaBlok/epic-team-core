@@ -2098,6 +2098,12 @@ const mockMail = () => ({
     async listSignedInCheck() {
       return ok([]);
     },
+    async listHeld() {
+      return ok([]);
+    },
+    async releaseHeld() {
+      return ok(undefined);
+    },
     async listEgress() {
       return ok([{ name: "laptop", state: "online" as const, since: new Date(Date.now() - 3 * 3600_000).toISOString(), whenDown: "hold" }]);
     },
