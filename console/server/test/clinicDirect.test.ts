@@ -59,6 +59,7 @@ describe("the clinic address", () => {
     expect(head).toContain(`href="${ORIGIN}/clinics/fonts/source-serif-4.woff2"`);
     expect(head).toContain(`url(${ORIGIN}/clinics/fonts/hanken-grotesk.woff2)`);
     expect(head).toContain(`url(${ORIGIN}/fonts/inter-600.woff2)`);
+    expect(head).toContain(`href="${ORIGIN}/clinics/favicon-32.png"`);
     expect(head).not.toMatch(/(url\(|href=")\/(clinics\/)?fonts\//);
     expect(clinicFonts(PAGE_CSS, {})).toBe(PAGE_CSS);
     process.env.CLINIC_CALL_ORIGIN = ORIGIN;
@@ -137,7 +138,8 @@ describe("the clinic records server answers the clinic address", () => {
     const r = await s.public.request(`/clinics/lib/${LIB_FILES.client}`, from("9.9.9.8", { origin: SITE }));
     expect(r.status).toBe(200);
     expect(r.headers.get("content-type")).toBe("text/javascript; charset=utf-8");
-    expect(r.headers.get("access-control-allow-origin")).toBe(SITE);
+    // public files: any page may read them, so a copy the edge cached for one page works for the other
+    expect(r.headers.get("access-control-allow-origin")).toBe("*");
     expect(await r.text()).toContain("Conversation");
     expect((await s.public.request(`/clinics/lib/${LIB_FILES.worklet}`, from("9.9.9.8"))).status).toBe(200);
     expect((await s.public.request("/clinics/lib/elevenlabs-client-9.9.9.js", from("9.9.9.8"))).status).toBe(404);

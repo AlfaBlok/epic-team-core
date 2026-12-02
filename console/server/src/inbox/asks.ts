@@ -508,8 +508,12 @@ const SEGMENT = /\s+(?:—|--)\s+/;
 const OPEN_TAG = /^\s*([^\s:\]]+)?\s*:\s*(decide|approve|provide|do)\b/i;
 /** Answered tag after `answered`: ` 2026-10-22 @the owner` (v2) or ` 2026-10-22 @the owner` (v1). */
 const ANSWERED_TAG = /^\s*(?:(?!\d{4}-\d{2}-\d{2})([^\s@\]]+)\s+)?(\d{4}-\d{2}-\d{2})?/;
-/** `· done 2026-10-23 abc1234` (date and sha optional) inside an answered tag; `·`, `|` or `;` separate it. */
-export const DONE_MARKER = /(?:^|[\s·|;,])done(?:\s+(\d{4}-\d{2}-\d{2}))?(?:\s+([0-9a-f]{6,40}))?\s*$/i;
+/**
+ * `· done 2026-10-23 abc1234` (date and sha optional) inside an answered tag; `·`, `|` or `;` separate it.
+ * After a date, any note may follow (`· done 2026-11-11 712d48cec round 2 no new ask: …`, `· done 2026-11-28 E910-S11`):
+ * the marker is consumed whatever follows the date (such lines were listed in the wake as still to act on).
+ */
+export const DONE_MARKER = /(?:^|[\s·|;,])done(?:\s+(\d{4}-\d{2}-\d{2})(?:\s+([0-9a-f]{6,40})\b)?(?:\s.*)?|(?:\s+([0-9a-f]{6,40}))?)\s*$/i;
 /** D19 consumed-answer marker at the end of an `[answered …]` line: `… — answer: APPROVED · done 2026-10-22 7efe0ee` (date and sha optional). */
 const LINE_DONE = /\s+[·|;]\s*done(?:\s+(\d{4}-\d{2}-\d{2}))?(?:\s+([0-9a-f]{6,40}))?\s*$/i;
 /** The skill's own reading (ask_refs.py DONE): ` · done <date>` then an optional sha and a free note, e.g. `· done 2026-11-09 905b4fe round 2`. */
@@ -677,7 +681,7 @@ export function parseAsks(markdown: string, specRel = "", repoDir?: string): Loc
       steps: null,
       unblocks: null,
       effort: null,
-      ...(marker ? { doneAt: marker[1] ?? "", ...(marker[2] ? { doneSha: marker[2] } : {}) } : {}),
+      ...(marker ? { doneAt: marker[1] ?? "", ...((marker[2] ?? marker[3]) ? { doneSha: (marker[2] ?? marker[3])! } : {}) } : {}),
       ...(feedback ? { feedback: true } : {}),
       ...people,
       line: i,

@@ -86,7 +86,17 @@ export function ClinicReceptionistTab({ clinic }: { clinic: WorkspaceClinic }) {
       <iframe
         key={`${at}-${n}`}
         title={`${clinic.clinic}: ${chapters.find((t) => t.id === at)?.label ?? "Inbox"}`}
-        src={`${clinic.chapters}#${encodeURIComponent(at)}`}
+        src={clinic.chapters}
+        // the chapter is scrolled to inside the frame only: an #anchor would scroll this page too, past the answer
+        onLoad={(e) => {
+          try {
+            const win = e.currentTarget.contentWindow;
+            const el = win?.document.getElementById(at);
+            if (win && el) win.scrollTo(0, el.getBoundingClientRect().top + win.scrollY - 8);
+          } catch {
+            /* not readable: the frame stays at its top */
+          }
+        }}
         className="h-[75vh] w-full min-w-0 rounded-xl border bg-background"
         data-testid="clinic-frame"
       />

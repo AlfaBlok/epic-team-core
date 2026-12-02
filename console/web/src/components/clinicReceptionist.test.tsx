@@ -28,8 +28,9 @@ describe("the receptionist inside its workspace", () => {
     expect(screen.getByTestId("clinic-answer").textContent).toBe("Aoife answers Harbour Dental's calls. Every call lands here.");
     expect(screen.getByTestId("clinic-call").getAttribute("href")).toBe(harbour.callLink);
     expect([...screen.getByTestId("clinic-chapters").querySelectorAll("[data-testid^=clinic-chapter-]")].map((b) => b.textContent)).toEqual(["Inbox", "Agent", "Customers", "Calls", "Training"]);
-    expect(screen.getByTestId("clinic-frame").getAttribute("src")).toBe("/api/tenants/et-harbour-1/clinic/chapters#inbox");
+    expect(screen.getByTestId("clinic-frame").getAttribute("src")).toBe("/api/tenants/et-harbour-1/clinic/chapters");
     fireEvent.click(screen.getByTestId("clinic-chapter-customers"));
-    expect(screen.getByTestId("clinic-frame").getAttribute("src")).toBe("/api/tenants/et-harbour-1/clinic/chapters#customers");
+    expect(screen.getByTestId("clinic-chapter-customers").className).toContain("bg-foreground");
+    expect(screen.getByTestId("clinic-frame").getAttribute("src")).toBe("/api/tenants/et-harbour-1/clinic/chapters");
   });
 });

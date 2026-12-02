@@ -93,12 +93,13 @@ export const LIB_FILES = {
 } as const;
 export const LIB_FILE = /^\/clinics\/lib\/(elevenlabs-client-\d+\.\d+\.\d+\.js|libsamplerate-\d+\.\d+\.\d+\.worklet\.js)$/;
 /**
- * a page's font addresses (CSS url(/fonts/...), url(/clinics/fonts/...), a preload href) on the clinic address when set;
+ * a page's font and favicon addresses (CSS url(/fonts/...), url(/clinics/fonts/...), a preload or icon href) on the clinic
+ * address when set;
  * unchanged otherwise. One pass over the page's head, so every clinic page shares it.
  */
 export function clinicFonts(html: string, env: NodeJS.ProcessEnv = process.env): string {
   const o = clinicCallOrigin(env);
-  return o ? html.replace(/(url\(|href=")(\/(?:clinics\/)?fonts\/)/g, (_m, a: string, b: string) => `${a}${o}${b}`) : html;
+  return o ? html.replace(/(url\(|href=")(\/(?:clinics\/)?fonts\/|\/clinics\/favicon-)/g, (_m, a: string, b: string) => `${a}${o}${b}`) : html;
 }
 
 /** the house font the plain clinic pages use (served by the clinic records server, PUBLIC_PATHS). */
@@ -164,9 +165,10 @@ export function mountDirect(app: Hono, o: DirectOpts = {}) {
     }
     // a page's own files (fonts, images, the voice library: up to ten a page load) do not count against the visitor's
     // 30 a minute; every page, call and tool step still does.
+    // They are public files, so any site may read them: the edge caches them whichever page asked first.
     if (c.req.method === "GET" && (STATIC_FILE.test(c.req.path) || LIB_FILE.test(c.req.path) || HOUSE_FONT.test(c.req.path))) {
       await next();
-      cors(c);
+      c.header("Access-Control-Allow-Origin", "*");
       return;
     }
     const peer = (c.env as any)?.incoming?.socket?.remoteAddress as string | undefined;
