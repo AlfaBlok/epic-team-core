@@ -120,6 +120,20 @@ describe("in a temp repo", () => {
     expect(second).toMatchObject({ status: "written", code: "T9-A3" });
     expect(onMain()).toContain("Waiting on: Sam: T9-A1; Sam: T9-A3\n");
   });
+
+  it("with an answer, a console-written ask is closed in place as answered, its about kept", async () => {
+    const m = { ...milestone };
+    const raised = await raiseAsk(deps(), m, { question: "Urgent. The answer to your urgent ask: Train now.", askedBy: "the Team desk (urgent ask watch)", kind: "decide", about: "Train now: station to town" });
+    expect(raised).toMatchObject({ status: "written", code: "T9-A2" });
+    const w = await retireAsk(deps(), m, REL, "T9-A2", "urgent answer card from before it quoted his words, held by the gate", true, "dropped, already sent to him on WhatsApp and email");
+    expect(w.status).toBe("written");
+    const text = onMain();
+    expect(text).toMatch(/- \[answered T9-A2 \d{4}-\d{2}-\d{2} @Delivery-Manager\] Train now: station to town — answer: dropped, already sent to him on WhatsApp and email — why: urgent answer card from before it quoted his words, held by the gate\n/);
+    expect(text).not.toContain("[ask T9-A2");
+    expect(text).toContain("Waiting on: Sam: T9-A1\n");
+    // a hand-written ask is never closed this way
+    expect((await retireAsk(deps(), m, REL, "T9-A1", "x", true, "dropped")).status).not.toBe("written");
+  });
 });
 
 describe("an answer taken back", () => {

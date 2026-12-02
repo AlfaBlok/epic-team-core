@@ -136,7 +136,9 @@ import { cachedSudoRead as sudoRead, secretSourceHealth, sudoReadOrWait } from "
 import { readyAndReviewRows, type AskContext, type MemoryLookup, type VoiceNoteList } from "./plug/memory.js";
 import { companyPathStaysOff, companyViewOn } from "./plug/companyView.js";
 import { ensurePeople, mountPeople, mountPersonGate } from "./people/routes.js";
-import { clinicsIn, createClinicDemo, mountClinicDemo } from "./clinicDemo.js";
+import { clinicsIn, createClinicDemo, mountClinicDemo, publicDemo } from "./clinicDemo.js";
+import { mountClinicWorkspace } from "./clinicWorkspace.js";
+import { clinicTabs } from "./clinicChapters.js";
 import { createCrm } from "./crm/crm.js";
 import { mountCrm, mountCrmClicks } from "./crm/routes.js";
 import { createClinicIntake, mountClinicIntake } from "./clinicIntake.js";
@@ -160,7 +162,7 @@ import { hooks, openForJobs, registeredPlugs } from "./plug/hooks.js";
 import type { SecretPut } from "./plug/keys.js";
 import { askLine, raiseAsk, retireAsk, type RaiseDeps } from "./inbox/raise.js";
 import { askGateProblem, heldAsksSection, staleAsksSection } from "./inbox/askGate.js";
-import { heldToRoute, routedHeldSection, type HeldOfGoal } from "./inbox/heldRoute.js";
+import { heldToRoute, openHeldNote, routedHeldSection, type HeldOfGoal } from "./inbox/heldRoute.js";
 import { decideButtonsProblem } from "./inbox/decideChoices.js";
 import { datedReport, heldWhat, monitorValue, monitorWhat, writeMonitoring } from "./repoState/monitoringLine.js";
 import { carryNeedsJordi } from "./inbox/carry.js";
@@ -966,7 +968,14 @@ export function createApp(
       const managerOn = managerState(store, g.id) === "on";
       goals.push({ milestoneId: g.id, title: g.title, managerOn, held });
     }
-    return heldToRoute(goals, home);
+    // an ask that already has an open rewrite-or-drop note from this world in its owner's inbox asks no new one
+    const homeName = resolveRepo(read.reposRoot, store.getMilestone(home)?.repo ?? "")?.name;
+    const fromHere = (replyTo: string) => !!replyTo && !!homeName && resolveRepo(read.reposRoot, replyTo)?.name === homeName;
+    return heldToRoute(goals, home).map((h) => {
+      const dir = resolveRepo(read.reposRoot, h.repo)?.path;
+      const note = dir ? openHeldNote(readInbox(dir), h.code, fromHere) : undefined;
+      return note ? { ...h, noteSent: `${h.repo}/${note}` } : h;
+    });
   };
   /** the Delivery Manager's section on its repo's orphan commits (only the repo's home milestone gets it). */
   // the social skin is a hosted plug (hosted/social.ts): the pack export, the launch board, the Publisher's
@@ -1339,6 +1348,7 @@ export function createApp(
         const home = heldHomeOf(w);
         if (!home) continue;
         for (const h of await routedHeldOf(w)) {
+          if (h.noteSent) continue; // its note is already in the owner's inbox; no wake to send another
           const at = h.why === "manager off" || !h.since ? new Date(Date.now() - 60_000).toISOString() : new Date(Date.parse(h.since) + 2 * 3_600_000).toISOString();
           out.push({ milestoneId: home, key: `${h.repo}/${h.code ?? h.path}`, at });
         }
@@ -5137,6 +5147,16 @@ export function createApp(
   // the demo clinic opens from the internet by invite only, each invite one email (clinicInvites.ts).
   const clinicInvites = createInvites({ db, send: opts.clinicInviteMail ?? cloudflareSender().send, ...(opts.voice?.now ? { now: opts.voice.now } : {}) });
   mountClinicDemo(api, clinicDemo, { invites: clinicInvites, letterOk: (code) => !!clinicLetters.find(code) });
+  // a clinic's receptionist inside its own Epic Clinic workspace (the clinic file names the workspace); the
+  // records are read from the clinic server when one is set, else here.
+  const clinicHome = () => (process.env.CONSOLE_CLINICS_DIR ? path.dirname(path.dirname(process.env.CONSOLE_CLINICS_DIR)) : resolveRepo(read.reposRoot, homeRepo())?.path);
+  mountClinicWorkspace(api, {
+    clinics: clinicsIn(clinicsDir),
+    tabs: () => clinicTabs(clinicHome()),
+    chaptersHere: (slug) => clinicDemo.chapters(slug),
+    callLinkHere: (c) => (c.boss ? publicDemo(c.slug, clinicDemo.demoLink(c.slug)) : undefined),
+    ...(clinicDe ? { de: clinicDe } : {}),
+  });
   mountInvites(api, clinicInvites, (slug) => clinicDemo.list().find((x) => x.slug === slug));
   // your virtual agent in Catalan (clinicIntake.ts): the Catalan call-me page; its call takes a clinic's requirements and
   // writes them as a new clinic config (docs/clinics/<slug>.json, lang ca), whose own Catalan receptionist answers try calls.
@@ -6007,7 +6027,7 @@ export function createApp(
   api.post("/needs-owner/retire", async (c) => {
     const p = await body(c, s.needsJordiRetire);
     const m = found(store.getMilestone(p.milestoneId), "milestone", p.milestoneId);
-    const w = await retireAsk(raiseDeps(), m, p.path, p.code, p.why, true);
+    const w = await retireAsk(raiseDeps(), m, p.path, p.code, p.why, true, p.answer);
     if (w.status !== "written") throw new ApiError(409, "not_retired", `${p.code} was not taken out: ${w.reason ?? w.status}`);
     return c.json({ status: w.status, code: p.code, path: p.path, ...(w.sha ? { sha: w.sha } : {}) });
   });

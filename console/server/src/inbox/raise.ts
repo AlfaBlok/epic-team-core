@@ -164,7 +164,12 @@ export async function raiseAsk(d: RaiseDeps, m: Milestone, a: RaisedAsk, rel?: s
  * The ask line of `code` taken out of the spine (and out of Current State's `Waiting on:`), for an ask that became moot
  * before anyone answered it (the credits notice once credits are back). git keeps the line in history.
  */
-export async function retireAsk(d: RaiseDeps, m: Milestone, path: string, code: string, why: string, onlyConsoleWritten = false): Promise<SpineWrite> {
+/**
+ * With `answer`, the line is not taken out but closed in place: `[answered <code> <date> @Delivery-Manager]
+ * <its about> — answer: <answer> — why: <why>`, so the record of what he was sent stays in the spine (urgent answer
+ * cards written before they quoted the owner's words, held by the gate, their answer already sent).
+ */
+export async function retireAsk(d: RaiseDeps, m: Milestone, path: string, code: string, why: string, onlyConsoleWritten = false, answer?: string): Promise<SpineWrite> {
   const repo = resolveRepo(d.reposRoot, m.repo);
   if (!repo) return { status: "skipped", reason: `no checkout of “${m.repo}”` };
   const res = await d.writer.edit({
@@ -180,6 +185,11 @@ export async function retireAsk(d: RaiseDeps, m: Milestone, path: string, code: 
       // skill's format), so an answer pressed on its card a moment later lands on the ask that replaced it
       const by = replacementIn(why);
       const tag = /^(\s*[-*]\s+)\[ask\b[^\]]*\](.*)$/i.exec(raw[ask.line!]!);
+      if (answer && tag) {
+        const about = /— about: ([^—]+?)\s*(?:—|$)/.exec(tag[2])?.[1] ?? oneLine(tag[2]).slice(0, 120);
+        raw[ask.line!] = `${tag[1]}[answered ${code} ${new Date().toISOString().slice(0, 10)} @Delivery-Manager] ${oneLine(about)} — answer: ${oneLine(answer)} — why: ${oneLine(why)}`;
+        return { text: dropFromWaitingField(raw.join("\n"), code), msg: `Ask ${code} answered: ${oneLine(answer).slice(0, 80)} (console)`, body: `The agent-team console closed the open ask ${code} in ${path}: ${oneLine(answer)}; why: ${oneLine(why)}.` };
+      }
       if (by && by !== code && tag) raw[ask.line!] = `${tag[1]}[superseded ${code} ${new Date().toISOString().slice(0, 10)} by ${by}]${tag[2]}`;
       else raw.splice(ask.line!, 1);
       return { text: dropFromWaitingField(raw.join("\n"), code), msg: `Ask ${code} moot: ${oneLine(why).slice(0, 80)} (console)`, body: `The agent-team console took the open ask ${code} out of ${path}: ${oneLine(why)}.${by && by !== code && tag ? ` Its line now reads superseded by ${by}, so an answer to ${code} lands on ${by}.` : ""}` };

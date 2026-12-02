@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
+import { clinicCallBase, clinicFonts, voiceLib } from "./clinicDirect.js";
 import type { Clinic } from "./clinicDemo.js";
-import { ELEVEN_CLIENT_URL, esc, practiceFactsEn } from "./clinicDemo.js";
+import { esc, practiceFactsEn } from "./clinicDemo.js";
 import { findCustomerTool } from "./clinicChapters.js";
 import { SAY_NOT_READ_EN } from "./clinicSetup.js";
 
@@ -160,6 +161,7 @@ export interface TwoSidedLook {
 
 /** the page: one call screen in the clinic's look, and boss mode behind one switch (or the words "I'm the boss"). */
 export function twoSidedPage(c: Clinic, look: TwoSidedLook, k: string): string {
+  const lib = voiceLib();
   const b = c.boss!;
   const who = c.receptionist ?? "Reception";
   const color = /^#[0-9a-fA-F]{6}$/.test(c.brand?.color ?? "") ? c.brand!.color : "#1F6F80";
@@ -170,8 +172,8 @@ export function twoSidedPage(c: Clinic, look: TwoSidedLook, k: string): string {
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex"><meta name="referrer" content="no-referrer"><title>${esc(`${c.clinic} · Call ${who}`)}</title>
 <style>
-@font-face{font-family:"Inter";font-weight:400;font-display:swap;src:url(/fonts/inter-400.woff2) format("woff2")}
-@font-face{font-family:"Inter";font-weight:600;font-display:swap;src:url(/fonts/inter-600.woff2) format("woff2")}
+${clinicFonts(`@font-face{font-family:"Inter";font-weight:400;font-display:swap;src:url(/fonts/inter-400.woff2) format("woff2")}
+@font-face{font-family:"Inter";font-weight:600;font-display:swap;src:url(/fonts/inter-600.woff2) format("woff2")}`)}
 :root{--brand:${color};--paper:#F7F6F2;--card:#FFFFFF;--ink:#14201F;--muted:#5D6866;--line:#DEE3E1;--ok:#1E7A4F;--red:#C2362F;--bg:var(--paper);--fg:var(--ink)}
 *{box-sizing:border-box}
 html,body{margin:0;overflow-x:clip}
@@ -291,7 +293,7 @@ ${look.team ? `<img class="team" src="${esc(look.team)}" alt="The ${esc(c.clinic
 <script type="module">
 const D = ${JSON.stringify(data).replace(/</g, "\\u003c")};
 const K = ${JSON.stringify(k)};
-const base = ${JSON.stringify(`/api/public/clinic/${c.slug}`)};
+const base = ${JSON.stringify(clinicCallBase(`/api/public/clinic/${c.slug}`))};
 const TOOLS = ${JSON.stringify(receptionTools(c))};
 const $ = (id) => document.getElementById(id);
 const e = (s) => String(s).replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch]);
@@ -375,7 +377,7 @@ async function start(which) {
     callId = s.call; ev("link", { side: which });
     const tools = which === "boss" ? bossTools : Object.fromEntries(TOOLS.map((n) => [n, async (args) => { try { return (await post("/calls/" + callId + "/tool", { name: n, args })).result; } catch (x) { return "That did not work: " + x.message; } }]));
     const cv = await Conversation.startSession({
-      signedUrl: s.signedUrl, connectionType: "websocket", clientTools: tools,
+      signedUrl: s.signedUrl, connectionType: "websocket", clientTools: tools,${lib.worklet ? ` libsampleratePath: ${JSON.stringify(lib.worklet)},` : ""}
       onConnect: () => { if (cur !== mine) return; live = true; ev("connected", { side: which }); if (which === "patient") { $("call").hidden = true; $("hang").hidden = false; } say(which === "boss" ? "Live: talk, or tap a screen" : "Connected"); meters(true);
         if (which === "boss" && patientCall.length) setTimeout(() => note("The call they just made as a patient, word for word: " + patientCall.map((l) => (l.who === "voice" ? D.who : "Patient") + ": " + l.text).join(" | ")), 300); },
       onMessage: (m) => { if (cur !== mine) return; const t = (m.message || "").replace(/\\[[a-z ]{2,20}\\]\\s*/g, "").trim(); if (!t.replace(/[.\\s…]/g, "")) return; const who = m.role === "user" ? "caller" : "voice";
@@ -407,7 +409,7 @@ $("bcall").onclick = () => start("boss");
 render("inbox");
 // a typed line on the live call, as if said (the proof script's caller, and anyone without a microphone voice)
 window.__demo.say = (t) => { if (!conv || !live) return false; try { conv.sendUserMessage(t); } catch { return false; } lines.push({ who: "caller", text: t }); caption("You", t); if (side === "patient" && SWITCH_WORDS.test(t)) toBoss(); return true; };
-import(${JSON.stringify(ELEVEN_CLIENT_URL)}).then((m) => { Conversation = m.Conversation; $("call").disabled = false; say("Ready. Tap the green button to call " + D.who + "."); }).catch(() => say("The call could not load. Reload the page."));
+import(${JSON.stringify(lib.client)}).then((m) => { Conversation = m.Conversation; $("call").disabled = false; say("Ready. Tap the green button to call " + D.who + "."); }).catch(() => say("The call could not load. Reload the page."));
 addEventListener("pagehide", () => { if (conv) { conv.endSession().catch(() => {}); finish(); } });
 </script></body></html>`;
 }

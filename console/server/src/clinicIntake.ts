@@ -6,6 +6,7 @@ import { clientAddress } from "./clientAddress.js";
 import type { ElevenCalls } from "./voice/elevenAgent.js";
 import { makeVoiceAgent, type AgentSpec } from "./voiceAgentMaker.js";
 import { VoiceError } from "./voice/voice.js";
+import { clinicFonts } from "./clinicDirect.js";
 import { CALL_UI_CA, CALL_UI_ES, PAGE_CSS, WEEKDAYS, callScript, clinicIn, esc, madridToday, type Clinic, type ClinicService } from "./clinicDemo.js";
 import { objectiveIn, sayObjective, SETUP_OBJECTIVES_MAX, type ClinicObjective } from "./clinicSetup.js";
 
@@ -551,7 +552,7 @@ export function intakePage(): string {
 <html lang="ca"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex"><title>El teu agent virtual, en català</title>
 <style>
-${PAGE_CSS}
+${clinicFonts(PAGE_CSS)}
 #made{margin-top:16px;padding:14px 16px;border:1px solid var(--green);border-radius:12px;background:var(--card)}
 #made a{color:var(--green);font-weight:600}
 #asks td:last-child{white-space:normal;text-align:left}

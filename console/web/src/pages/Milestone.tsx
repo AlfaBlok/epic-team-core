@@ -28,6 +28,7 @@ import { deckCodeOf } from "@/lib/deck";
 import { cap, useRoutes, useSkin, useWords } from "@/lib/skin";
 import { MadeOfLink, madeOfHref } from "@/pages/MadeOf";
 import { WHEEL_TABS } from "@/lib/wheelTabs";
+import { ClinicReceptionistTab, useWorkspaceClinic } from "@/components/clinicReceptionist";
 import { DATA_TABS, FIRST_TAB, FIVE_LABELS, FIVE_TABS, FOLDED_PART, fiveTabFromParams, type FiveTab } from "@/lib/totems";
 import { CampaignContextTab, CampaignKeyResultsTab, CampaignPagesTab, ChapterHome } from "./social/WheelTabs";
 import { OnboardingPanel } from "./social/OnboardingPanel";
@@ -82,11 +83,12 @@ export { InlineMd };
 
 /** a campaign (a milestone whose repo has the social pack) gets three tabs in front; it opens on Pipeline. */
 const CAMPAIGN_TABS = ["pipeline", "plan", "brief", "history"] as const;
-const TABS = [...CAMPAIGN_TABS, "summary", "waiting", "tree", "chat", "deck", "activity", "personas", "pages", "approvals", "backlog", "definitions", "settings"] as const;
+const TABS = [...CAMPAIGN_TABS, "clinic", "summary", "waiting", "tree", "chat", "deck", "activity", "personas", "pages", "approvals", "backlog", "definitions", "settings"] as const;
 type Tab = (typeof TABS)[number];
 /** each tab's name in the More menu (the Waiting and Tree tabs carry counts on the strip). */
 const TAB_LABEL: Record<Tab, string> = {
   pipeline: "Pipeline",
+  clinic: "Receptionist",
   plan: "Plan",
   brief: "Brief & directions",
   history: "History",
@@ -323,13 +325,16 @@ function MilestoneScreen() {
   const project = useProject();
   const five = !!card && skinId === "social";
   const ftab = fiveTabFromParams(params);
-  const home: Tab = card ? "pipeline" : "summary";
+  // an Epic Clinic workspace opens on its receptionist (the clinic file that names the workspace)
+  const { data: clinic } = useWorkspaceClinic();
+  const home: Tab = card ? "pipeline" : clinic ? "clinic" : "summary";
   const { data: m, error, loading } = useQuery(() => api.getMilestone(id), [id]);
   // the deck (the home world's console skin only; another world's milestone and the social skin have none). Round 3
   // (the owner: "it's one more tab section, like chat or summary or definitions"): a Deck tab, the deck shown inside it.
   const decks = !!m && routes("book") && (!m.world || m.world === homeWorld());
-  const asked = tabFromParams(params, !!card);
-  const tab: Tab = asked === "deck" && m && !decks ? home : asked;
+  const asked0 = tabFromParams(params, !!card);
+  const asked: Tab = clinic && !card && !params.get("tab") && !params.get("node") ? "clinic" : asked0;
+  const tab: Tab = (asked === "deck" && m && !decks) || (asked === "clinic" && !clinic) ? home : asked;
   // the Chat tab holds the objective manager's Call itself; the header's Call shows on every other tab.
   const chatOpen = five ? ftab === "chat" : tab === "chat";
   // the Tree tab's selected node (?node=<key>) scopes "Waiting on you"; none = the whole milestone.
@@ -377,7 +382,7 @@ function MilestoneScreen() {
   // the tabs stay on one line; what does not fit folds under More (a campaign's More is always there).
   const tabIds: Tab[] = card
     ? ["pipeline", "plan", "brief", "history", "chat", "summary", "waiting", "tree", ...(decks ? (["deck"] as Tab[]) : []), "activity", "personas", "pages", "settings"]
-    : ["summary", "waiting", "tree", "chat", ...(decks ? (["deck"] as Tab[]) : []), "activity", "personas", "pages", "approvals", "backlog", "definitions", "settings"];
+    : [...(clinic ? (["clinic"] as Tab[]) : []), "summary", "waiting", "tree", "chat", ...(decks ? (["deck"] as Tab[]) : []), "activity", "personas", "pages", "approvals", "backlog", "definitions", "settings"];
   const { ref: tabsRef, folded } = useTabFold(tabIds, tab, !!card);
   const fold = (v: Tab, className?: string) => ({ "data-tab-id": v, className: cn(className, folded.has(v) && "hidden") });
 
@@ -505,6 +510,11 @@ function MilestoneScreen() {
               <TabsTrigger value="chat" {...fold("chat")}>Chat</TabsTrigger>
             </>
           )}
+          {clinic && !card && (
+            <TabsTrigger value="clinic" {...fold("clinic")} data-testid="tab-clinic">
+              Receptionist
+            </TabsTrigger>
+          )}
           <TabsTrigger value="summary" {...fold("summary")}>Summary</TabsTrigger>
           <TabsTrigger value="waiting" {...fold("waiting", "gap-1.5")}>
             Waiting on you
@@ -553,6 +563,7 @@ function MilestoneScreen() {
             <TabsContent value="history">{tab === "history" && <HistoryPage />}</TabsContent>
           </CampaignProvider>
         )}
+        {clinic && !card && <TabsContent value="clinic">{tab === "clinic" && <ClinicReceptionistTab clinic={clinic} />}</TabsContent>}
         <TabsContent value="summary">
           <SummaryTab m={m} node={node} open={open} scopeLabel={scopeLabel} tree={treeQuery} status={status} />
         </TabsContent>

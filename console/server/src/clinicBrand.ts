@@ -6,6 +6,8 @@
  * action. The fonts and photographs come from the landing page's own files (/clinics/fonts, /clinics/img), which the same
  * host serves; anywhere else the page falls back to the system serif and sans.
  */
+import { clinicFonts } from "./clinicDirect.js";
+
 const esc = (s: string) => s.replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch]!);
 
 /** the landing page's mark, inline (dark on paper, light on the ink footer). */
@@ -71,13 +73,14 @@ button,input{font:inherit}
 
 /** the head every branded page shares: the landing page's favicons and fonts, then the page's own CSS. */
 export function brandHead(title: string, css = ""): string {
-  return `<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  // the fonts from the clinic address when set (clinicDirect.ts), so a page on the public site loads none there
+  return clinicFonts(`<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex"><title>${esc(title)}</title>
 <link rel="icon" type="image/png" sizes="32x32" href="/clinics/favicon-32.png"><link rel="apple-touch-icon" href="/clinics/favicon-180.png">
 <link rel="preload" href="/clinics/fonts/source-serif-4.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/clinics/fonts/hanken-grotesk.woff2" as="font" type="font/woff2" crossorigin>
 <style>
-${BRAND_CSS}${css}</style>`;
+${BRAND_CSS}${css}</style>`);
 }
 
 /** the landing page's top bar: the wordmark home, the two sections a clinic looks for. */

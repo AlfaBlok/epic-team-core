@@ -23,6 +23,8 @@
     "zod": "^3.25.76"
   },
   "devDependencies": {
+    "@alexanderolsen/libsamplerate-js": "2.1.2",
+    "@elevenlabs/client": "1.36.1",
     "@types/better-sqlite3": "^9.6.0",
     "@types/node": "^18.19.130",
     "tsx": "^4.23.15",

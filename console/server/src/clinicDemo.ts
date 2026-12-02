@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { clinicAsset, clinicCallBase, clinicFonts, voiceLib } from "./clinicDirect.js";
 import fs from "node:fs";
 import path from "node:path";
 import type { Context, Hono } from "hono";
@@ -147,6 +148,10 @@ export interface Clinic {
   /** the two-sided demo's boss mode (the owner's note of 2 Dec): the sample inbox, today's bookings, objectives and key
    * results the boss agent drives on the screen; a clinic with it gets the private two-sided page (clinicBoss.ts). */
   boss?: ClinicBoss;
+  /** the EpicTeam workspace this clinic lives in (the owner's words: "let's make this demo live in the customer
+   * environment"): an Epic Clinic workspace on cloud.epicteam.app shows this clinic's receptionist and chapters
+   * (clinicWorkspace.ts). One clinic, one workspace. */
+  workspace?: string;
 }
 export interface ClinicTrial {
   /** the clinic's website the file was made from. */
@@ -248,6 +253,7 @@ export const clinicIn = z.object({
         .max(6),
     })
     .optional(),
+  workspace: z.string().regex(/^[a-z0-9][a-z0-9-]{1,79}$/).optional(),
   trial: z
     .object({
       from: z.string().url().max(300),
@@ -1653,9 +1659,7 @@ export function mountClinicDemo(api: Hono, demo: ClinicDemo, o: { invites?: Invi
 // ---------- the page ----------
 
 export const esc = (s: string) => s.replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch]!);
-/** the ElevenLabs browser client, pinned (the console's web app uses the same version). */
-const ELEVEN_CLIENT = { pkg: "@elevenlabs/client", version: "1.36.1" };
-export const ELEVEN_CLIENT_URL = `https://cdn.jsdelivr.net/npm/${ELEVEN_CLIENT.pkg}@${ELEVEN_CLIENT.version}/+esm`;
+// the ElevenLabs browser client, pinned (the console's web app uses the same version): clinicDirect.ts voiceLib.
 
 export interface TrialView {
   openedAt: string | null;
@@ -1695,7 +1699,7 @@ export function clinicPage(c: Clinic, o: { ring?: boolean; letter?: { code: stri
 <html lang="${ca ? "ca" : "es"}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex"><title>${esc(title)}</title>
 <style>
-${PAGE_CSS}</style></head><body><main>
+${clinicFonts(PAGE_CSS)}</style></head><body><main>
 ${
   o.letter
     ? `<span class="tag">Su carta · código ${esc(o.letter.code)}</span>
@@ -2033,9 +2037,10 @@ function trialPage(c: Clinic, t: TrialView): string {
   // and her first words to hear
   const look = t.look ?? {};
   const bf = c.brand?.font;
-  const fams = [bf?.heading, bf?.body].filter((f, i, a): f is string => !!f && GOOGLE_FONTS.has(f) && a.indexOf(f) === i);
+  const fams = [bf?.heading, bf?.body].filter((f, i, a): f is string => !!f && !!GOOGLE_FONTS[f] && a.indexOf(f) === i);
+  // the clinic's own fonts from our clinic address (copies in the clinic site's fonts folder), never Google's.
   const gLink = fams.length
-    ? `<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?${fams.map((f) => `family=${f.replace(/ /g, "+")}:wght@400;700`).join("&")}&display=swap">`
+    ? `<style>${fams.flatMap((f) => GOOGLE_FONTS[f]!.map(([file, weight]) => `@font-face{font-family:"${f}";font-weight:${weight};font-display:swap;src:url(${clinicAsset(`/clinics/fonts/${file}`)}) format("woff2")}`)).join("\n")}</style>`
     : "";
   const q = (f?: string) => (f ? `"${f.replace(/["\\<>;{}]/g, "")}",` : "");
   const lookCss = `:root{--cc:${c.brand?.color ?? "var(--ink-2)"};--cf-h:${q(bf?.heading)}var(--serif);--cf-b:${q(bf?.body)}var(--sans)}`;
@@ -2146,8 +2151,21 @@ ${callScript(c.slug, "/calls", [...findCustomerTool(c).map((t) => t.name), "free
 })();
 </script></body></html>`;
 }
-/** fonts a clinic's site uses that Google Fonts serves by name (others fall back to the page's own). */
-const GOOGLE_FONTS = new Set(["Open Sans", "Lato", "EB Garamond", "Poppins", "Cormorant Infant", "Gentium Basic", "Raleway", "Yantramanav", "Source Sans Pro"]);
+/**
+ * fonts a clinic's site uses that Google Fonts serves by name (others fall back to the page's own): our copies of their
+ * latin files in the clinic site's fonts folder (scripts/epic_domains/clinics/fonts/gf-*.woff2, OFL), [file, weight].
+ */
+export const GOOGLE_FONTS: Record<string, [string, string][]> = {
+  "Open Sans": [["gf-open-sans.woff2", "400 700"]],
+  Lato: [["gf-lato-400.woff2", "400"], ["gf-lato-700.woff2", "700"]],
+  "EB Garamond": [["gf-eb-garamond.woff2", "400 700"]],
+  Poppins: [["gf-poppins-400.woff2", "400"], ["gf-poppins-700.woff2", "700"]],
+  "Cormorant Infant": [["gf-cormorant-infant.woff2", "400 700"]],
+  "Gentium Basic": [["gf-gentium-basic-400.woff2", "400"], ["gf-gentium-basic-700.woff2", "700"]],
+  Raleway: [["gf-raleway.woff2", "400 700"]],
+  Yantramanav: [["gf-yantramanav-400.woff2", "400"], ["gf-yantramanav-700.woff2", "700"]],
+  "Source Sans Pro": [["gf-source-sans-pro-400.woff2", "400"], ["gf-source-sans-pro-700.woff2", "700"]],
+};
 
 /** the call page's words (Spanish by default; the Catalan intake page passes its own). */
 export const CALL_UI_ES = {
@@ -2184,13 +2202,14 @@ const DAYS_CA_OF: Record<string, string> = { lunes: "Dilluns", martes: "Dimarts"
  * A tool answer carrying `link` (the Catalan intake's written agent) shows it in the page's #made box. */
 export function callScript(slug: string, start: string, tools: string[], voice: string, code = "", o: { base?: string; ui?: CallUi; trial?: boolean; rep?: string } = {}): string {
   const ui = o.ui ?? CALL_UI_ES;
+  const lib = voiceLib();
   return `<script type="module">
 const SLUG = ${JSON.stringify(slug)};
 const CODE = ${JSON.stringify(code)} || new URLSearchParams(location.search).get("c") || "";
 const INVITE = new URLSearchParams(location.search).get("i") || "";
 const TRIAL = ${o.trial ? 'new URLSearchParams(location.search).get("k") || ""' : '""'};
 const UI = ${JSON.stringify(ui)};
-const base = ${JSON.stringify(o.base ?? "/api/public/clinic/")} + SLUG;
+const base = ${JSON.stringify(o.base ?? clinicCallBase("/api/public/clinic/"))} + SLUG;
 const $ = (id) => document.getElementById(id);
 const START = ${JSON.stringify(start)};
 const btn = $("call"), hang = $("hang"), status = $("status"), list = $("lines");
@@ -2232,16 +2251,17 @@ function finish(reason) {
   say(reason === "bye" ? UI.endedBye : UI.ended);
 }
 let Conversation = null;
-import(${JSON.stringify(ELEVEN_CLIENT_URL)}).then((m) => { Conversation = m.Conversation; btn.disabled = false; say(UI.ready); }).catch(() => say(UI.noLoad));
+import(${JSON.stringify(lib.client)}).then((m) => { Conversation = m.Conversation; btn.disabled = false; say(UI.ready); }).catch(() => say(UI.noLoad));
 btn.onclick = async () => {
   btn.disabled = true; ended = false; lines = []; list.textContent = ""; turn(0); say(UI.connecting);
   try {
     await navigator.mediaDevices.getUserMedia({ audio: true }).then((s) => s.getTracks().forEach((t) => t.stop()));
     const s = await post(START, Object.assign({}, CODE ? { code: CODE } : {}, INVITE ? { invite: INVITE } : {}, TRIAL ? { trial: TRIAL } : {}));
-    callId = s.call; traceUrl = s.trace || null; $("trace").hidden = true;
+    callId = s.call; traceUrl = s.trace ? new URL(s.trace, new URL(base, location.href)).href : null; $("trace").hidden = true;
     conv = await Conversation.startSession({
       signedUrl: s.signedUrl,
-      connectionType: "websocket",
+      connectionType: "websocket",${lib.worklet ? `
+      libsampleratePath: ${JSON.stringify(lib.worklet)},` : ""}
       clientTools: Object.fromEntries(${JSON.stringify(tools)}.map((n) => [n, tool(n)])),
       onConnect: () => { btn.style.display = "none"; hang.style.display = "block"; say(UI.live); meters(true); },
       onMessage: (m) => { const t = (m.message || "").replace(/\\[[a-z ]{2,20}\\]\\s*/g, "").trim(); if (t.replace(/[.\\s…]/g, "") && !(m.role === "user" && lines.length && lines[lines.length - 1].who === "caller" && lines[lines.length - 1].text === t)) add(m.role === "user" ? "caller" : "voice", t); if (m.role !== "user" && queued) { const q = queued; queued = ""; setTimeout(() => ask(q), 400); } },
@@ -2268,7 +2288,7 @@ function setupPage(c: Clinic, k: string): string {
 <html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex"><title>${esc(`Puesta en marcha · ${c.clinic}`)}</title>
 <style>
-${PAGE_CSS}
+${clinicFonts(PAGE_CSS)}
 ol.obj{margin:0;padding-left:20px}ol.obj li{margin:0 0 8px}
 </style></head><body><main>
 <span class="tag">Puesta en marcha · solo para su clínica</span>

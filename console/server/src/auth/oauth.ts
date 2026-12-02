@@ -115,8 +115,12 @@ export interface SignupInput {
  * Epic Lead account or an Epic Team account ... It's always the same. We're reusing all the same engine"). A visitor who starts at /leads on the EpicTeam site (next=/leads) signs up into an Epic Leads workspace; any other start is
  * the site's own product as before.
  */
-export type SignupLine = "leads";
-export const lineOfNext = (next: string | undefined): SignupLine | undefined => (next && /^\/leads(?:[/?#]|$)/.test(next) ? "leads" : undefined);
+export type SignupLine = "leads" | "clinic";
+/** a start at /clinic is the Epic Clinic line, the same way /leads is Epic Leads. */
+export const lineOfNext = (next: string | undefined): SignupLine | undefined => {
+  const m = next ? /^\/(leads|clinic)(?:[/?#]|$)/.exec(next) : null;
+  return m ? (m[1] as SignupLine) : undefined;
+};
 
 export interface OAuthOptions {
   db: DB;

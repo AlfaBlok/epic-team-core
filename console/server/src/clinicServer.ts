@@ -17,6 +17,7 @@
  */
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import Database from "better-sqlite3";
 import { Hono } from "hono";
 import type { DB } from "./db.js";
@@ -32,6 +33,7 @@ import { keyFile } from "./identity.js";
 import { sudoReadOrWait } from "./secretCache.js";
 import { keyOrWait } from "./voice/voice.js";
 import { serveOn } from "./systemdSockets.js";
+import { DIRECT_PATHS, LIB_FILE, STATIC_FILE, mountDirect, rewriteDirect } from "./clinicDirect.js";
 
 /** where a clinic record lives: answered on both ports, so a check can ask the German host itself. */
 export const CLINIC_HOST_NAME = "epic-clinic-de";
@@ -63,6 +65,10 @@ export interface ClinicServerOpts {
   now?: () => number;
   /** tests fake the doors and the mail. */
   eleven?: Parameters<typeof createClinicDemo>[0]["eleven"];
+  /** the clinic site's static files (fonts, favicon, images) for pages served on the clinic address (clinicDirect.ts). */
+  staticSite?: () => string | undefined;
+  /** the release's built voice library (dist/clinic-lib, scripts/build-clinic-lib.mjs). */
+  libDir?: () => string | undefined;
   intakeEleven?: Parameters<typeof createClinicIntake>[0]["eleven"];
   send?: Parameters<typeof createInvites>[0]["send"];
 }
@@ -128,13 +134,18 @@ export function createClinicServer(o: ClinicServerOpts) {
     if (!f || !fs.existsSync(f)) return c.text("not found", 404);
     return c.body(fs.readFileSync(f), 200, { "content-type": "font/woff2", "cache-control": "public, max-age=31536000, immutable" });
   };
-  const make = (allow: RegExp, deny?: RegExp) => {
+  const make = (allow: RegExp, deny?: RegExp, direct = false) => {
     const app = new Hono();
     app.use("*", async (c, next) => {
-      if (!allow.test(c.req.path) || (deny && deny.test(c.req.path))) return c.json({ error: { code: "not_found", message: "Not here." } }, 404);
+      const p = c.req.path;
+      const ok = allow.test(p) || (direct && (DIRECT_PATHS.test(p) || STATIC_FILE.test(p) || LIB_FILE.test(p)));
+      if (!ok || (deny && deny.test(p))) return c.json({ error: { code: "not_found", message: "Not here." } }, 404);
       await next();
       c.header("X-Clinic-Host", CLINIC_HOST_NAME);
     });
+    // the clinic address (a tunnel straight to this server, clinicDirect.ts) answers here: its guards, CORS for pages
+    // loaded from the public site, the landing redirect and the clinic site's static files.
+    if (direct) mountDirect(app, { staticDir: () => o.staticSite?.(), libDir: () => o.libDir?.(), home: () => process.env.CLINIC_HOME_URL, ...(o.now ? { now: o.now } : {}) });
     app.get("/api/health", health);
     app.get("/fonts/:f", fonts);
     app.route("/api", api);
@@ -142,7 +153,9 @@ export function createClinicServer(o: ClinicServerOpts) {
   };
   // Legal clearance row 14: each call's text is deleted after its clinic's period (default 30 days).
   const sweep = () => sweepCallText(db, clinicsIn(o.clinicsDir)(), (o.now ?? Date.now)());
-  return { demo, sweep, public: make(PUBLIC_PATHS, CHECKOUT), staff: make(STAFF_PATHS) };
+  const pub = make(PUBLIC_PATHS, CHECKOUT, true);
+  const publicApp = { fetch: (req: Request, env?: unknown) => pub.fetch(rewriteDirect(req), env as any), request: (input: string, init?: RequestInit) => pub.fetch(rewriteDirect(new Request(new URL(input, "http://localhost").toString(), init))) };
+  return { demo, sweep, public: publicApp, staff: make(STAFF_PATHS) };
 }
 
 /** how many records of each clinic table this DB holds (the move's check and /api/clinic-de/where). */
@@ -167,6 +180,9 @@ export function startClinicServer(env: NodeJS.ProcessEnv = process.env) {
     ...(env.CLINIC_TASKS_DIR ? { tasksDir: () => env.CLINIC_TASKS_DIR } : {}),
     key,
     ...(env.CONSOLE_STATIC_DIR ? { staticDir: env.CONSOLE_STATIC_DIR } : {}),
+    ...(env.CLINIC_STATIC_SITE ? { staticSite: () => env.CLINIC_STATIC_SITE } : {}),
+    // the release bundle runs from server/dist, where build-release.sh puts the voice library (dist/clinic-lib).
+    libDir: () => env.CLINIC_LIB_DIR || fileURLToPath(new URL("./clinic-lib/", import.meta.url)),
   });
   const sweep = () => {
     try {

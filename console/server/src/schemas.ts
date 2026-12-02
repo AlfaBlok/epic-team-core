@@ -191,6 +191,8 @@ export const needsJordiRetire = z
     path: z.string().trim().min(1),
     code: z.string().trim().regex(/^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*-A\d+$/, "code must be an ask code like EPIC-986-A2"),
     why: z.string().trim().min(1).max(300),
+    /** close the line in place as `[answered …] — answer: <this>` instead of taking it out */
+    answer: z.string().trim().min(1).max(300).optional(),
   })
   .strict();
 export const needsJordiPatch = z.object({ status: needsJordiStatus }).strict();

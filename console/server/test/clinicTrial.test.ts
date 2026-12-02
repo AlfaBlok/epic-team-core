@@ -163,7 +163,10 @@ describe("a trial clinic's own agent and its magic link", () => {
       { trial: { openedAt: null, endsAt: "2026-12-14T10:00:00Z", days: 14, on: true, look: { shot: "data:image/webp;base64,AA", logo: "data:image/webp;base64,BB" }, first: { words: clinicGreeting(c), mp3: "data:audio/mpeg;base64,CC" } } },
     );
     expect(page).toContain("--cc:#0087BE");
-    expect(page).toContain("fonts.googleapis.com/css2?family=Raleway:wght@400;700&family=Open+Sans:wght@400;700");
+    // the clinic's fonts from our own copies, never Google's
+    expect(page).toContain('@font-face{font-family:"Raleway";font-weight:400 700;font-display:swap;src:url(/clinics/fonts/gf-raleway.woff2) format("woff2")}');
+    expect(page).toContain('font-family:"Open Sans"');
+    expect(page).not.toMatch(/googleapis|gstatic/);
     expect(page).toContain('src="data:image/webp;base64,AA"');
     expect(page).toContain('data-testid="hear-first"');
     expect(page).toContain('<audio id="first-audio"');

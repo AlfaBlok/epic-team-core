@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { clinicCallBase } from "./clinicDirect.js";
 import type { Context, Hono } from "hono";
 import type { DB } from "./db.js";
 import type { MailSender } from "./auth/emailAccess.js";
@@ -277,7 +278,7 @@ a{color:var(--accent)}
 <h1>Hable con ${esc(who)}, nuestra recepcionista por voz</h1>
 <p class="punch">La demo en directo funciona con invitación. Déjenos su correo y le enviamos su enlace personal.</p>
 <div class="flow" aria-hidden="true"><span>Su correo</span><i>→</i><span>Su invitación</span><i>→</i><span>Hable con ella</span></div>
-<form id="ask" method="post" action="/api/public/clinic/${esc(c.slug)}/invitacion">
+<form id="ask" method="post" action="${esc(clinicCallBase(`/api/public/clinic/${c.slug}/invitacion`))}">
 <label for="email">Su correo</label>
 <input id="email" name="email" type="email" required maxlength="120" autocomplete="email" placeholder="Su correo" data-testid="invite-email">
 <input class="hide" name="web" tabindex="-1" autocomplete="off" aria-hidden="true">
@@ -327,7 +328,7 @@ ${brandNav(company)}
 <div>
 <h1 id="h">Hear ${esc(who)} answer a patient.</h1>
 <p class="lead">Call our made-up ${esc(c.city)} practice from your browser and ask what your patients ask. The demo works by invite, one link for each email.</p>
-<form id="ask" class="ask" method="post" action="/api/public/clinic/${esc(c.slug)}/invitacion">
+<form id="ask" class="ask" method="post" action="${esc(clinicCallBase(`/api/public/clinic/${c.slug}/invitacion`))}">
 <label for="email">Your email</label>
 <div class="field">
 <input id="email" name="email" type="email" required maxlength="120" autocomplete="email" placeholder="Your work email" data-testid="invite-email">

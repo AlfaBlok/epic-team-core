@@ -25,6 +25,27 @@ export interface RoutedHeld extends HeldAsk {
   why: "manager off" | "not acted on in 2 h";
   /** whole hours held, when known */
   hours?: number;
+  /** its own goal's Delivery Manager is on */
+  managerOn?: boolean;
+  /** an open rewrite-or-drop desk note from this world already sits in its owner's desk/inbox (`<repo>/<path>`) */
+  noteSent?: string;
+}
+
+/**
+ * Every wake used to ask a new "Rewrite or drop held ask <CODE>" note, so a world whose manager was off held 8 notes
+ * about the same two asks. A note is the one already sent when it is open, its `about` asks to rewrite or drop
+ * a held ask and names the code, and it came from this world (`reply-to` is this world's repo).
+ */
+export interface DeskNoteLite {
+  file: string;
+  about: string;
+  status: string;
+  replyTo: string;
+}
+export function openHeldNote(notes: DeskNoteLite[], code: string | undefined, fromHere: (replyTo: string) => boolean): string | undefined {
+  if (!code) return undefined;
+  const names = new RegExp(`(^|[^\\w-])${code.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w-])`, "i");
+  return notes.find((n) => n.status === "open" && /\brewrite or drop\b/i.test(n.about) && names.test(n.about) && fromHere(n.replyTo))?.file;
 }
 
 /** the held asks the home Delivery Manager takes over: the owner's goal manager is off, or the hold is 2 hours old. */
@@ -41,7 +62,7 @@ export function heldToRoute(goals: HeldOfGoal[], homeMilestoneId: string, now = 
       const why = !g.managerOn ? "manager off" : age !== undefined && age >= HELD_ROUTE_MS ? "not acted on in 2 h" : undefined;
       if (!why) continue;
       seen.add(key);
-      out.push({ ...h, milestoneId: g.milestoneId, goal: g.title, why, ...(age !== undefined ? { hours: Math.floor(age / 3_600_000) } : {}) });
+      out.push({ ...h, milestoneId: g.milestoneId, goal: g.title, why, managerOn: g.managerOn, ...(age !== undefined ? { hours: Math.floor(age / 3_600_000) } : {}) });
     }
   }
   return out.sort((a, b) => (b.hours ?? 0) - (a.hours ?? 0));
@@ -50,6 +71,17 @@ export function heldToRoute(goals: HeldOfGoal[], homeMilestoneId: string, now = 
 /** the home Delivery Manager's wake section: held asks other goals' managers left, to rewrite or drop this wake. */
 export function routedHeldSection(routed: RoutedHeld[], homeRepo: string): string | undefined {
   if (!routed.length) return undefined;
+  const fresh = routed.filter((h) => !h.noteSent);
+  const sent = routed.filter((h) => h.noteSent);
+  const where = (h: RoutedHeld) => `${h.repo}/${h.path}${h.line !== undefined ? `:${h.line + 1}` : ""}`;
+  const sentLines = sent.map((h) => `- ${h.code ?? "(no code)"} · ${h.goal} · ${where(h)}: note already sent ${h.noteSent}; its manager is ${h.managerOn ? "on" : "off"}. Send no new note.`);
+  if (!fresh.length)
+    return [
+      `## Held questions other goals left (the overall check)`,
+      `Each one below already has an open rewrite-or-drop note from this world in its owner's desk inbox: send no new note, and name none on your wake report.`,
+      ...sentLines,
+    ].join("\n");
+  routed = fresh;
   return [
     `## Held questions other goals left (the overall check)`,
     `The ask gate holds these questions back from ${ownerName()}, and their own goal's Delivery Manager is off or has not acted on them for 2 hours. ` +
@@ -62,5 +94,6 @@ export function routedHeldSection(routed: RoutedHeld[], homeRepo: string): strin
         `- ${h.code ?? "(no code)"} · ${h.goal} · ${h.why}${h.hours !== undefined ? ` · held ${h.hours} h` : ""} · ${h.repo}/${h.path}${h.line !== undefined ? `:${h.line + 1}` : ""}${h.repo === homeRepo ? "" : " (another world: desk note)"}: ${h.question.slice(0, 140)} — held: ${h.reason.slice(0, 160)}`,
     ),
     ...(routed.length > 20 ? [`- … ${routed.length - 20} more`] : []),
+    ...(sentLines.length ? [`Already sent, no new note for these:`, ...sentLines] : []),
   ].join("\n");
 }
