@@ -82,6 +82,8 @@ const OPEN: [string, RegExp][] = [
   // a clinic's activation page and its checkout (the checkout is the hosted billing plug's, stripeClinic.ts)
   ["GET", /^\/api\/public\/clinic\/[a-z0-9-]{2,41}\/activar$/],
   ["POST", /^\/api\/public\/clinic\/[a-z0-9-]{2,41}\/checkout$/],
+  // whether the clinic checkout takes real cards (its live switch), read only, for the payment key result check
+  ["GET", /^\/api\/public\/clinic\/[a-z0-9-]{2,41}\/pay$/],
   ["POST", /^\/api\/public\/clinic\/[a-z0-9-]{2,41}\/calls(\/cc_[a-f0-9]{24}\/(tool|end))?$/],
   // the Catalan call-me page (clinicIntake.ts): one button, a rate-limited call with the Catalan agent that takes a
   // clinic's requirements and writes its config; the call id is the credential for its tools.

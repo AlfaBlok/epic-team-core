@@ -5,7 +5,7 @@
  * keeps no clinic record: every clinic route it still receives is handed on whole, before any clinic module
  * could write here.
  *  - public clinic routes (/api/public/clinic/*, /api/public/carta*) go to the public port, the visitor's forwarded
- *    headers kept so the per-visitor limits still see the visitor; the checkout stays here (payments, no patient data);
+ *    headers kept so the per-visitor limits still see the visitor; the checkout and its live status stay here (payments, no patient data);
  *  - signed-in clinic views (/api/clinic-demo/*, /api/clinic-intake/*) go to the staff port, after this console's own
  *    sign-in and scope check ran (the forward is a route handler, so auth middleware has already passed it);
  *  - a trial's magic link opened (a 200 on its page) is still told to the CRM here;
@@ -28,7 +28,7 @@ export function clinicDeFromEnv(env: NodeJS.ProcessEnv = process.env): ClinicDe 
   return p && s ? { public: p.replace(/\/+$/, ""), staff: s.replace(/\/+$/, "") } : undefined;
 }
 
-const CHECKOUT = /^\/api\/public\/clinic\/[a-z0-9-]{2,41}\/checkout$/;
+const CHECKOUT = /^\/api\/public\/clinic\/[a-z0-9-]{2,41}\/(checkout|pay)$/; // the checkout and its read-only live status
 const TRIAL = /^\/api\/public\/clinic\/([a-z0-9-]{2,41})\/trial$/;
 /** request headers handed on: what the clinic modules read (visitor address, language, body type), nothing of the session. */
 const PASS = ["content-type", "accept", "accept-language", "user-agent", "cf-connecting-ip", "x-forwarded-for", "x-real-ip", "x-forwarded-proto", "x-forwarded-host", "referer", "origin"];
