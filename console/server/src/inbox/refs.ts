@@ -1,8 +1,7 @@
-import fs from "node:fs";
-import { inside } from "../adapters/doc.js";
-import { proseLines, stripInline } from "../adapters/markdown.js";
+import { stripInline } from "../adapters/markdown.js";
 import { isClosed, type SpinesWait, type Tree, type TreeNode } from "../adapters/tree.js";
-import { rowMatches } from "./asks.js";
+import { treeOff, type TreeOff } from "../adapters/treeOff.js";
+import { scanPlan, type ScanPlan, type ScanRow } from "./refsScan.js";
 
 /**
  * One ask, many references (D19, epicspine-skill human-asks.md §Reference, not ask; interim syntax kept):
@@ -55,34 +54,11 @@ export interface RowAt {
   closed: boolean;
 }
 
-export const WAITS_ON = /\bwaits?\s+on\s+`?([A-Za-z0-9][\w.-]*)\/([A-Za-z0-9]+(?:-[A-Za-z0-9]+)*-A\d+)\b`?/gi;
-/** D19 reference line: `- [waits on the infra repo/ row 3] gloss` or `- [waits on row 3] gloss`. */
-export const WAITS_ON_LINE = /^\s*[-*]\s+\[waits?\s+on\s+`?(?:([A-Za-z0-9][\w.-]*)\/)?([A-Za-z0-9]+(?:-[A-Za-z0-9]+)*-A\d+)`?(?:\s+row\s+([^\s\]]+))?\s*\]\s*(.*)$/i;
-const AN_ASK_LINE = /^\s*[-*]\s+\[(?:ask|answered)\b/i;
-const WAITING_ON_TEXT = /^\s*(?:[-*]\s+)?(?:\*\*)?Waiting on(?::\*\*|\*\*:|:)/i;
-
-/**
- * the `waits_on[]` entries spines.py read from a file's free-text `Waiting on:` line (epicspine-skill ticket-34):
- * the entries no `[waits on …]` reference line of the file accounts for. The console never parses that line for codes itself.
- */
-export function waitingOnLineRefs(spinesWaits: SpinesWait[], lines: string[]): SpinesWait[] {
-  if (!spinesWaits.length) return [];
-  const tagged = new Set<string>();
-  for (const l of lines) {
-    const m = WAITS_ON_LINE.exec(l);
-    if (m) tagged.add(m[2].toLowerCase());
-  }
-  return spinesWaits.filter((w) => !tagged.has(w.code.toLowerCase()));
-}
-
-/** 0-based line of a file's free-text `Waiting on:` (the first after Current State, else the first anywhere), else undefined. */
-export function waitingOnTextLine(lines: string[]): number | undefined {
-  const cs = lines.findIndex((l) => /^#{1,6}\s+current state\b/i.test(l));
-  const i = lines.findIndex((l, n) => n >= Math.max(cs, 0) && WAITING_ON_TEXT.test(l));
-  if (i >= 0) return i;
-  const j = lines.findIndex((l) => WAITING_ON_TEXT.test(l));
-  return j >= 0 ? j : undefined;
-}
+/** `waits on <repo>/<CODE>` anywhere in a line; the D19 reference line `- [waits on the infra repo/ row 3] gloss` or `- [waits on row 3] gloss`;
+ * `waitingOnLineRefs`: the `waits_on[]` entries spines.py read from a file's free-text `Waiting on:` line (epicspine-skill ticket-34)
+ * that no `[waits on …]` reference line accounts for (the console never parses that line for codes itself);
+ * `waitingOnTextLine`: 0-based line of that `Waiting on:` (the first after Current State, else the first anywhere). Defined in refsScan.ts. */
+export { WAITS_ON, WAITS_ON_LINE, waitingOnLineRefs, waitingOnTextLine } from "./refsScan.js";
 
 export const refKey = (repo: string, code: string) => `${repo.toLowerCase()}/${code.toLowerCase()}`;
 
@@ -99,8 +75,6 @@ export function unblockRefs(unblocks: string | undefined, knownRepos: string[], 
   return out;
 }
 
-const firstCell = (l: string) => stripInline(l.trim().replace(/^\|/, "").split(/(?<!\\)\|/)[0] ?? "");
-
 interface Visit {
   node: TreeNode;
   rowFile?: string;
@@ -116,95 +90,67 @@ function walk(root: TreeNode): Visit[] {
   return out;
 }
 
+/** the tree walked into what the file scan needs (no file reads): cheap, so it stays on the calling thread. */
+export function planOf(tree: Tree): ScanPlan {
+  const visits = walk(tree.root);
+  const files: ScanPlan["files"] = [];
+  const seen = new Set<string>();
+  const rowsByFile: Record<string, ScanRow[]> = {};
+  for (const v of visits) {
+    if (v.node.kind === "dod") continue;
+    if (v.node.path && !seen.has(v.node.path)) {
+      seen.add(v.node.path);
+      files.push({ rel: v.node.path, key: v.node.key });
+    }
+    if (v.rowFile) {
+      const id = stripInline(v.node.id);
+      (rowsByFile[v.rowFile] ??= []).push({
+        id,
+        idLower: id.toLowerCase(),
+        first: stripInline(v.node.title).split(/\s+/)[0]?.toLowerCase().replace(/[.:)]+$/, "") ?? "",
+        key: v.node.key,
+        closed: isClosed(v.node) || v.node.color === "green",
+      });
+    }
+  }
+  return { files, rowsByFile, waits: tree.waits ?? {} };
+}
+
+type Scan = { waits: RawRef[]; rows: Map<string, RowAt> };
+const copy = (s: Scan): Scan => ({ waits: s.waits.map((w) => ({ ...w })), rows: new Map(s.rows) });
+
 /**
  * Every `waits on <repo>/<CODE>` in the files of one milestone's tree, and where each ledger row of the tree sits
  * (lower-cased row id → file, line, node), so a canonical ask's `unblocks:` can be matched to rows.
  */
-export function scanTree(tree: Tree, repoDir: string, repoName = ""): { waits: RawRef[]; rows: Map<string, RowAt> } {
+export function scanTree(tree: Tree, repoDir: string, repoName = ""): Scan {
   // one scan per built tree object (the tree memo keeps the object while its files are unchanged).
   const key = `${repoDir}\0${repoName}`;
   const hit = scans.get(tree)?.get(key);
-  if (hit) return { waits: hit.waits.map((w) => ({ ...w })), rows: new Map(hit.rows) };
-  const out = scanTreeNow(tree, repoDir, repoName);
-  scans.set(tree, (scans.get(tree) ?? new Map()).set(key, { waits: out.waits.map((w) => ({ ...w })), rows: new Map(out.rows) }));
+  if (hit && !(hit instanceof Promise)) return copy(hit);
+  const out = scanPlan(planOf(tree), repoDir, repoName);
+  scans.set(tree, (scans.get(tree) ?? new Map()).set(key, copy(out)));
   return out;
 }
 
-const scans = new WeakMap<Tree, Map<string, { waits: RawRef[]; rows: Map<string, RowAt> }>>();
-
-function scanTreeNow(tree: Tree, repoDir: string, repoName: string): { waits: RawRef[]; rows: Map<string, RowAt> } {
-  const visits = walk(tree.root);
-  const files = new Map<string, Visit>();
-  for (const v of visits) if (v.node.path && v.node.kind !== "dod" && !files.has(v.node.path)) files.set(v.node.path, v);
-  const waits: RawRef[] = [];
-  const rows = new Map<string, RowAt>();
-  for (const [rel, v] of files) {
-    const abs = inside(repoDir, rel);
-    let lines: string[];
-    try {
-      lines = abs ? proseLines(fs.readFileSync(abs, "utf8")) : [];
-    } catch {
-      continue;
-    }
-    const rowNodes = visits.filter((x) => x.rowFile === rel && x.node.kind !== "dod");
-    const byId = new Map<string, Visit>();
-    for (const x of rowNodes) {
-      const id = stripInline(x.node.id).toLowerCase();
-      if (!byId.has(id)) byId.set(id, x);
-    }
-    const rowOf = (cell: string) => byId.get(cell.toLowerCase());
-    const spinesWaits = tree.waits?.[rel] ?? [];
-    lines.forEach((l, i) => {
-      const ref = WAITS_ON_LINE.exec(l);
-      if (ref) {
-        const [, repo, code, row, gloss] = ref;
-        const rn = row ? rowNodes.find((x) => rowMatches(row, x.node)) : undefined;
-        const sw = spinesWaits.find((w) => w.code.toLowerCase() === code.toLowerCase() && (!row || !w.row || w.row.toLowerCase() === row.toLowerCase()));
-        waits.push({
-          repo: repo ?? repoName,
-          code,
-          path: rel,
-          line: i,
-          ...(row ? { row } : {}),
-          nodeKey: (rn ?? v).node.key,
-          closed: !!rn && (isClosed(rn.node) || rn.node.color === "green"),
-          ...(row && !rn ? { rowUnmatched: true } : {}),
-          ...(sw ? { state: sw.state } : {}),
-          ...(gloss.trim() ? { gloss: stripInline(gloss) } : {}),
-        });
-        return;
-      }
-      if (l.trim().startsWith("|")) {
-        const cell = firstCell(l);
-        const rn = rowOf(cell);
-        if (rn && !rows.has(cell.toLowerCase())) rows.set(cell.toLowerCase(), { path: rel, line: i, nodeKey: rn.node.key, closed: isClosed(rn.node) || rn.node.color === "green" });
-      }
-      if (AN_ASK_LINE.test(l)) return;
-      for (const m of l.matchAll(WAITS_ON)) {
-        const rn = l.trim().startsWith("|") ? rowOf(firstCell(l)) : undefined;
-        waits.push({
-          repo: m[1],
-          code: m[2],
-          path: rel,
-          line: i,
-          ...(rn ? { row: stripInline(rn.node.id) } : {}),
-          nodeKey: (rn ?? v).node.key,
-          closed: !!rn && (isClosed(rn.node) || rn.node.color === "green"),
-        });
-      }
-    });
-    // codes spines.py read from the free-text `Waiting on:` line: references on the file itself (no row).
-    const at = waitingOnTextLine(lines);
-    for (const w of waitingOnLineRefs(spinesWaits, lines))
-      waits.push({
-        repo: w.repo ?? repoName,
-        code: w.code,
-        path: rel,
-        line: at ?? 0,
-        nodeKey: v.node.key,
-        closed: false,
-        state: w.state,
-      });
-  }
-  return { waits, rows };
+/**
+ * `scanTree` with the file reads on the tree worker thread (same answer, same one scan per tree object).
+ * Without a tree worker (tests, tsx, CONSOLE_TREE_WORKER=0) or when the worker fails, the scan runs here as before.
+ */
+export async function scanTreeOff(tree: Tree, repoDir: string, repoName = "", off: TreeOff = treeOff()): Promise<Scan> {
+  const key = `${repoDir}\0${repoName}`;
+  const hit = scans.get(tree)?.get(key);
+  if (hit) return copy(await hit);
+  if (!off.available()) return scanTree(tree, repoDir, repoName);
+  const p = off
+    .scanOff(planOf(tree), repoDir, repoName)
+    .then((s) => s as Scan)
+    .catch(() => scanPlan(planOf(tree), repoDir, repoName));
+  const byKey = (scans.get(tree) ?? new Map()).set(key, p);
+  scans.set(tree, byKey);
+  const out = await p;
+  if (byKey.get(key) === p) byKey.set(key, copy(out));
+  return copy(out);
 }
+
+const scans = new WeakMap<Tree, Map<string, Scan | Promise<Scan>>>();

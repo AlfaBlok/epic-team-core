@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import type { DB } from "../db.js";
+import { treeOff, type TreeOff } from "../adapters/treeOff.js";
 
 /**
  * One request, one ticket row (a part of the kernel; the owner's note of 22 Nov: "We were working on this big ticket,
@@ -246,8 +247,20 @@ export function hisWordsOf(text: string): string[] {
 }
 export type Wanted = { id: string; words: string };
 
+export type FileMatch = { req?: Map<string, { rows: RequestRow[]; onRow: boolean }>; shRows: Map<string, Set<string>>; byWords: Map<string, Map<string, { row: RequestRow; sh: Set<string> }>> };
+const HOLDS_REQ_ID = /\b(?:vn_[0-9a-f]{8}|ch_[0-9a-f]{8}|call_[0-9a-f]{8}|e-[0-9a-f]{6})\b/;
+/** one epic file matched against his recent words and request ids (on the tree worker thread when there is one). */
+export function matchFile(text: string, repo: string, rel: string, bySh: Map<string, Set<string>>): FileMatch {
+  const got: FileMatch = { shRows: new Map(), byWords: new Map() };
+  if (bySh.size) wordsIn(text, repo, rel, bySh, got.shRows, got.byWords);
+  if (HOLDS_REQ_ID.test(text)) got.req = requestRowsIn(text, repo, rel);
+  return got;
+}
+
 /** the request ids of every epic file under the repos root, kept fresh in the background (a read never waits on a scan). */
-export function createRequestRows(o: { reposRoot: () => string | undefined; wanted?: () => Wanted[]; ttlMs?: number; now?: () => number }) {
+export function createRequestRows(o: { reposRoot: () => string | undefined; wanted?: () => Wanted[]; ttlMs?: number; now?: () => number; off?: () => TreeOff | undefined }) {
+  // reading and matching the changed files ran on the console's thread (wordsIn ~1.8 s per 4 min on production)
+  const offOf = o.off ?? (() => (treeOff().available() ? treeOff() : undefined));
   const ttl = o.ttlMs ?? 120_000;
   const now = o.now ?? Date.now;
   let index = new Map<string, RequestRow[]>();
@@ -305,18 +318,22 @@ export function createRequestRows(o: { reposRoot: () => string | undefined; want
         }
         let got = perFile.get(key);
         if (!got || got.stamp !== stamp || got.wantedKey !== wantedKey) {
-          let text: string;
-          try {
-            text = await fs.promises.readFile(f, "utf8");
-          } catch {
-            continue;
-          }
           const rel = path.relative(repoDir, f);
-          const fresh: FileGot = { stamp, wantedKey, shRows: new Map(), byWords: new Map() };
-          if (bySh.size) wordsIn(text, d.name, rel, bySh, fresh.shRows, fresh.byWords);
-          if (/\b(?:vn_[0-9a-f]{8}|ch_[0-9a-f]{8}|call_[0-9a-f]{8}|e-[0-9a-f]{6})\b/.test(text)) fresh.req = requestRowsIn(text, d.name, rel);
-          perFile.set(key, (got = fresh));
-          await new Promise<void>((r) => setImmediate(r)); // one file's matching at a time: requests answer between two
+          const off = offOf();
+          let m: FileMatch | undefined;
+          if (off)
+            m = await off.matchOff(f, d.name, rel, wantedKey, bySh).catch(() => undefined); // a failed worker: matched here below
+          if (!m) {
+            let text: string;
+            try {
+              text = await fs.promises.readFile(f, "utf8");
+            } catch {
+              continue;
+            }
+            m = matchFile(text, d.name, rel, bySh);
+            await new Promise<void>((r) => setImmediate(r)); // one file's matching at a time: requests answer between two
+          }
+          perFile.set(key, (got = { stamp, wantedKey, ...m }));
         }
         for (const [sh, keys] of got.shRows) {
           const into = shRows.get(sh) ?? shRows.set(sh, new Set()).get(sh)!;

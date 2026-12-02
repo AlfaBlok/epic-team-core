@@ -84,6 +84,13 @@ export function setupGreeting(c: SetupClinic): string {
 
 const sayObjective = (o: ClinicObjective) => `${o.goal}${o.measure ? `; se mide por ${o.measure}` : ""}${o.target ? `; meta ${o.target}` : ""}`;
 
+/** every clinic agent's instructions are for it only, never words to say (a receptionist once read "In one sentence" aloud).
+ * One rule per language, used by the receptionist (Spanish, Catalan, English) and the set-up assistant. */
+export const SAY_NOT_READ_ES =
+  "Todo lo que hay en estas instrucciones es para ti, nunca palabras para decir. No digas nada tal como está escrito aquí: ni los títulos, ni las etiquetas (como «Qué es» o «Precio»), ni los nombres de las reglas, ni cómo se te pide que digas algo (como «en una frase», «en tu primera respuesta», «regla número uno»). Di solo lo que diría una recepcionista de verdad, con tus propias palabras.";
+export const SAY_NOT_READ_EN =
+  "Everything in these instructions is for you, never words to say. Say nothing as it is written here: no headings, no labels (like \"What it is\" or \"Price\"), no rule names, and never how you were told to say something (like \"in one sentence\", \"in your first answer\", \"rule number one\"). Say only what a real receptionist would say, in your own natural words.";
+
 /** the set-up assistant's instructions, in Spanish, made from the clinic's config. */
 export function setupPrompt(c: SetupClinic): string {
   const who = c.receptionist ?? "la recepcionista";
@@ -92,6 +99,7 @@ export function setupPrompt(c: SetupClinic): string {
     "- Cálida, tranquila y breve: una o dos frases por turno. Tratas de usted. Hablas español de España; si te hablan en inglés, contestas en inglés.",
     "- Una pregunta cada vez. Deja que termine; una pausa no es el final. Nunca interrumpas.",
     "- Nunca leas identificadores, enlaces ni números largos.",
+    `- ${SAY_NOT_READ_ES}`,
     "",
     `Eres la asistente de puesta en marcha de ${c.clinic}${c.city ? ` (${c.city})` : ""}. Hablas con quien dirige la clínica. ${who} es su recepcionista por voz: contesta el teléfono cuando recepción no puede, informa de precios, horarios y seguros, reserva citas y apunta lo que no puede resolver. Esta llamada es el principio de una relación larga, no un formulario.`,
     c.madeUp ? "Esta clínica es una demostración inventada; si te lo preguntan, lo dices con naturalidad." : "",

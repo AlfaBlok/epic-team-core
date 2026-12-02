@@ -26,5 +26,22 @@ export interface Vps3Target {
    * never starts the box: a cold the worker server answers `not_checked` at once.
    */
   probe(): Promise<{ state: "reachable" | "unreachable" | "not_checked"; detail?: string }>;
+  /**
+   * can a run start now? The start a wake makes, tried dry: the T3 through the tunnel (opened if down) and
+   * `coding start --dry-run` (changes nothing, never starts the box). Never rejects. Absent: the host has no such check.
+   */
+  startCheck?(): Promise<RunStartCheck>;
   close(): void;
+}
+
+/** one dry try of a run's start. `ok` false: a wake started now would fail, `detail` says why. */
+export interface RunStartCheck {
+  ok: boolean;
+  detail: string;
+  /** the T3 answered through the tunnel */
+  t3?: boolean;
+  /** what `coding start` would do (ready, finish, provision, power-on, create, wait, ...) */
+  would?: string;
+  /** not checked this time (a real start runs now) */
+  skipped?: boolean;
 }

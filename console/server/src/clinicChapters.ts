@@ -1,0 +1,429 @@
+import fs from "node:fs";
+import path from "node:path";
+import type { DB } from "./db.js";
+import type { Clinic } from "./clinicDemo.js";
+import type { ClinicTicket } from "./clinicFollowUp.js";
+import { brandFoot, brandHead, brandNav } from "./clinicBrand.js";
+
+/**
+ * Epic Clinic's own chapters: Customers, Training and the Monday briefing (the owner's mock-up deck, 29 Nov:
+ * "She remembers a caller; you get Monday's briefing").
+ *
+ *   a call ──▶ find_customer(name) ──▶ Customers: one record per person, every earlier call and booking on it
+ *        │                                    └─▶ she greets a returning caller by name and knows their booking
+ *        ├──▶ Training: what the practice taught her (the clinic file's `training`, each with where it came from),
+ *        │              measured each week: calls answered, booked, callers she remembered, questions she could not answer
+ *        └──▶ the Monday briefing: the same week, one WhatsApp picture to the owner (a briefing script in the home repo)
+ *
+ * The chapters are the ones of Epic Clinic's product file (docs/totems/epic-clinic.json `wheel.tabs`, kind data), the
+ * same map every product has. Memory is on for the made-up demo clinics only: nothing about a real patient is kept.
+ */
+
+/** a customer's record carries at most this many earlier calls. */
+export const RECORD_CALLS = 3;
+/** the week the measures and the briefing read. */
+export const WEEK_MS = 7 * 86_400_000;
+
+export interface ChapterTab {
+  id: string;
+  label: string;
+  kind?: string;
+  holds?: string;
+}
+/** the chapters drawn when the product file cannot be read: the deck's four. */
+export const DEFAULT_TABS: ChapterTab[] = [
+  { id: "agent", label: "Agent" },
+  { id: "customers", label: "Customers" },
+  { id: "calls", label: "Calls" },
+  { id: "training", label: "Training" },
+];
+
+/** Epic Clinic's own chapters, read from its product file in the home repo (docs/totems/epic-clinic.json). */
+export function clinicTabs(home: string | undefined): ChapterTab[] {
+  if (!home) return DEFAULT_TABS;
+  try {
+    const f = JSON.parse(fs.readFileSync(path.join(home, "docs", "totems", "epic-clinic.json"), "utf8")) as { wheel?: { tabs?: ChapterTab[] } };
+    const own = (f.wheel?.tabs ?? []).filter((t) => t.kind === "data" && t.id && t.label);
+    return own.length ? own : DEFAULT_TABS;
+  } catch {
+    return DEFAULT_TABS;
+  }
+}
+
+/** memory is on for the made-up demo clinics only. */
+export const remembers = (c: Pick<Clinic, "madeUp">) => !!c.madeUp;
+
+export function ensureCustomerTables(db: DB) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS clinic_customers (
+      slug TEXT NOT NULL,
+      key TEXT NOT NULL,
+      name TEXT NOT NULL,
+      first_at TEXT NOT NULL,
+      last_at TEXT NOT NULL,
+      calls INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (slug, key)
+    );
+  `);
+  if (!(db.prepare("PRAGMA table_info(clinic_calls)").all() as { name: string }[]).some((c) => c.name === "customer")) db.exec("ALTER TABLE clinic_calls ADD COLUMN customer TEXT");
+}
+
+/** one person's key: the name as said, lower case, no accents or punctuation ("Mary Dale" = "mary dale."). */
+export const customerKey = (name: string) =>
+  name
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "")
+    .replace(/[^a-z0-9 ]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 80);
+
+/**
+ * The caller says they are this person. The call points at the record staff already keep under that name, and nothing
+ * else: a call never makes a customer, never adds to one, never counts on one (the owner, vn_9fe9b8c4: "I can say
+ * I'm Mrs. Dobfire ... we don't update any records"). An unknown name stays as said on the call itself, not checked.
+ */
+export function knowCaller(db: DB, slug: string, call: string, name: string): { key: string; known: boolean } | undefined {
+  const key = customerKey(name);
+  if (key.length < 2) return undefined;
+  if (!db.prepare("SELECT 1 FROM clinic_customers WHERE slug = ? AND key = ?").get(slug, key)) return { key, known: false };
+  db.prepare("UPDATE clinic_calls SET customer = ? WHERE id = ?").run(key, call);
+  return { key, known: true };
+}
+
+interface Booking {
+  call_id: string;
+  kind: string;
+  date?: string;
+  time?: string;
+  data: string;
+  at: string;
+}
+const one = (s: string) => s.replace(/\s+/g, " ").trim();
+const cut = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1).trimEnd()}…` : s);
+const MONTHS_EN = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+const DAYS_EN = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const MONTHS_ES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
+const DAYS_ES = ["domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado"];
+/** "Thursday 3 December" / "jueves 3 de diciembre" from YYYY-MM-DD (or an ISO time). */
+export const sayDay = (iso: string, en = true) => {
+  const d = new Date(`${iso.slice(0, 10)}T12:00:00Z`);
+  if (Number.isNaN(d.getTime())) return iso;
+  return en ? `${DAYS_EN[d.getUTCDay()]} ${d.getUTCDate()} ${MONTHS_EN[d.getUTCMonth()]}` : `${DAYS_ES[d.getUTCDay()]} ${d.getUTCDate()} de ${MONTHS_ES[d.getUTCMonth()]}`;
+};
+
+/** a person's appointments at the clinic: booked under their name (on any call), soonest first. */
+function appointmentsOf(db: DB, slug: string, key: string): { date: string; time: string; service: string; call: string }[] {
+  return (db.prepare("SELECT call_id, date, time, data FROM clinic_bookings WHERE slug = ? AND kind = 'appointment' ORDER BY date, time").all(slug) as Booking[])
+    .map((b) => ({ b, d: JSON.parse(b.data) as { name?: string; service?: string } }))
+    .filter(({ d }) => customerKey(d.name ?? "") === key)
+    .map(({ b, d }) => ({ date: b.date ?? "", time: b.time ?? "", service: d.service || "appointment", call: b.call_id }));
+}
+
+export interface CustomerCall {
+  id: string;
+  startedAt: string;
+  asked: string[];
+  booked: string[];
+  tickets: string[];
+}
+/** a person's earlier calls (not this one), newest first, each with what they asked, what was booked and noted. */
+export function earlierCalls(db: DB, slug: string, key: string, except = "", limit = RECORD_CALLS): CustomerCall[] {
+  const rows = db.prepare("SELECT id, started_at, transcript FROM clinic_calls WHERE slug = ? AND customer = ? AND id != ? ORDER BY started_at DESC LIMIT ?").all(slug, key, except, limit) as {
+    id: string;
+    started_at: string;
+    transcript?: string;
+  }[];
+  const hasTickets = !!db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'clinic_tickets'").get();
+  return rows.map((r) => {
+    const lines = r.transcript ? (JSON.parse(r.transcript) as { who: string; text: string }[]) : [];
+    const booked = (db.prepare("SELECT kind, date, time, data FROM clinic_bookings WHERE call_id = ? AND kind = 'appointment' ORDER BY at").all(r.id) as Booking[]).map((b) => {
+      const d = JSON.parse(b.data) as { service?: string };
+      return `${d.service || "appointment"} on ${sayDay(b.date ?? "")} at ${b.time}`;
+    });
+    const tickets = hasTickets ? (db.prepare("SELECT need FROM clinic_tickets WHERE call_id = ? ORDER BY opened_at").all(r.id) as { need: string }[]).map((t) => t.need) : [];
+    return {
+      id: r.id,
+      startedAt: r.started_at,
+      asked: lines
+        .filter((l) => l.who === "caller")
+        .map((l) => cut(one(l.text), 140))
+        .filter((t) => t.split(" ").length > 2)
+        .slice(0, 3),
+      booked,
+      tickets,
+    };
+  });
+}
+
+/** what find_customer answers: the person's record, short, for the receptionist to use (never to read out). */
+export function callerRecord(db: DB, slug: string, key: string, name: string, call: string, isNew: boolean, today: string, en: boolean): string {
+  const calls = earlierCalls(db, slug, key, call);
+  const next = appointmentsOf(db, slug, key).filter((a) => a.date >= today && a.call !== call);
+  if (isNew || (!calls.length && !next.length))
+    return en
+      ? `New caller: ${name} is not in Customers, so you have not spoken before. Nothing is added to Customers: the practice keeps its own records. Look after them as usual, take what they need as a note for the team, and do not ask their name again.`
+      : `Persona nueva: ${name} no está en Clientes, así que no han hablado antes. No se añade nada a Clientes: la clínica lleva sus propias fichas. Atiéndala como siempre, apunte lo que necesita como nota para el equipo y no vuelva a pedir el nombre.`;
+  const lines = calls.map((c) => {
+    const parts = [en ? `Call on ${sayDay(c.startedAt)}` : `Llamada del ${sayDay(c.startedAt, false)}`];
+    if (c.asked.length) parts.push(en ? `they said: "${c.asked.join(" / ")}"` : `dijo: "${c.asked.join(" / ")}"`);
+    if (c.booked.length) parts.push(en ? `booked: ${c.booked.join("; ")}` : `reservado: ${c.booked.join("; ")}`);
+    if (c.tickets.length) parts.push(en ? `noted for the team: ${c.tickets.join("; ")}` : `apuntado para el equipo: ${c.tickets.join("; ")}`);
+    return `- ${parts.join(". ")}.`;
+  });
+  const appts = next.map((a) => (en ? `- ${a.service} on ${sayDay(a.date)} at ${a.time}` : `- ${a.service} el ${sayDay(a.date, false)} a las ${a.time}`));
+  return en
+    ? [
+        `Known caller: ${name}. You have spoken before. Greet them back by name, warmly, as someone you know, and use what follows when it helps. Never read it all out and never ask again what is here.`,
+        ...(appts.length ? ["Their appointments:", ...appts] : []),
+        ...(lines.length ? ["Earlier calls, newest first:", ...lines] : []),
+      ].join("\n")
+    : [
+        `Persona conocida: ${name}. Ya han hablado antes. Salúdela por su nombre, con cercanía, como a alguien que conoce, y use lo que sigue cuando ayude. Nunca lo lea entero ni vuelva a preguntar lo que ya está aquí.`,
+        ...(appts.length ? ["Sus citas:", ...appts] : []),
+        ...(lines.length ? ["Llamadas anteriores, la más reciente primero:", ...lines] : []),
+      ].join("\n");
+}
+
+/** the receptionist's instructions for known callers (only on a clinic that remembers). */
+export function customersPrompt(c: Pick<Clinic, "madeUp" | "lang">): string[] {
+  if (!remembers(c)) return [];
+  return c.lang === "en"
+    ? [
+        "",
+        "# Callers you know (Customers)",
+        'You remember the people who ring. As soon as the caller gives their name, call find_customer with it, silently, before you answer. If they have not said it by their second turn, ask once, naturally: "And who am I speaking with?"',
+        "If find_customer says you have spoken before, greet them back by name and use what it says (their appointment, what they asked last time) when it helps, without reading it out. If it says they are new, carry on as usual. Never ask their name twice.",
+      ]
+    : [
+        "",
+        "# Las personas que ya conoce (Clientes)",
+        'Usted recuerda a quien llama. En cuanto la persona diga su nombre, llame a find_customer con él, en silencio, antes de contestar. Si en su segundo turno aún no lo ha dicho, pregúntelo una vez, con naturalidad: "¿Con quién hablo?"',
+        "Si find_customer dice que ya han hablado, salúdela por su nombre y use lo que dice (su cita, lo que preguntó la última vez) cuando ayude, sin leerlo. Si dice que es nueva, siga como siempre. Nunca pregunte el nombre dos veces.",
+      ];
+}
+
+/** the tool the receptionist calls with the caller's name (only on a clinic that remembers). */
+export const findCustomerTool = (c: Pick<Clinic, "madeUp" | "lang">) =>
+  !remembers(c)
+    ? []
+    : c.lang === "en"
+      ? [
+          {
+            name: "find_customer",
+            description: "Looks the caller up in the practice's Customers by their name: whether you have spoken before, their appointments and earlier calls. Call it silently as soon as they give their name.",
+            parameters: { properties: { name: { type: "string", description: "the caller's name as they said it" } }, required: ["name"] },
+          },
+        ]
+      : [
+          {
+            name: "find_customer",
+            description: "Busca a la persona en Clientes de la clínica por su nombre: si ya han hablado, sus citas y sus llamadas anteriores. Llámela en silencio en cuanto diga su nombre.",
+            parameters: { properties: { name: { type: "string", description: "el nombre de la persona tal como lo dijo" } }, required: ["name"] },
+          },
+        ];
+
+/** what the practice taught her, as prompt lines (the clinic file's `training`). */
+export function trainingPrompt(c: Pick<Clinic, "training" | "lang">): string[] {
+  if (!c.training?.length) return [];
+  return [c.lang === "en" ? "What the practice taught you (follow it on every call):" : "Lo que la clínica le ha enseñado (sígalo en cada llamada):", ...c.training.map((t) => `- ${t.lesson}`)];
+}
+
+// ---------- the week: the measures behind Training and the briefing ----------
+
+export interface ClinicWeek {
+  from: string;
+  to: string;
+  calls: number;
+  answered: number;
+  booked: number;
+  remembered: number;
+  rememberedNames: string[];
+  couldNot: string[];
+  waiting: number;
+  customers: number;
+}
+
+/** the last seven days of a clinic's receptionist: what Training is measured by and what the briefing says. */
+export function clinicWeek(db: DB, slug: string, now: number, tickets?: (slug: string, call: string) => ClinicTicket[]): ClinicWeek {
+  const from = new Date(now - WEEK_MS).toISOString();
+  const to = new Date(now).toISOString();
+  const calls = db.prepare("SELECT id, transcript, customer, started_at FROM clinic_calls WHERE slug = ? AND kind = 'reception' AND started_at > ? ORDER BY started_at").all(slug, from) as {
+    id: string;
+    transcript?: string;
+    customer?: string;
+    started_at: string;
+  }[];
+  const answered = calls.filter((r) => r.transcript && (JSON.parse(r.transcript) as { who: string }[]).some((l) => l.who === "voice")).length;
+  const booked = (db.prepare("SELECT COUNT(*) n FROM clinic_bookings WHERE slug = ? AND kind = 'appointment' AND at > ?").get(slug, from) as { n: number }).n;
+  // a returning caller she recognised: a call put on a customer who had a call before it
+  const back = calls.filter((r) => r.customer && (db.prepare("SELECT COUNT(*) n FROM clinic_calls WHERE slug = ? AND customer = ? AND started_at < ?").get(slug, r.customer, r.started_at) as { n: number }).n > 0);
+  const names = [...new Set(back.map((r) => (db.prepare("SELECT name FROM clinic_customers WHERE slug = ? AND key = ?").get(slug, r.customer) as { name: string } | undefined)?.name ?? r.customer!))];
+  const hasTickets = !!db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'clinic_tickets'").get();
+  const opened = hasTickets ? (db.prepare("SELECT call_id, need FROM clinic_tickets WHERE slug = ? AND opened_at > ? ORDER BY opened_at").all(slug, from) as { call_id: string; need: string }[]) : [];
+  const open = tickets ? [...new Set(opened.map((t) => t.call_id))].flatMap((c) => tickets(slug, c)).filter((t) => !/^(hecho|done)/i.test(t.status)).length : opened.length;
+  const customers = (db.prepare("SELECT COUNT(*) n FROM clinic_customers WHERE slug = ?").get(slug) as { n: number }).n;
+  return { from, to, calls: calls.length, answered, booked, remembered: back.length, rememberedNames: names, couldNot: opened.map((t) => t.need), waiting: open, customers };
+}
+
+/** the Monday briefing's lines: the same week, plain, for the owner's WhatsApp and the page's Briefing part. */
+export function briefingLines(c: Pick<Clinic, "clinic" | "receptionist" | "madeUp">, w: ClinicWeek): { title: string; rows: [string, string][]; caption: string } {
+  const who = c.receptionist ?? "Your receptionist";
+  const rows: [string, string][] = [
+    ["Calls answered", `${w.answered} of ${w.calls}`],
+    ["Appointments booked", String(w.booked)],
+    ["Callers she remembered", String(w.remembered)],
+    ["Questions she could not answer", String(w.couldNot.length)],
+    ["Waits on you", w.waiting === 1 ? "1 question" : `${w.waiting} questions`],
+  ];
+  const title = `${c.clinic}: ${who}'s week`;
+  const caption = [
+    `${title}${c.madeUp ? " (demo clinic, made-up calls)" : ""}`,
+    ...rows.map(([k, v]) => `${k}: ${v}`),
+    ...(w.couldNot.length ? [`To teach her next: ${w.couldNot.slice(0, 3).map((n) => cut(one(n), 90)).join(" · ")}`] : []),
+  ].join("\n");
+  return { title, rows, caption };
+}
+
+// ---------- the chapters page ----------
+
+const esc = (s: string) => s.replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch]!);
+const when = (iso: string) => `${sayDay(iso)}, ${iso.slice(11, 16)}`;
+
+export interface ChaptersData {
+  tabs: ChapterTab[];
+  week: ClinicWeek;
+  customers: { name: string; key: string; calls: number; firstAt: string; lastAt: string; next?: string }[];
+  calls: { id: string; startedAt: string; who?: string; reason?: string; lines: number; booked: number; tickets: number; first?: string }[];
+  voice: string;
+}
+
+/** the customers and the last calls of a clinic, for its chapters page. */
+export function chaptersData(db: DB, c: Clinic, now: number, tabs: ChapterTab[], voice: string, tickets?: (slug: string, call: string) => ClinicTicket[]): ChaptersData {
+  const today = new Date(now).toISOString().slice(0, 10);
+  const customers = (db.prepare("SELECT key, name, calls, first_at, last_at FROM clinic_customers WHERE slug = ? ORDER BY last_at DESC LIMIT 50").all(c.slug) as any[]).map((r) => {
+    const next = appointmentsOf(db, c.slug, r.key).find((a) => a.date >= today);
+    // the record is the practice's, never touched by a call: its calls are counted from the calls that point at it
+    const seen = db.prepare("SELECT COUNT(*) n, MAX(started_at) last FROM clinic_calls WHERE slug = ? AND customer = ?").get(c.slug, r.key) as { n: number; last?: string };
+    const lastAt = seen.last && seen.last > r.last_at ? seen.last : r.last_at;
+    return { name: r.name, key: r.key, calls: Math.max(r.calls, seen.n), firstAt: r.first_at, lastAt, ...(next ? { next: `${next.service}, ${sayDay(next.date)} at ${next.time}` } : {}) };
+  });
+  const hasTickets = !!db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'clinic_tickets'").get();
+  const calls = (db.prepare("SELECT c.id, c.started_at, c.reason, c.transcript, k.name FROM clinic_calls c LEFT JOIN clinic_customers k ON k.slug = c.slug AND k.key = c.customer WHERE c.slug = ? AND c.kind = 'reception' ORDER BY c.started_at DESC LIMIT 12").all(c.slug) as any[]).map((r) => {
+    const lines = r.transcript ? (JSON.parse(r.transcript) as { who: string; text: string }[]) : [];
+    return {
+      id: r.id,
+      startedAt: r.started_at,
+      ...(r.name ? { who: r.name } : {}),
+      reason: r.reason ?? undefined,
+      lines: lines.length,
+      booked: (db.prepare("SELECT COUNT(*) n FROM clinic_bookings WHERE call_id = ? AND kind = 'appointment'").get(r.id) as { n: number }).n,
+      tickets: hasTickets ? (db.prepare("SELECT COUNT(*) n FROM clinic_tickets WHERE call_id = ?").get(r.id) as { n: number }).n : 0,
+      first: lines.find((l) => l.who === "caller")?.text,
+    };
+  });
+  return { tabs, week: clinicWeek(db, c.slug, now, tickets), customers, calls, voice };
+}
+
+const PAGE_CSS = `
+main.container{padding-block:40px 80px}
+.tag{display:inline-block;font-size:.75rem;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);border:1px solid var(--rule);border-radius:999px;padding:2px 10px}
+main h1{margin-top:16px;max-width:none}
+.answer{margin-top:16px;font-family:var(--serif);font-size:var(--lead);line-height:1.4;max-width:46ch}
+.flow{display:flex;align-items:stretch;gap:8px;margin-top:32px;flex-wrap:wrap}
+.flow div{flex:1 1 150px;border:1px solid var(--rule);border-radius:var(--radius);padding:14px 16px;background:var(--paper)}
+.flow div b{display:block;font-weight:600}
+.flow div span{font-size:.875rem;color:var(--muted)}
+.flow i{align-self:center;font-style:normal;color:var(--muted)}
+.tabs{display:flex;gap:4px;margin-top:40px;border-bottom:1px solid var(--rule);overflow-x:auto}
+.tabs a{padding:10px 14px;text-decoration:none;color:var(--muted);font-size:.9375rem;white-space:nowrap;border-bottom:2px solid transparent}
+.tabs a:hover{color:var(--ink);border-bottom-color:var(--ink-2)}
+section.ch{padding-top:40px;scroll-margin-top:16px}
+section.ch h2{font-size:1.75rem;max-width:none}
+section.ch p.holds{margin-top:6px;color:var(--muted);max-width:60ch}
+table{width:100%;border-collapse:collapse;margin-top:20px;font-size:.9375rem}
+th,td{text-align:left;padding:10px 8px;border-top:1px solid var(--rule);vertical-align:top}
+th{font-weight:600;font-size:.8125rem;color:var(--muted);border-top:0}
+td.n{font-variant-numeric:tabular-nums}
+.nums{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-top:20px}
+.nums div{border:1px solid var(--rule);border-radius:var(--radius);padding:14px 16px}
+.nums b{display:block;font-family:var(--serif);font-size:2rem;font-weight:450;line-height:1.1;color:var(--ink-2)}
+.nums span{font-size:.875rem;color:var(--muted)}
+.list{list-style:none;padding:0;margin:16px 0 0}
+.list li{padding:10px 0;border-top:1px solid var(--rule)}
+.list li span{display:block;font-size:.8125rem;color:var(--muted)}
+.brief{margin-top:20px;max-width:440px;border:1px solid var(--rule);border-radius:12px;padding:18px 20px;background:var(--paper-2)}
+.brief h3{font-size:1rem}
+.brief p.small{margin-top:4px}
+.empty{margin-top:16px;color:var(--muted)}
+:target{outline:2px solid var(--signal);outline-offset:6px;border-radius:4px}
+@media (max-width:40rem){.flow i{display:none}.flow div{flex-basis:100%}th:nth-child(3),td:nth-child(3){display:none}}
+`;
+
+/** one clinic's chapters, one page: the answer, the loop drawn in one line, then each chapter of its product file. */
+export function chaptersPage(c: Clinic, d: ChaptersData): string {
+  const who = c.receptionist ?? "Your receptionist";
+  const w = d.week;
+  const b = briefingLines(c, w);
+  const answer = `${who} answered ${w.answered} of ${w.calls} call${w.calls === 1 ? "" : "s"} this week, remembered ${w.remembered} returning caller${w.remembered === 1 ? "" : "s"} and could not answer ${w.couldNot.length} question${w.couldNot.length === 1 ? "" : "s"}.`;
+  const section: Record<string, () => string> = {
+    agent: () => `<table><tbody>
+<tr><th scope="row">Receptionist</th><td>${esc(who)}, ${c.lang === "en" ? "English" : c.lang === "ca" ? "Catalan" : "Spanish"}</td></tr>
+<tr><th scope="row">Phone</th><td>On: every call on the practice's line</td></tr>
+<tr><th scope="row">WhatsApp</th><td>Coming</td></tr>
+<tr><th scope="row">Email</th><td>Coming</td></tr>
+<tr><th scope="row">Remembers callers</th><td>${remembers(c) ? "On" : "Off"}</td></tr>
+${(c.objectives ?? []).map((o, i) => `<tr><th scope="row">Objective ${i + 1}</th><td>${esc(o.goal)}${o.target ? `, ${esc(o.target)}` : ""}</td></tr>`).join("\n")}
+</tbody></table>`,
+    customers: () =>
+      d.customers.length
+        ? `<table><thead><tr><th>Person</th><th>Calls</th><th>First call</th><th>Next appointment</th></tr></thead><tbody>
+${d.customers.map((p) => `<tr data-customer="${esc(p.key)}"><td>${esc(p.name)}</td><td class="n">${p.calls}</td><td>${esc(when(p.firstAt))}</td><td>${esc(p.next ?? "none")}</td></tr>`).join("\n")}
+</tbody></table>`
+        : `<p class="empty">No one yet. Each caller who gives a name gets one record here.</p>`,
+    calls: () =>
+      d.calls.length
+        ? `<table><thead><tr><th>When</th><th>Who</th><th>First words</th><th>Booked</th></tr></thead><tbody>
+${d.calls.map((r) => `<tr><td>${esc(when(r.startedAt))}</td><td>${esc(r.who ?? "not said")}</td><td>${esc(cut(one(r.first ?? ""), 80) || "no words")}</td><td class="n">${r.booked}</td></tr>`).join("\n")}
+</tbody></table>`
+        : `<p class="empty">No calls yet.</p>`,
+    training: () => `<h3 style="margin-top:24px">What the practice taught her</h3>
+${
+  c.training?.length
+    ? `<ul class="list">${c.training.map((t) => `<li>${esc(t.lesson)}<span>${esc(t.from)}${t.at ? `, ${esc(sayDay(t.at))}` : ""}</span></li>`).join("")}</ul>`
+    : `<p class="empty">Nothing taught yet beyond the practice's sheet.</p>`
+}
+<p class="small" style="margin-top:12px">Also on her sheet: ${Object.values(c.hours).filter((h) => h.length).length} opening days, ${c.services.length} treatments with prices, ${(c.insurers ?? []).length} schemes, ${(c.notes ?? []).length} notes.</p>
+<h3 style="margin-top:28px">How it is measured, last seven days</h3>
+<div class="nums">${b.rows
+      .slice(0, 4)
+      .map(([k, v]) => `<div><b>${esc(v)}</b><span>${esc(k)}</span></div>`)
+      .join("")}</div>
+<h3 style="margin-top:28px">To teach her next</h3>
+${w.couldNot.length ? `<ul class="list">${w.couldNot.map((n) => `<li>${esc(n)}<span>She could not answer it, so the team got a task</span></li>`).join("")}</ul>` : `<p class="empty">Nothing: she answered every question this week.</p>`}`,
+  };
+  const tabs = d.tabs.filter((t) => section[t.id]);
+  return `<!doctype html>
+<html lang="en"><head>${brandHead(`${c.clinic} · chapters`, PAGE_CSS)}</head><body>
+${brandNav(c.sales?.company ?? "Epic Clinic")}
+<main class="container">
+<span class="tag">Epic Clinic${c.madeUp ? " · demo clinic, made-up calls" : ""}</span>
+<h1>${esc(c.clinic)}</h1>
+<p class="answer" id="answer">${esc(answer)}</p>
+<div class="flow" aria-label="How it works">
+<div><b>A call</b><span>She asks the name once</span></div><i>→</i>
+<div><b>Customers</b><span>${d.customers.length === 1 ? "1 person" : `${d.customers.length} people`}, each remembered</span></div><i>→</i>
+<div><b>Training</b><span>${(c.training ?? []).length} lessons, measured weekly</span></div><i>→</i>
+<div><b>Monday briefing</b><span>Her week, to you on WhatsApp</span></div>
+</div>
+<nav class="tabs" aria-label="Chapters">${tabs.map((t) => `<a href="#${esc(t.id)}">${esc(t.label)}</a>`).join("")}<a href="#briefing">Briefing</a></nav>
+${tabs.map((t) => `<section class="ch" id="${esc(t.id)}"><h2>${esc(t.label)}</h2>${t.holds ? `<p class="holds">${esc(t.holds)}</p>` : ""}${section[t.id]()}</section>`).join("\n")}
+<section class="ch" id="briefing"><h2>Monday briefing</h2><p class="holds">Every Monday morning her week reaches you on WhatsApp, as this card.</p>
+<div class="brief"><h3>${esc(b.title)}</h3><p class="small">${esc(sayDay(w.from))} to ${esc(sayDay(w.to))}</p>
+<table><tbody>${b.rows.map(([k, v]) => `<tr><td>${esc(k)}</td><td class="n">${esc(v)}</td></tr>`).join("")}</tbody></table></div>
+</section>
+</main>
+${brandFoot({ company: c.sales?.company ?? "Epic Clinic", contact: c.sales?.contact, legal: c.sales?.legal, note: c.madeUp ? "A demo clinic: its patients and calls are made up or test calls. Only the clinic's owner sees this page." : "Only the clinic's owner sees this page." })}
+</body></html>`;
+}

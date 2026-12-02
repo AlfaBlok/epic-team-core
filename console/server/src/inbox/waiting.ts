@@ -15,7 +15,7 @@ import { firstStatusWord, holdState, isClosed, namesJordi, statusWordOf, type An
 import type { Milestone, Store } from "../store.js";
 import { isTeamMilestone, TEAM_LABEL } from "../team/teamState.js";
 import type { Asker } from "./asker.js";
-import { scanTree, refKey, unblockRefs, waitingOnLineRefs, waitingOnTextLine, type AskReference, type RowAt } from "./refs.js";
+import { scanTreeOff, refKey, unblockRefs, waitingOnLineRefs, waitingOnTextLine, type AskReference, type RowAt } from "./refs.js";
 import { citesRows, jordiLine, laterStep, openForJordi, rowHasAsk, rowLabel, rowTitle, waitsElsewhere } from "./freeText.js";
 import { DEFAULT_OWNER, ownerPatterns, type OwnerInfo } from "../tenancy/owner.js";
 import { decideChoices } from "./decideChoices.js";
@@ -616,6 +616,18 @@ function walk(root: TreeNode): Visit[] {
   return out;
 }
 
+/** the `repeat` nodes of a tree (a file reached a second time, not expanded again) with the file their row is in. */
+function repeats(root: TreeNode): Visit[] {
+  const out: Visit[] = [];
+  const go = (n: TreeNode, parentPath?: string) => {
+    if (n.flags.includes("cycle")) return;
+    if (n.flags.includes("repeat")) return void out.push({ node: n, rowFile: parentPath });
+    for (const c of n.children) go(c, n.path ?? parentPath);
+  };
+  go(root);
+  return out;
+}
+
 /** spine items of a built tree per (milestone, owner, HEAD); dropped with the tree object. */
 // E948-S154: `expiresAt`: the first moment a dry-run hold in it turns 2 hours old (it then reaches the owner, marked).
 const spineItemsMemo = new WeakMap<Tree, Map<string, { blame: NonNullable<WaitingDeps["blame"]>; firstAdded: NonNullable<WaitingDeps["firstAdded"]>; items: WaitingItem[]; settled: SettledAsk[]; held: HeldAsk[]; expiresAt?: number }>>();
@@ -715,9 +727,11 @@ export async function waitingAndHeld(d: WaitingDeps, m: Milestone): Promise<{ it
         return url ? [{ label: a.contextLabel ?? a.context, url: anchor ? `${url}#${anchor}` : url }] : [];
       };
 
-      // Files in the tree: first node per path.
+      // Files in the tree: first node per path, an open one before a closed one (a spine first reached through a superseded
+      // ledger row of an older plan, its live place a `repeat`, had every ask in it skipped as closed).
       const nodeByPath = new Map<string, Visit>();
-      for (const v of visits) if (v.node.path && v.node.kind !== "dod" && !nodeByPath.has(v.node.path)) nodeByPath.set(v.node.path, v);
+      for (const v of [...visits, ...repeats(tree.root)])
+        if (v.node.path && v.node.kind !== "dod" && (!nodeByPath.has(v.node.path) || (isClosed(nodeByPath.get(v.node.path)!.node) && !isClosed(v.node)))) nodeByPath.set(v.node.path, v);
 
       // 1. Human asks (skill contract): spines.py `waiting_on` or the `## Waiting on` lines, collected by buildTree.
       const askFiles = new Set<string>();
@@ -1288,7 +1302,7 @@ export async function waitingAndDefects(
       const repo = m.path ? resolveRepo(d.reposRoot, m.repo) : undefined;
       if (!repo) return undefined;
       try {
-        return { m, repo, ...scanTree(await memo(m), repo.path, repo.name) };
+        return { m, repo, ...(await scanTreeOff(await memo(m), repo.path, repo.name)) };
       } catch {
         return undefined;
       }

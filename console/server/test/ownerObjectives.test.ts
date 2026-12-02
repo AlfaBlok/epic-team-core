@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { OBJECTIVES_HEAD, objectivesBlock, objectivesOneLine, objectivesRule } from "../src/objectives.js";
+import { OBJECTIVES_HEAD, objectivesBlock, objectivesOneLine, objectivesRule, stampedRule } from "../src/objectives.js";
 import { workerBriefRules, wakeProtocol } from "../src/cycle/prompts.js";
 
 /** his objectives are the one list every wake and every worker rereads, "which objective" first. */
@@ -54,6 +54,9 @@ describe("his objectives first", () => {
     expect(rules[0]).toContain('"which objective does this move?"');
     expect(rules[0]).toContain(`His objectives now: ${line}.`);
     expect(workerBriefRules()[0]).toContain("GET /api/objectives");
+    // a brief pasted from an old copy shows its age (one handed a worker a list an hour and a half old)
+    expect(stampedRule(rules[0], new Date("2026-11-29T13:54:00Z"))).toContain("His objectives now (read 2026-11-29T13:54Z; a copy over an hour old is stale");
+    expect(stampedRule(rules[0])).toContain(line);
   });
 
   it("the wake's dispatch step prints the rules with the live list in every brief", async () => {

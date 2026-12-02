@@ -5,6 +5,12 @@ import { buildTree } from "./tree.js";
 import type { MilestoneRef } from "./milestone.js";
 import type { SpinesJson } from "./spines.js";
 import type { OwnerInfo } from "../tenancy/owner.js";
+import { scanPlan, type ScanPlan } from "../inbox/refsScan.js";
+import fs from "node:fs";
+import { matchFile, type FileMatch } from "../desk/requests.js";
+import { runOffJob } from "./offJobs.js";
+// the core's named off jobs (the hosted worker entry imports its own beside this)
+import "../scorecardsOff.js";
 
 /**
  * the tree worker's message loop (treeWorker.ts loads it). One job: build one milestone tree with its file
@@ -22,13 +28,56 @@ export interface TreeJob {
   sid?: number;
   spines?: SpinesJson;
 }
-export type TreeReply = { id: number; tree: unknown; deps: Map<string, string> } | { id: number; error: string } | { id: number; need: number };
+/** read a milestone's spine files for its `waits on` references (inbox/refs.ts scanTreeOff). */
+export interface ScanJob {
+  id: number;
+  scan: { plan: ScanPlan; repoDir: string; repoName: string };
+}
+/** read one epic file and match it to his recent words and request ids (desk/requests.ts createRequestRows). */
+export interface MatchJob {
+  id: number;
+  match: { file: string; repo: string; rel: string; wantedKey: string; bySh?: Map<string, Set<string>> };
+}
+/** a named job of adapters/offJobs.ts. */
+export interface RunJob {
+  id: number;
+  run: { kind: string; args: unknown };
+}
+export type TreeReply = { id: number; tree: unknown; deps: Map<string, string> } | { id: number; scan: ReturnType<typeof scanPlan> } | { id: number; match: FileMatch } | { id: number; done: unknown } | { id: number; needWords: string } | { id: number; error: string } | { id: number; need: number };
 
 const KEEP = 32;
 const kept = new Map<number, SpinesJson | undefined>();
 
-parentPort?.on("message", (job: TreeJob) => {
+/** his recent words for the newest key (a new set comes with the first file of a scan after they change) */
+let words: { key: string; bySh: Map<string, Set<string>> } | undefined;
+
+parentPort?.on("message", (job: TreeJob | ScanJob | MatchJob | RunJob) => {
   const reply = (r: TreeReply) => parentPort!.postMessage(r);
+  if ("run" in job) {
+    try {
+      return reply({ id: job.id, done: runOffJob(job.run.kind, job.run.args) });
+    } catch (e) {
+      return reply({ id: job.id, error: (e as Error)?.stack || String(e) });
+    }
+  }
+  if ("match" in job) {
+    try {
+      const { file, repo, rel, wantedKey, bySh } = job.match;
+      if (bySh) words = { key: wantedKey, bySh };
+      if (words?.key !== wantedKey) return reply({ id: job.id, needWords: wantedKey });
+      return reply({ id: job.id, match: matchFile(fs.readFileSync(file, "utf8"), repo, rel, words.bySh) });
+    } catch (e) {
+      return reply({ id: job.id, error: (e as Error)?.stack || String(e) });
+    }
+  }
+  if ("scan" in job) {
+    try {
+      const { plan, repoDir, repoName } = job.scan;
+      return reply({ id: job.id, scan: scanPlan(plan, repoDir, repoName) });
+    } catch (e) {
+      return reply({ id: job.id, error: (e as Error)?.stack || String(e) });
+    }
+  }
   try {
     let spines: SpinesJson | undefined;
     if (job.sid != null) {

@@ -12,7 +12,7 @@ import { strategyInstructions } from "../src/voice/teamStrategy.js";
 const KINDS: [string, string][] = [
   ["Team desk line", voiceInstructions()],
   ["objectives review", briefingInstructions() + "\n" + briefingWalkRule(5)],
-  ["Team desk partner", coachInstructions()],
+  ["Team desk manager", coachInstructions()],
   ["social partner", marketingInstructions()],
   ["objective manager", objectiveCallInstructions("Get 5 testers")],
   ["launch strategist", strategyInstructions()],

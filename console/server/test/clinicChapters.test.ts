@@ -1,0 +1,107 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import Database from "better-sqlite3";
+import { Hono } from "hono";
+import { describe, expect, it } from "vitest";
+import { CLINIC_TOOLS, clinicPrompt, createClinicDemo, loadClinics, mountClinicDemo } from "../src/clinicDemo.js";
+import { clinicTabs, customerKey } from "../src/clinicChapters.js";
+
+// Epic Clinic's Customers, Training and Monday briefing on the made-up Harbour Dental.
+const DIR = fs.mkdtempSync(path.join(os.tmpdir(), "clinic-chapters-"));
+const base = { clinic: "Harbour Dental", city: "Galway", lang: "en", receptionist: "Aoife", hours: { lunes: ["08:30-13:00"], martes: ["08:30-13:00"], miércoles: ["08:30-13:00"], jueves: ["08:30-13:00"], viernes: ["08:30-13:00"] }, services: [{ name: "Scale and polish", price: "80 euro", minutes: 30 }] };
+fs.writeFileSync(path.join(DIR, "harbour-dental-demo.json"), JSON.stringify({ slug: "harbour-dental-demo", madeUp: true, ...base, training: [{ lesson: "Emergencies are booked the same day.", from: "Set-up meeting with the practice manager", at: "2026-11-29" }] }));
+fs.writeFileSync(path.join(DIR, "real-clinic.json"), JSON.stringify({ slug: "real-clinic", ...base, clinic: "Real Clinic" }));
+const HOME = fs.mkdtempSync(path.join(os.tmpdir(), "clinic-home-"));
+fs.mkdirSync(path.join(HOME, "docs", "totems"), { recursive: true });
+fs.writeFileSync(path.join(HOME, "docs", "totems", "epic-clinic.json"), JSON.stringify({ wheel: { tabs: [{ id: "table", label: "Key results", kind: "engine" }, { id: "agent", label: "Agent", kind: "data" }, { id: "customers", label: "Customers", kind: "data", holds: "One record per person." }, { id: "calls", label: "Calls", kind: "data" }, { id: "training", label: "Training", kind: "data" }] } }));
+let now = Date.parse("2026-11-27T10:00:00Z"); // Friday
+
+function setup() {
+  const db = new Database(":memory:");
+  db.exec("CREATE TABLE voice_settings (key TEXT PRIMARY KEY, value TEXT)");
+  const demo = createClinicDemo({ db, clinics: () => loadClinics(DIR), key: async () => "k", eleven: () => ({ link: async () => ({ agentId: "a", signedUrl: "wss://signed/1" }) }), now: () => now, home: () => HOME });
+  const api = new Hono();
+  mountClinicDemo(api, demo, {});
+  return { db, demo, app: new Hono().route("/api", api) };
+}
+
+describe("Epic Clinic chapters", () => {
+  it("a demo clinic remembers callers and is taught; a real one keeps no customers", () => {
+    const c = loadClinics(DIR);
+    const demo = c.get("harbour-dental-demo")!;
+    expect(CLINIC_TOOLS(demo).map((t) => t.name)).toContain("find_customer");
+    expect(clinicPrompt(demo)).toMatch(/# Callers you know \(Customers\)/);
+    expect(clinicPrompt(demo)).toMatch(/What the practice taught you[^\n]*\n- Emergencies are booked the same day\./);
+    expect(CLINIC_TOOLS(c.get("real-clinic")!).map((t) => t.name)).not.toContain("find_customer");
+    expect(clinicPrompt(c.get("real-clinic")!)).not.toMatch(/Callers you know/);
+  });
+  it("one key per person, however the name is said", () => {
+    expect(customerKey("Mary Dale.")).toBe(customerKey(" mary  dale"));
+    expect(customerKey("Siobhán Ó Briain")).toBe("siobhan o briain");
+  });
+  // the owner, vn_9fe9b8c4: "I can say I'm Mrs. Dobfire ... we don't update any records"): a call never makes,
+  // fills or counts on a customer record; it only points at one the practice already keeps
+  const keep = (db: Database.Database, name: string) =>
+    db.prepare("INSERT INTO clinic_customers (slug, key, name, first_at, last_at, calls) VALUES ('harbour-dental-demo', ?, ?, '2026-11-01T09:00:00Z', '2026-11-01T09:00:00Z', 0)").run(customerKey(name), name);
+  const customers = (db: Database.Database) => db.prepare("SELECT key, name, first_at, last_at, calls FROM clinic_customers WHERE slug = 'harbour-dental-demo' ORDER BY key").all();
+  it("a caller's name makes no record: find_customer and a booking leave Customers as the practice keeps it", async () => {
+    const { db, demo } = setup();
+    now = Date.parse("2026-11-27T10:00:00Z");
+    const a = await demo.start("harbour-dental-demo", "10.0.0.1");
+    expect((await demo.tool("harbour-dental-demo", a.call, "find_customer", { name: "Mary Dale" })).result).toMatch(/^New caller: Mary Dale is not in Customers.*Nothing is added to Customers/);
+    const slot = (await demo.tool("harbour-dental-demo", a.call, "free_slots", { day: "Tuesday" })).result.match(/free at (\d\d:\d\d)/)![1];
+    await demo.tool("harbour-dental-demo", a.call, "book_appointment", { name: "Tom Burke", service: "Scale and polish", date: "2026-12-01", time: slot });
+    expect(customers(db)).toEqual([]);
+    expect((db.prepare("SELECT customer FROM clinic_calls WHERE id = ?").get(a.call) as { customer: string | null }).customer).toBeNull();
+  });
+  it("a caller naming a kept customer points the call at it and changes nothing on it", async () => {
+    const { db, demo } = setup();
+    keep(db, "Mary Dale");
+    const was = customers(db);
+    now = Date.parse("2026-11-27T10:00:00Z");
+    const a = await demo.start("harbour-dental-demo", "10.0.0.1");
+    expect((await demo.tool("harbour-dental-demo", a.call, "find_customer", { name: "Mary Dale" })).result).toMatch(/^New caller/);
+    const slot = (await demo.tool("harbour-dental-demo", a.call, "free_slots", { day: "Tuesday" })).result.match(/free at (\d\d:\d\d)/)![1];
+    await demo.tool("harbour-dental-demo", a.call, "book_appointment", { name: "Mary Dale", service: "Scale and polish", date: "2026-12-01", time: slot });
+    demo.end("harbour-dental-demo", a.call, { transcript: [{ who: "voice", text: "Hello" }, { who: "caller", text: "Hi, I'd like a scale and polish please" }] });
+    now += 3_600_000;
+    const b = await demo.start("harbour-dental-demo", "10.0.0.2");
+    const r = (await demo.tool("harbour-dental-demo", b.call, "find_customer", { name: "mary dale" })).result;
+    expect(r).toMatch(/^Known caller: mary dale\. You have spoken before/);
+    expect(r).toContain(`Scale and polish on Tuesday 1 December at ${slot}`);
+    expect(customers(db)).toEqual(was);
+    expect((db.prepare("SELECT customer FROM clinic_calls WHERE id = ?").get(b.call) as { customer: string }).customer).toBe("mary dale");
+  });
+  it("the chapters page draws the product file's chapters and the Monday briefing; the briefing counts the week", async () => {
+    const { db, demo, app } = setup();
+    keep(db, "Mary Dale");
+    now = Date.parse("2026-11-27T10:00:00Z");
+    const a = await demo.start("harbour-dental-demo", "10.0.0.4");
+    await demo.tool("harbour-dental-demo", a.call, "find_customer", { name: "Mary Dale" });
+    demo.end("harbour-dental-demo", a.call, { transcript: [{ who: "voice", text: "Hello" }, { who: "caller", text: "Hi it's Mary" }] });
+    now += 3_600_000;
+    const b = await demo.start("harbour-dental-demo", "10.0.0.5");
+    await demo.tool("harbour-dental-demo", b.call, "find_customer", { name: "Mary Dale" });
+    demo.end("harbour-dental-demo", b.call, { transcript: [{ who: "voice", text: "Hello again Mary" }, { who: "caller", text: "Hi it's Mary again" }] });
+    const br = (await (await app.request("/api/clinic-demo/briefing/harbour-dental-demo")).json()) as any;
+    expect(br.week).toMatchObject({ calls: 2, answered: 2, remembered: 1, rememberedNames: ["Mary Dale"], customers: 1 });
+    expect(br.caption).toMatch(/^Harbour Dental: Aoife's week \(demo clinic, made-up calls\)\nCalls answered: 2 of 2/);
+    expect(br.link).toBe("/api/clinic-demo/chapters/harbour-dental-demo#briefing");
+    const h = await (await app.request("/api/clinic-demo/chapters/harbour-dental-demo")).text();
+    for (const id of ["agent", "customers", "calls", "training", "briefing"]) expect(h).toContain(`id="${id}"`);
+    expect(h).not.toContain('id="table"');
+    expect(h).toContain("One record per person.");
+    expect(h).toContain("Aoife answered 2 of 2 calls this week, remembered 1 returning caller");
+    expect(h).toContain("Emergencies are booked the same day.");
+    expect(h).toContain('data-customer="mary dale"');
+  });
+  it("the demo's call page hands find_customer to the call, a real clinic's page does not", async () => {
+    const { app } = setup();
+    expect(await (await app.request("/api/public/clinic/harbour-dental-demo")).text()).toContain('["find_customer","free_slots"');
+    expect(await (await app.request("/api/public/clinic/real-clinic")).text()).not.toContain("find_customer");
+  });
+  it("chapters fall back to the deck's four without a product file", () => {
+    expect(clinicTabs(undefined).map((t) => t.label)).toEqual(["Agent", "Customers", "Calls", "Training"]);
+  });
+});

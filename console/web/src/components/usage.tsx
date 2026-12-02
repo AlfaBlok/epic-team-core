@@ -158,7 +158,9 @@ function UsageRow({ g }: { g: UsageGroup }) {
   ].filter(Boolean).join("\n");
   return (
     <tr className="border-t tabular-nums" data-testid="usage-row">
-      <td className="max-w-[16rem] truncate py-1" title={g.label}>
+      {/* the label wraps: `truncate` cannot cut a cell of an auto table, so a long persona name pushed the table, and
+          the Runs page with it, past the edge of a 390 px phone */}
+      <td className="py-1 pr-2 [overflow-wrap:anywhere]" title={g.label}>
         {g.label}
         {g.live?.runs ? <span className="ml-1 text-emerald-600 dark:text-emerald-400">· {g.live.runs} live</span> : null}
       </td>

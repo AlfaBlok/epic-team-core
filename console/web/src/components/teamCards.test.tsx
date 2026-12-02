@@ -96,14 +96,16 @@ describe("E948-S66 the team's cards in the inbox", () => {
 
   it("the Show filter keeps one part of the inbox", () => {
     // the filter names the Inbox's few sections; an old one-kind address (?show=idea) still keeps that kind.
-    expect(showKeeps("all")).toEqual({ blocked: true, review: true, rest: true, goals: true, kinds: ["support", "advisor", "idea", "digest"] });
+    expect(showKeeps("all")).toEqual({ blocked: true, review: true, rest: true, goals: true, kinds: ["support", "advisor", "idea"] });
+    // the digests left the inbox for Briefings; an old ?show=digest address keeps nothing
+    expect(showKeeps("digest").kinds).toEqual([]);
     expect(showKeeps("advisor").kinds).toEqual(["advisor"]);
     expect(showKeeps("blocked")).toEqual({ blocked: true, review: false, rest: false, goals: false, kinds: [] });
     expect(showKeeps("goal")).toMatchObject({ goals: true, kinds: [] });
-    expect(showKeeps("team").kinds).toEqual(["support", "advisor", "idea", "digest"]);
+    expect(showKeeps("team").kinds).toEqual(["support", "advisor", "idea"]);
     const on = vi.fn();
     render(<InboxShowFilter show="all" onChange={on} />);
-    expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(["All", "Blocked", "Goals to set", "Review", "Ideas and digests"]);
+    expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(["All", "Blocked", "Goals to set", "Review", "Ideas"]);
     fireEvent.click(screen.getByTestId("inbox-show-team"));
     expect(on).toHaveBeenCalledWith("team");
   });

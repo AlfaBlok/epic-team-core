@@ -1,0 +1,168 @@
+import { execFile } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { ownerName } from "../identity.js";
+
+/**
+ * A call changes his objectives. His chat note vn_2ecbe5b4, 29 Nov 12:07Z: "If I cannot have a
+ * conversation and it be turned into objectives, we may as well shut down the product." His note e-b2cd17, 13:49Z: "You need
+ * to be able to reliably change the objectives ... This is what the project is about."
+ *
+ *   he says it ──▶ propose_objective_change ──▶ console: objective_change.py plan (checks it, nothing written)
+ *                                                   │ the read-back, one sentence
+ *   "yes" ◀────── the voice reads it back ◀─────────┘
+ *     │
+ *     └──▶ confirm_objective_change ──▶ objective_change.py apply: docs/pursuits.json and the scorecards (the workspace
+ *                                        data repo), the week's freeze, the change log with his words, one commit
+ *                                        ──▶ the console's objectives re-read now: his sidebar and objectives page show it
+ *
+ * The objective manager changes its own objective (the call passes its id as scope); the Team desk manager changes
+ * anything across objectives (moving a key result, parking or bringing back an objective). Nothing is invented: the new
+ * words must be his, the writer refuses words he did not say, and nothing is written without his yes to the read-back.
+ */
+
+export const CHANGE_KINDS = ["rename_objective", "rename_key_result", "add_key_result", "remove_key_result", "set_target", "move_key_result", "park_objective", "unpark_objective"] as const;
+export const CHANGE_TOOL_NAMES = ["propose_objective_change", "confirm_objective_change"] as const;
+export const isChangeTool = (name: string) => (CHANGE_TOOL_NAMES as readonly string[]).includes(name);
+
+export const CHANGE_TOOLS = [
+  {
+    type: "function",
+    name: "propose_objective_change",
+    description: `When ${ownerName()} asks to change one of his objectives or key results, call this first with his words. kind is one of: ${CHANGE_KINDS.join(", ")}. It checks the change and answers with one sentence to read back to him; nothing is written yet. Never invent: "to" and "target" use only his own words.`,
+    parameters: {
+      type: "object",
+      properties: {
+        kind: { type: "string", description: `One of: ${CHANGE_KINDS.join(", ")}.` },
+        objective: { type: "string", description: "The objective it is about, by its name as he says it." },
+        key_result: { type: "string", description: "The key result it is about, in his words (not for rename_objective, add_key_result, park or unpark)." },
+        to: { type: "string", description: "The new name, the new key result's words, the new target, or for move_key_result the objective it goes to. His words only." },
+        target: { type: "string", description: "add_key_result only: its target when he said one." },
+        words: { type: "string", description: "His exact words asking for it, as he said them, never your summary." },
+      },
+      required: ["kind", "objective", "words"],
+      additionalProperties: false,
+    },
+  },
+  {
+    type: "function",
+    name: "confirm_objective_change",
+    description: `After you read the change back and ${ownerName()} said yes, call this with the change id and his yes. It writes the change to his objectives, logs it with his words, and it shows on his objectives page within a minute.`,
+    parameters: {
+      type: "object",
+      properties: {
+        change_id: { type: "string", description: "The change id propose_objective_change gave." },
+        yes_words: { type: "string", description: "His words saying yes, as he said them." },
+      },
+      required: ["change_id", "yes_words"],
+      additionalProperties: false,
+    },
+  },
+];
+
+/** the rule a call that can change his objectives adds to its instructions. */
+export function changeRule(scope: { objective?: string } = {}): string {
+  const who = scope.objective
+    ? `You can change this objective, ${scope.objective}, and its key results: rename it or a key result, add or remove a key result, change a target. Moving a key result to another objective and parking or bringing back an objective are the Team desk manager's: offer to switch him to it.`
+    : "You can change any of his objectives and key results: rename, add or remove a key result, change a target, move a key result to another objective, park or bring back an objective.";
+  return [
+    `Changing his objectives on this call: ${who}`,
+    `When he asks for a change, call propose_objective_change with his exact words. Then read its read-back to him, that one sentence, and wait. Only when he says yes, call confirm_objective_change with the change id and his yes words, then tell him in one line it is written and shows on his objectives page within a minute. If he says no or changes it, propose again with his new words. If it is refused, say the reason in one line and ask him. Never say it is changed before confirm_objective_change answers that it is written. Never pass a change of his objectives to the desk as a note: write it here.`,
+  ].join("\n");
+}
+
+type Pending = { id: string; callId: string; change: Record<string, unknown>; readBack: string; at: number };
+export type ChangeRunner = (cmd: "plan" | "apply", change: Record<string, unknown>) => Promise<{ ok: boolean; reason?: string; readBack?: string; commit?: string; id?: string; [k: string]: unknown }>;
+
+/** run scripts/objective_change.py of the home checkout with the change on stdin; its one JSON line back. */
+export function scriptRunner(home: () => string | undefined, python = "python3"): ChangeRunner {
+  return (cmd, change) =>
+    new Promise((ok) => {
+      const dir = home();
+      const script = dir ? path.join(dir, "scripts", "objective_change.py") : "";
+      if (!dir || !fs.existsSync(script)) return ok({ ok: false, reason: "the objectives writer is not on this console" });
+      const child = execFile(python, [script, cmd], { cwd: dir, timeout: 90_000, maxBuffer: 1 << 20 }, (err, out, errOut) => {
+        const line = String(out ?? "").trim().split("\n").pop() ?? "";
+        try {
+          return ok(JSON.parse(line));
+        } catch {
+          return ok({ ok: false, reason: `the writer failed: ${String(errOut || err?.message || line).trim().slice(-200)}` });
+        }
+      });
+      child.stdin?.end(JSON.stringify(change));
+    });
+}
+
+/**
+ * the two tools on one console: propose keeps the checked change on the call until his yes; confirm writes it.
+ * `scope` is the objective id an objective manager's call may change (the Team desk manager's call passes none).
+ */
+export function createObjectiveChanges(o: { run: ChangeRunner; wrote?: () => void; now?: () => number }) {
+  const now = o.now ?? Date.now;
+  const pending = new Map<string, Pending>();
+  let n = 0;
+  const TTL = 15 * 60_000;
+  const str = (v: unknown, max = 600) => (typeof v === "string" ? v.trim().slice(0, max) : "");
+  return {
+    async handle(callId: string, tool: string, args: Record<string, unknown>, ctx: { scope?: string; by: string }): Promise<string> {
+      for (const [k, p] of pending) if (now() - p.at > TTL) pending.delete(k);
+      if (tool === "propose_objective_change") {
+        const change: Record<string, unknown> = {
+          kind: str(args.kind, 40),
+          objective: str(args.objective, 300) || ctx.scope || "",
+          keyResult: str(args.key_result, 300),
+          to: str(args.to, 300),
+          target: str(args.target, 120),
+          words: str(args.words, 2000),
+          // his own lines on this call so far (the call's screen sends them): a word he said on this call is his
+          heard: str(args.heard, 6000),
+          callId,
+          by: ctx.by,
+          ...(ctx.scope ? { scope: ctx.scope } : {}),
+        };
+        const r = await o.run("plan", change);
+        if (!r.ok) {
+          console.log(`[voice] ${callId} objective change refused: ${r.reason ?? "refused"}`);
+          return `Not possible as said: ${r.reason ?? "refused"}. Do not pass it to the desk. Ask him now to say the key result or name in his own words, then call propose_objective_change again with exactly those words as "to" and "words".`;
+        }
+        const id = `ch${++n}-${callId.slice(-4)}`;
+        pending.set(id, { id, callId, change, readBack: String(r.readBack ?? ""), at: now() });
+        console.log(`[voice] ${callId} objective change ${id} proposed: ${r.readBack}`);
+        return `Change id ${id}. Read this back to him now, word for word, and wait for his yes: "${r.readBack}" Only after his yes call confirm_objective_change with change_id ${id} and his yes words.`;
+      }
+      if (tool === "confirm_objective_change") {
+        const p = pending.get(str(args.change_id, 40));
+        if (!p || p.callId !== callId) return "No change waits with that id on this call. Propose it again with his words, read it back, and wait for his yes.";
+        const r = await o.run("apply", { ...p.change, yes: str(args.yes_words, 300) });
+        if (!r.ok) {
+          console.log(`[voice] ${callId} objective change ${p.id} not written: ${r.reason ?? "refused"}`);
+          return `Not written: ${r.reason ?? "refused"}. Tell him in one line.`;
+        }
+        pending.delete(p.id);
+        o.wrote?.();
+        console.log(`[voice] ${callId} objective change ${p.id} written: ${r.id} commit ${r.commit || "(not pushed)"}`);
+        return `Written${r.commit ? ` (commit ${r.commit})` : ""}. Tell him in one line it is done and shows on his objectives page within a minute.`;
+      }
+      return "No such tool on this call.";
+    },
+    /** what waits for his yes on a call (tests and the page). */
+    pendingOf: (callId: string) => [...pending.values()].filter((p) => p.callId === callId).map((p) => ({ id: p.id, readBack: p.readBack })),
+  };
+}
+
+/** who a change is written as: the objective manager scoped to its own objective, the Team desk manager unscoped. */
+export type ChangeAs = { scope?: string; by: string };
+
+/**
+ * who holds a call's line after switch_to. An objective manager hands a move to the Team desk manager on the
+ * same call; from then on the change tools carry the Team desk manager's powers, never the line's first scope (and a
+ * desk call passed to an objective manager is scoped to that objective). `back` to the line's own clears it.
+ */
+export function createLineHolders() {
+  const held = new Map<string, ChangeAs>();
+  return {
+    set: (callId: string, as: ChangeAs) => void held.set(callId, as),
+    clear: (callId: string) => void held.delete(callId),
+    as: (callId: string, own: ChangeAs): ChangeAs => held.get(callId) ?? own,
+  };
+}

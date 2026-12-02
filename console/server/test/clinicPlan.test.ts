@@ -12,6 +12,7 @@ import { isOpen } from "../src/auth/routeScope.js";
 const DIR = fs.mkdtempSync(path.join(os.tmpdir(), "clinics-on-"));
 const base = { city: "Madrid", hours: { lunes: ["09:00-14:00"] }, services: [{ name: "Limpieza", price: "60 euros" }] };
 fs.writeFileSync(path.join(DIR, "real-clinica.json"), JSON.stringify({ ...base, slug: "real-clinica", clinic: "Clínica Real" }));
+fs.writeFileSync(path.join(DIR, "harbour-demo.json"), JSON.stringify({ ...base, slug: "harbour-demo", clinic: "Harbour Dental", city: "Galway", madeUp: true, lang: "en", receptionist: "Aoife" }));
 fs.writeFileSync(path.join(DIR, "demo-clinica.json"), JSON.stringify({ ...base, slug: "demo-clinica", clinic: "Clínica Demo", madeUp: true }));
 const NOW = Date.parse("2026-11-27T10:00:00Z");
 
@@ -39,8 +40,20 @@ describe("a clinic's receptionist turns on when it pays", () => {
     const s = setup();
     const r = await s.app.request("/api/public/clinic/real-clinica/activar");
     expect(r.status).toBe(200);
-    expect(await r.text()).toContain("14 días gratis, luego 149 € al mes");
+    expect(await r.text()).toContain("14 días gratis, luego 150 € al mes");
     expect(isOpen("GET", "/api/public/clinic/real-clinica/activar")).toBe(true);
     expect(isOpen("POST", "/api/public/clinic/real-clinica/checkout")).toBe(true);
+  });
+  it("an English-speaking clinic's activation page reads in English at €150", async () => {
+    const s = setup();
+    const html = await (await s.app.request("/api/public/clinic/harbour-demo/activar")).text();
+    expect(html).toContain('lang="en-IE"');
+    expect(html).toContain("Start Harbour Dental&#39;s receptionist: 14 days free, then €150 a month.");
+    expect(html).toContain("Start: 14 days free");
+    expect(html).not.toContain("días gratis");
+    startClinicPlan(s.db, { slug: "harbour-demo", subscription: "sub_en", livemode: false, trialEnd: "2026-12-11T10:00:00Z", at: new Date(NOW).toISOString() });
+    const on = await (await s.app.request("/api/public/clinic/harbour-demo/activar")).text();
+    expect(on).toContain("Aoife now answers Harbour Dental&#39;s calls. Free trial until 11 December 2026.");
+    expect(on).toContain("Test mode: nothing real was charged.");
   });
 });

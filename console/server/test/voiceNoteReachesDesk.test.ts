@@ -124,6 +124,41 @@ describe("every Chat voice note reaches the desk, or he is told it did not", () 
     expect(s.lines.map((l) => l.gaveUp)).toEqual([false, true]);
   });
 
+  // (30 Nov 12:02Z vn_51693891, 14:15Z vn_39b9b06e): the desk was answering him, its chat read could not tell
+  // (T3 busy, a world desk with no queue to list), so the first check counted a miss: his Chat said "not delivered" and
+  // the Delivery Manager got a desk note, though the desk had his words.
+  it("a read that cannot tell is no miss: re-sent quietly, never marked not delivered, no Delivery Manager line", async () => {
+    let landed = false;
+    const s = setup({ pending: [true, true], inChat: () => (landed ? true : undefined) });
+    const id = await postNote(s);
+    s.tick(DELIVER_CHECK_MS + 1000);
+    expect(await s.notes.deliverCheck()).toMatchObject({ checked: 1, resent: 1, delivered: 0 });
+    expect(s.notes.get(id)?.delivery).toBeUndefined();
+    expect(s.notes.undelivered()).toEqual([]);
+    expect(s.lines).toEqual([]);
+    expect(new Set(s.crids)).toEqual(new Set([noteRequestId(id)])); // the quiet re-send keeps its one request id
+    landed = true;
+    s.tick(60_000);
+    expect(await s.notes.deliverCheck()).toMatchObject({ checked: 1, delivered: 1, resent: 0 });
+    expect(s.notes.get(id)?.deliveredAt).toBeTruthy();
+    expect(s.lines).toEqual([]);
+  });
+
+  it("still unseen after DELIVER_TRIES reads that cannot tell: then marked and the Delivery Manager is told once", async () => {
+    const s = setup({ pending: Array(DELIVER_TRIES + 3).fill(true), inChat: () => undefined });
+    const id = await postNote(s);
+    s.tick(DELIVER_CHECK_MS + 1000);
+    for (let i = 1; i < DELIVER_TRIES; i++) {
+      await s.notes.deliverCheck();
+      s.tick(60_000);
+    }
+    expect(s.notes.get(id)?.delivery).toBeUndefined();
+    expect(s.lines).toEqual([]);
+    await s.notes.deliverCheck();
+    expect(s.notes.get(id)?.delivery).toBe("retrying");
+    expect(s.lines).toEqual([{ id, tries: DELIVER_TRIES, gaveUp: true }]);
+  });
+
   it("a note still waiting to go in (held by the console, or in T3's queue) is never re-sent: no copies (22 Nov: 13 of one note)", async () => {
     const s = setup({ pending: Array(DELIVER_TRIES + 5).fill(true), inChat: () => "queued" });
     const id = await postNote(s);

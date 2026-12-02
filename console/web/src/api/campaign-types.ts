@@ -230,3 +230,27 @@ export interface CampaignBriefings {
   latest: CampaignBriefing | null;
   older: CampaignBriefing[];
 }
+
+/** one chapter's question in the Goal specialist's onboarding, answered from the first voice note, by the customer, or still open. */
+export interface OnboardingQuestion {
+  id: string;
+  label: string;
+  ask: string;
+  answer: string;
+  from: "voice note" | "answer" | null;
+  at: string | null;
+}
+/** the campaign's onboarding: the objective and three key results the Goal specialist read from the first voice note. */
+export interface CampaignOnboarding {
+  file: string;
+  record: {
+    by: string;
+    madeAt: string;
+    voiceNote: { source: string; at: string | null; transcript: string };
+    objective: { name: string; words: string };
+    keyResults: { label: string; target: string; now: string; words: string }[];
+  } | null;
+  questions: OnboardingQuestion[];
+  next: OnboardingQuestion | null;
+  answered: number;
+}

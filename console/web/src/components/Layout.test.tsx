@@ -78,6 +78,25 @@ describe("Sidebar draws whole, the objectives in its first frame", () => {
   });
 });
 
+describe("Sidebar never shows old goals in place of his objectives (the owner, 1 Dec: \"huge regression\")", () => {
+  it("shows a Retry line, never the Other goals list, when GET /api/scorecards fails", async () => {
+    await api.createMilestone({ title: "An old milestone", repo: "Acme/home_repo", path: "docs/spines/old.md", owner: "Sam" });
+    const spy = vi.spyOn(api, "listScorecards").mockRejectedValue(new Error("timeout"));
+    try {
+      render(
+        <MemoryRouter>
+          <SidebarNav />
+        </MemoryRouter>,
+      );
+      expect(await screen.findByTestId("sidebar-objectives-retry")).toBeTruthy();
+      expect(screen.queryByTestId("sidebar-milestones")).toBeNull();
+      expect(screen.queryByText("An old milestone")).toBeNull();
+    } finally {
+      spy.mockRestore();
+    }
+  });
+});
+
 describe("Sidebar draws whole, the Messages entry in its first frame", () => {
   it("keeps one skeleton while the chats are not read, then draws the menu", async () => {
     let answer!: (v: never) => void;

@@ -22,11 +22,24 @@ export function inheritedSockets(env: NodeJS.ProcessEnv = process.env, pid = pro
 
 type ServeOptions = Parameters<typeof serve>[0];
 
+/**
+ * Idle keep-alive sockets stay open longer than the reverse proxy in front keeps them. Traefik reuses an idle
+ * connection for up to 90 s (its default idleConnTimeout); Node closes it after 5 s, so a request sent on a socket Node
+ * had just closed got a 502 at once, and the proxy never retries a POST (a payment webhook answered 502 in 46 ms).
+ * The server now outlives the proxy's idle time, so the proxy always closes first.
+ */
+export const KEEP_ALIVE_MS = 120_000;
+export function outliveProxyIdle<T extends object>(server: T): T {
+  // an HTTP/1.1 server (the console's); headersTimeout stays above keepAliveTimeout, as Node wants
+  if ("keepAliveTimeout" in server) Object.assign(server, { keepAliveTimeout: KEEP_ALIVE_MS, headersTimeout: KEEP_ALIVE_MS + 5_000 });
+  return server;
+}
+
 /** `serve()`, but on the systemd socket named `name` when one was passed; else it binds options.hostname:port itself. */
 export function serveOn(sockets: Map<string, number>, name: string, options: ServeOptions, listening?: (info: AddressInfo) => void) {
   const fd = sockets.get(name);
-  if (fd === undefined) return serve(options, listening);
-  const server = createAdaptorServer(options);
+  if (fd === undefined) return outliveProxyIdle(serve(options, listening));
+  const server = outliveProxyIdle(createAdaptorServer(options));
   server.listen({ fd }, () => listening?.(server.address() as AddressInfo));
   return server;
 }

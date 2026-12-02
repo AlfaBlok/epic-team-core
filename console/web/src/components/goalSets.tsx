@@ -6,14 +6,13 @@ import { byRingColour } from "@/lib/ringOrder";
 import { ArrowRight, ChevronRight } from "lucide-react";
 import { Link, NavLink, Navigate, useLocation, useParams, useSearchParams } from "react-router-dom";
 import { api, type ChatRead, type DeskChat, type PendingItem, type ReviewItem } from "@/api";
-import { OBJECTIVE_GROUPS, type PersonaGapsBody, type ScorecardNode, type ScorecardRow, type ScorecardRowState, type ScorecardsBody, type ScorecardWork } from "@/api/pursuit-types";
+import { type PersonaGapsBody, type ScorecardNode, type ScorecardRow, type ScorecardRowState, type ScorecardsBody, type ScorecardWork } from "@/api/pursuit-types";
 import { CountPill, PILL_SHAPE, PILL_TITLES, SortControl, useSectionSort, type SectionSort } from "@/components/homeSection";
 import { InboxSearchBox } from "@/components/inboxSearch";
 import { TeamCardsSections } from "@/components/teamCards";
 import { epicDeckHref } from "@/components/pursuitsMap";
 import { usePursuits } from "@/components/pursuits";
-import { DailyBriefingSwitch, InactiveObjectives, ObjectiveGroupPick, ObjectiveOffButton } from "@/components/objectiveSwitch";
-import { useStoredFlag } from "@/lib/storedFlag";
+import { DailyBriefingSwitch, InactiveObjectives, ObjectiveOffButton } from "@/components/objectiveSwitch";
 import { kitPursuitOf } from "@/components/socialKit";
 import { useQuery } from "@/lib/data";
 import { useObjectiveDesk } from "@/lib/objectiveDesk";
@@ -53,7 +52,7 @@ import { PersonaLogTab } from "@/components/personaLogTab";
 import { ConsumptionTab } from "@/components/consumptionTab";
 import { homeFilesOf, pagesOfObjective } from "@/lib/wheelPages";
 import { FoldChevron } from "@/components/foldChevron";
-import { consoleObjectives, GOAL_INBOX_TAB, GoalPills, RING_ARC_ORDER, ringArcs, SetWheel, sidebarObjectives, STATE_FILL, topObjectives, useGoalSets } from "@/components/goalRing";
+import { consoleObjectives, GOAL_INBOX_TAB, GoalPills, RING_ARC_ORDER, ringArcs, SetWheel, sidebarObjectives, skinObjectives, STATE_FILL, topObjectives, useGoalSets } from "@/components/goalRing";
 export { consoleObjectives, GOAL_INBOX_TAB, GoalPills, RING_ARC_ORDER, ringArcs, SetWheel, STATE_FILL, topObjectives, useGoalSets };
 import { WhereWeAreBox } from "@/components/whereWeAre";
 import { knownDoor } from "@/lib/useSocial";
@@ -995,45 +994,6 @@ export function SidebarObjective({ n, countFor, onNavigate, activeId, href, inbo
   );
 }
 
-/**
- * one of his sidebar groups (docs/pursuits.json `group`): its name and count, its objectives when open. Open by default;
- * a tap folds or opens it, kept in this browser (`sidebar.group.<id>.folded`). A folded group still shows what waits on
- * him inside it, so nothing hides there. No objectives: nothing.
- */
-function SidebarObjectiveGroup({ id, name, nodes, countFor, onNavigate, activeId }: { id: string; name: string; nodes: ScorecardNode[]; countFor: (id: string) => { ask: number; review: number }; onNavigate?: () => void; activeId?: string }) {
-  const [folded, setFolded] = useStoredFlag(`sidebar.group.${id}.folded`);
-  if (!nodes.length) return null;
-  const open = !folded;
-  const waiting = nodes.reduce((a, n) => { const c = countFor(n.id); return { ask: a.ask + c.ask, review: a.review + c.review }; }, { ask: 0, review: 0 });
-  return (
-    <section className="grid min-w-0 gap-1" data-testid="sidebar-group" data-group={id}>
-      <button
-        type="button"
-        className="mt-1 flex min-h-9 min-w-0 items-center gap-1.5 rounded-md px-2 text-xs font-medium uppercase tracking-wide text-muted-foreground hover:bg-accent/60 hover:text-foreground"
-        aria-expanded={open}
-        onClick={() => setFolded(open)}
-        data-testid="sidebar-group-toggle"
-      >
-        <FoldChevron open={open} />
-        <span className="min-w-0 truncate">{name}</span>
-        <span className="tabular-nums" data-testid="sidebar-group-count">{nodes.length}</span>
-        {!open && (waiting.ask > 0 || waiting.review > 0) && (
-          <span className="ml-auto flex shrink-0 items-center normal-case tracking-normal">
-            <GoalPills c={waiting} onNavigate={onNavigate} ids={{ ask: "sidebar-group-asks", review: "sidebar-group-review" }} />
-          </span>
-        )}
-      </button>
-      {open && (
-        <ul className="grid min-w-0 gap-1" data-testid="sidebar-group-list">
-          {nodes.map((n) => (
-            <SidebarObjective key={n.id} n={n} countFor={countFor} onNavigate={onNavigate} activeId={activeId} />
-          ))}
-        </ul>
-      )}
-    </section>
-  );
-}
-
 /** the sidebar, both skins: All objectives on top (every key result, the combined inbox), then each objective in his order, nested. */
 export function SidebarGoalSets({ onNavigate }: { onNavigate?: () => void }) {
   const { data } = useGoalSets();
@@ -1062,7 +1022,7 @@ export function SidebarGoalSetsOf({
   const { countFor, rows } = useSetInbox(data);
   const { pathname } = useLocation();
   const activeId = pathname.startsWith(`/${SCORECARDS_PATH}/`) ? decodeURIComponent(pathname.slice(SCORECARDS_PATH.length + 2).split("/")[0]) : undefined;
-  // the one list the phone directory reads too (sidebarObjectives): the groups below draw it in this order.
+  // the one list the phone directory reads too (sidebarObjectives), in his order.
   const top = sidebarObjectives(data?.nodes);
   if (!top.length) return null;
   const asks = rows.filter((r) => r.kind === "ask").length;
@@ -1084,29 +1044,13 @@ export function SidebarGoalSetsOf({
           {krs.filter((r) => r.state === "green").length} green · {krs.filter((r) => r.state === "red").length} red
         </span>
       </NavLink>
-      {top.some((n) => n.group) ? (
-        // his groups, central first, each folding with one tap (his voice note 25 Nov: "make groups of objectives ...
-        // collapse and expand"); inside each, his order. One not in a group yet sits after them, unheaded.
-        <div className="grid min-w-0 gap-1" data-testid="sidebar-objectives">
-          {OBJECTIVE_GROUPS.map((g) => (
-            <SidebarObjectiveGroup key={g.id} id={g.id} name={g.name} nodes={top.filter((n) => n.group === g.id)} countFor={countFor} onNavigate={onNavigate} activeId={activeId} />
-          ))}
-          <ul className="grid min-w-0 gap-1">
-            {top
-              .filter((n) => !OBJECTIVE_GROUPS.some((g) => g.id === n.group))
-              .map((n) => (
-                <SidebarObjective key={n.id} n={n} countFor={countFor} onNavigate={onNavigate} activeId={activeId} />
-              ))}
-          </ul>
-        </div>
-      ) : (
-        <ul className="grid min-w-0 gap-1" data-testid="sidebar-objectives">
-          {/* his order, unnumbered (the owner picked A, "lose the one, two, three") */}
-          {top.map((n) => (
-            <SidebarObjective key={n.id} n={n} countFor={countFor} onNavigate={onNavigate} activeId={activeId} />
-          ))}
-        </ul>
-      )}
+      <ul className="grid min-w-0 gap-1" data-testid="sidebar-objectives">
+        {/* one plain list in his order, no groups (the owner, 1 Dec, call_8d4702cf: "can we get rid of the groupings? ...
+            I just want to have the sidebar and have a simple list"), unnumbered (he picked A, "lose the one, two, three") */}
+        {top.map((n) => (
+          <SidebarObjective key={n.id} n={n} countFor={countFor} onNavigate={onNavigate} activeId={activeId} />
+        ))}
+      </ul>
       {footer}
       {/* each product defined once; its objectives and its social kit read it there. */}
       {products && (
@@ -1580,7 +1524,7 @@ function ObjectiveCall({ id, name }: { id: string; name: string }) {
     base: who.base,
     callee: who.callee,
     name: who.shown,
-    label: "Call",
+    label: "Call objective manager",
     where: name,
     wide: true,
     hideUnavailable: true,
@@ -1600,9 +1544,10 @@ function ObjectiveCall({ id, name }: { id: string; name: string }) {
   return (
     <div className="grid min-w-0 gap-2" data-testid="set-call">
       {!call.onCall && call.button && (
-        <span className="inline-flex items-center gap-2 text-xs text-muted-foreground">
+        // the row wraps on a phone, so the call button and "Answers: …" never push the page sideways
+        <span className="flex min-w-0 flex-wrap items-center gap-2 text-xs text-muted-foreground" data-testid="set-call-row">
           {call.button}
-          <span data-testid="set-call-who">Answers: the {who.shown}</span>
+          <span className="min-w-0" data-testid="set-call-who">Answers: the {who.shown}</span>
         </span>
       )}
       {call.onCall && call.bar}
@@ -1654,7 +1599,9 @@ export function GoalSetPage() {
   // the social kit totem is drawn by the kit view itself when the objective has a kit, never twice.
   const homed = (home: Tab) => productMap?.totems.filter((t) => !OBJECTIVE_TABS.some((x) => x.id === t.tab) && !(t.tab === "kit" && kitId) && homeOfTotem(t.tab) === home) ?? [];
   // his order, numbered (vn_15aa4467: "I could say priority 5, priority 10"): the same number as the sidebar's.
-  const priority = node && node.kind === "pursuit" ? topObjectives(data?.nodes).findIndex((n) => n.id === node.id) + 1 : 0;
+  // numbered on this app's own board (one only another app lists is counted there, never on the console's).
+  const boardSkin = useSkin().id;
+  const priority = node && node.kind === "pursuit" ? skinObjectives(data?.nodes, boardSkin).findIndex((n) => n.id === node.id) + 1 : 0;
   const dates = keyDatesOf(krs);
   const tab: Tab = baseTab;
   // an old link to an extra's own tab (?tab=launch) opens its home tab and brings that part into view.
@@ -1739,7 +1686,6 @@ export function GoalSetPage() {
             {pursuit.id === node.id && <ObjectiveCall key={pursuit.id} id={pursuit.id} name={titleOf(node)} />}
             <span className="inline-flex flex-wrap items-center gap-2">
               <DailyBriefingSwitch id={node.id} />
-              <ObjectiveGroupPick id={node.id} />
               <ObjectiveOffButton id={node.id} openBoxes={node.children.reduce((n, c) => n + Math.max(0, c.total - c.greens), 0)} />
             </span>
           </GoalHeader>
@@ -1781,7 +1727,7 @@ export function GoalSetPage() {
               <InboxSearchBox />
               <SlimInbox rows={mine} showSet={false} loading={inbox.loading} sortKey="set-inbox" />
               <div className="mt-4 grid gap-4">
-                <TeamCardsSections scorecard={pursuit.id} />
+                <TeamCardsSections scorecard={pursuit.id} kinds={["support", "advisor", "idea", "goal"]} />
                 <WaitingOnYou part="blocked" title="Waiting on you" only={only} />
                 <WaitingForReview only={only} title="Ready for your review" />
               </div>
@@ -1824,10 +1770,6 @@ function HomedTotem({ product, totem }: { product: string; totem: Totem }) {
 
 // ---------- all sets: the team desk spanning all ----------
 
-// his briefing, loaded when the screen shows; its file reads this one's parts.
-const BriefingSlot = lazyPage(() => import("@/components/briefing"), "BriefingSlot", null);
-// the last briefings' pictures, under the Briefing button.
-const LastBriefings = lazyPage(() => import("@/components/lastBriefings"), "LastBriefings", null);
 
 const loadDesk = (read?: ChatRead) => api.getDeskChat(read);
 const sendDesk = (text: string, page?: string, id?: string, files?: string[]) => (files?.length ? api.sendDeskMessage(text, page ?? SET_NAME.all, id, files) : api.sendDeskMessage(text, page ?? SET_NAME.all, id));
@@ -1923,7 +1865,7 @@ export function WheelsTable({
                   {c.ask > 0 && <CountPill count={c.ask} tone="needs-you" title={PILL_TITLES["needs-you"](c.ask)} />}
                   {c.review > 0 && <CountPill count={c.review} tone="review" title={PILL_TITLES.review(c.review)} />}
                 </span>
-                <Link to={hrefOf(n)} className="-my-2 grid h-10 w-9 place-items-center rounded-md text-muted-foreground hover:bg-accent/60 hover:text-foreground sm:w-10" aria-label={`Open ${titleOf(n)}`} data-testid="wheel-open">
+                <Link to={hrefOf(n)} className="-my-2 grid h-10 w-10 place-items-center rounded-md text-muted-foreground hover:bg-accent/60 hover:text-foreground" aria-label={`Open ${titleOf(n)}`} data-testid="wheel-open">
                   <ArrowRight className="h-4 w-4" />
                 </Link>
               </span>
@@ -1953,9 +1895,9 @@ export function GoalSetsPage() {
   const tab = ALL_TABS.find((t) => t.id === params.get("tab"))?.id ?? "table";
   const { data, error, loading } = useGoalSets();
   const inbox = useSetInbox(data);
-  // the console skin lists its own objectives (consoleObjectives), the social skin every one its world reads.
+  // each skin lists its own objectives, the same as its sidebar (the social skin used to show a build objective too)
   const skin = useSkin().id;
-  const sets = (skin === "console" ? consoleObjectives(data?.nodes) : topObjectives(data?.nodes)).map((n) => ({ n, krs: keyResultsOf(n) }));
+  const sets = skinObjectives(data?.nodes, skin).map((n) => ({ n, krs: keyResultsOf(n) }));
   const allKrs = sets.flatMap((s) => s.krs);
   return (
     <div className="mx-auto grid w-full min-w-0 max-w-5xl gap-3" data-testid="goal-sets-page">
@@ -1974,8 +1916,7 @@ export function GoalSetsPage() {
           {ORDER_RULE}
         </p>
       )}
-      {tab === "table" && data && <BriefingSlot nodes={sets.map((x) => x.n)} kind="objective" />}
-      {tab === "table" && <LastBriefings />}
+      {/* the briefing walk and the 06:00 and 18:00 pictures moved to the Briefings section of the menu  */}
       {tab === "table" && <PersonaGapsLine />}
       {tab === "table" && (
         <WheelsTable nodes={sets.map((x) => x.n)} countFor={inbox.countFor} />

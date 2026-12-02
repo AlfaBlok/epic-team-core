@@ -11,8 +11,9 @@ import { KeyNotReady } from "../secretCache.js";
 import { homeWorld, hostOf, isOwnerWho, keyFile, ownerName, sites, socialProduct } from "../identity.js";
 import { FOCUS_MAX, INBOX_WALK_MAX, briefingRule, focusGreeting, focusPack, inboxPack, isInboxTool, isObjectiveTool, objectiveStep, pressStep, walk, yesCheck, type InboxCard, type InboxFocus, type ObjectiveCard, type ObjectiveStep, type PressStep, type WalkStep } from "./inbox.js";
 import type { CallCheck } from "./afterCall.js";
-import { ELEVEN_MODEL_LABEL, ELEVEN_TURN_TIMEOUT_S, type CallLang, type ElevenCalls } from "./elevenAgent.js";
+import { ELEVEN_MODEL_LABEL, ELEVEN_CHECK_IN_S, type CallLang, type ElevenCalls } from "./elevenAgent.js";
 import { spanishGreeting, spanishInstructions } from "./spanish.js";
+import { HELD } from "./prepared.js";
 import { teamLink } from "../notify/notice.js";
 
 /**
@@ -178,12 +179,15 @@ export function greetingOf(instructions: string): string | undefined {
 }
 /** the call's instructions with its greeting replaced by a prepared opening line (voice/prepared.ts); unchanged without one. */
 export function withGreeting(instructions: string, line: string | undefined): string {
-  const say = line?.replace(/"/g, "'").replace(/\s+/g, " ").trim();
+  const [first, held] = (line ?? "").split(HELD);
+  const say = first?.replace(/"/g, "'").replace(/\s+/g, " ").trim();
   if (!say || say.length < 20) return instructions;
   const i = instructions.indexOf(GREETING_LEAD);
   if (i < 0) return instructions;
   const at = i + GREETING_LEAD.length;
-  return instructions.slice(0, at) + instructions.slice(at).replace(/^(\s*)"[^"]+"/, (_m, sp: string) => `${sp}"${say}"`);
+  // what a prepared opening holds back (prepared.ts HELD): beside the greeting, never in it
+  const back = held?.trim() ? ` (Held back from the greeting, said only when he asks where we stand or wants you to lead: ${held.replace(/"/g, "'").replace(/\s+/g, " ").trim()})` : "";
+  return instructions.slice(0, at) + instructions.slice(at).replace(/^(\s*)"[^"]+"/, (_m, sp: string) => `${sp}"${say}"${back}`);
 }
 /**
  * the voice used to announce every hand-off at length, give "still working" updates every 10 s
@@ -213,7 +217,7 @@ export const STYLE_BLOCK = [
 export const MINIMAL_RULE =
   `Most turns are one short, friendly sentence ('Sure, go on.', 'Which one?', 'For X or Reddit?', 'Got it, ${ownerName()}.'); a short warm sentence beats a long one, and a bare word can sound cold.`;
 export const LISTENER_RULE =
-  "let him finish his thought (a pause is not the end), and keep him talking ('Go on.', 'And then?', 'Why that?'). When something is unclear, ask one short clarifying question ('Which page?', 'Daily or weekly?'), one at a time. Do not summarise each point; once he has given his context, lead with your own proposal (How every call flows, below).";
+  "let him finish his thought (never cut in mid-sentence; once he stops, reply), and keep him talking ('Go on.', 'And then?', 'Why that?'). When something is unclear, ask one short clarifying question ('Which page?', 'Daily or weekly?'), one at a time. Do not summarise each point; once he has given his context, lead with your own proposal (How every call flows, below).";
 export const HANDOFF_RULE =
   "When you hand over a question of his, say at most one short warm line ('Sure, on it.'), never that you pass it to the desk; something he wants done you send without a word about it. Then keep listening. No progress updates while it works. As he adds detail, send only what is new.";
 export const DESK_ANSWER_RULE =
@@ -231,20 +235,23 @@ export const MIC_LOST_LINE = "I can't hear you any more. Are you still with me?"
  * Porque si hay más de una voz ... tienes que saber quién existe y qué hace cada uno"; the desk call had called itself the
  * voice line). The same names his call screen shows (web voice/whoAnswers.ts); every call's instructions carry it.
  */
-export function teamRoster(social: string = socialProduct(), team: string = TEAM_HEAD.name): string {
+export function teamRoster(_social: string = socialProduct(), _team: string = TEAM_HEAD.name): string {
+  // (the owner, 29 Nov, vn_812a5e3d: "I have the team desk manager, and I have the objective manager. These are the two types
+  // of people I can call ... an objective and a campaign is the same thing"): two people per app, never more.
   return [
-    "Who is who on his team's calls (each its own voice, its name on his call screen):",
-    "- Team desk manager: the objectives review, all his objectives, the senior-most.",
-    "- Team desk partner: his OKR partner across all his objectives.",
-    "- An objective's manager (named after it, like 'Get 5 testers manager'): that one objective only.",
-    "- A campaign's manager: that one campaign only.",
-    `- ${social} partner: ${social}'s campaigns and numbers.`,
-    `- ${team} launch strategist: ${team}'s launch strategy.`,
-    "- Team desk line: quick status, and passes his words to the Team desk.",
-    "Your own name is the one your instructions above give you. In your first reply on this call, after answering him, add one short sentence on who you are and that the others exist (for example: 'I'm your Team desk manager; each objective's manager, the partners and the strategist have their own calls.'), once. Whenever he asks who you are or who else there is, answer from this list, never another name or 'the voice line'.",
+    "Who is who on his team's calls (two people in each app, each its own voice, its name on his call screen):",
+    "- Team desk manager: all his objectives, the senior-most; he calls it from his inbox and his chat, and it passes his words to the Team desk.",
+    "- An objective's manager (named after it, like 'Get 5 testers manager'): that one objective only; a campaign is an objective, so a campaign's manager is the same person.",
+    "Your own name is the one your instructions above give you. In your first reply on this call, after answering him, add one short sentence on who you are and who the other is (for example: 'I'm your Team desk manager; each objective has its own manager.'), once. Whenever he asks who you are or who else there is, answer from this list, never another name, a partner, a strategist, a briefer or 'the voice line'.",
   ].join("\n");
 }
-export const STILL_WITH_ME_RULE = `If he has gone quiet for a few seconds after you finished, or you are asked to go on while he says nothing, say exactly "${STILL_WITH_ME_LINE}" (in Spanish "¿Sigues conmigo?") once, and then wait; never say it twice in a row before he speaks again. If a note says his microphone stopped, the next time you speak say exactly "${MIC_LOST_LINE}" (in Spanish "Ya no te oigo. ¿Sigues conmigo?"). Never say that line otherwise.`;
+/**
+ * The call keeps its language (his call c3de5b06, 29 Nov: "let's talk in English, bro" ... "why do you switch to
+ * Spanish, bro?"): the one he picked, or the one he asks for, for the whole call. Every call voice has it.
+ */
+export const LANGUAGE_RULE =
+  "Language: speak the call's language, the one he picked or the one he asks for. Once he asks for a language, every line you say for the rest of the call is in it, the check-in and the clock's lines too, whatever language your instructions, notes or greeting use. Never fall back to another language unless he asks.";
+export const STILL_WITH_ME_RULE = `If he has gone quiet for a few seconds after you finished, or you are asked to go on while he says nothing, say exactly "${STILL_WITH_ME_LINE}" (in Spanish "¿Sigues conmigo?") once, and then wait in silence until he speaks: if you are asked to go on again while he still says nothing, say nothing at all (call skip_turn when you have it). Never say it twice in one silence, and never another line in its place. Silence is only for that: after anything he said, you always reply. If a note says his microphone stopped, the next time you speak say exactly "${MIC_LOST_LINE}" (in Spanish "Ya no te oigo. ¿Sigues conmigo?"). Never say that line otherwise.`;
 /**
  * What every call voice knows upfront (his briefer call call_784648a0, 28 Nov: "can you please tell me whether you can
  * guarantee me that as part of the design, the full transcript will be available? ... next time we speak, you need to know
@@ -271,9 +278,22 @@ export const WHOLE_TRANSCRIPT_RULE = `The whole transcript, by design (know this
  */
 export const SETTLE_RULE =
   "One item at a time, settled before the next (his words, 28 Nov: 'you should go item by item and then settling them on my behalf. If you just read them, that's not helpful'). An item is one topic, one blocker or one proposal. Give it in one or two sentences and end your turn with one short question for his decision on it ('What do you say?'). Then stop and wait. It is settled only when he decides: yes, no, a change, or park it. A question or a remark of his is not his decision: answer it, then ask for his decision on the same item again. Once he decides, say in one short line what is settled for that item, in his terms, and pass it if you pass notes; only then, in the same turn, name the next item. Never put two items, or a proposal and the next topic, in one turn. Never say 'Next topic' while the item before it is open. If he says to skip or move on, it is parked: say so in a few words and go on.";
+/**
+ * Every turn of his gets an answer, and every turn of the voice is short (his call_edd801b7, 29 Nov 05:07Z: "you are going
+ * too fast ... you are jumping into a speech"; "when I go on a long thing ... you never reply to it, even if I end up with a
+ * question mark": the voice answered 133 of its 163 turns with silence, 16 of his 20 long questions among them, after it had
+ * promised "I'll hold back and let you finish, every time"). First in How every call flows, on every call voice.
+ */
+export const PACE_RULE =
+  "Pace: speak slowly and in short turns: one or two short sentences, then stop and let him talk. Never a speech: no lists, no several points in one turn, no status he did not ask for, no caveat before your answer. Bad: 'Yes, I think Friday works for the launch, and I'd open the waitlist first, because it gives every post somewhere to send people. But before we settle that, I have to be straight with you: …' Good: 'Friday works, with the waitlist open first. Agree?'";
+/** the pace rule opens every call's instructions (the model weighs the start most), before any persona's own words. */
+export const PACE_FIRST = `# The first rule on this call, above every other\n${PACE_RULE}`;
+export const ANSWER_RULE =
+  "Answer him, always: when he stops talking, you reply, however long he spoke. When he ends with a question ('right?', 'do you agree?', 'is that clear?', 'what do you think?'), the first thing you say answers that question, in one or two sentences. Never answer his words with silence or '...', and never wait for him to ask if you are there. Letting him finish means never cutting in while he is mid-sentence, not keeping quiet once he stops.";
 export const CALL_FLOW_RULE = [
   "# How every call flows (the most important rule on this call, above anything else in these instructions)",
-  "- Phase one, he gives you his context: let him talk. Short acknowledgements only ('Go on.', 'Mm-hm.', 'Got it.'). No read-back of each point, no question after each point, no proposal yet. A pause is not the end of his thought.",
+  `- ${ANSWER_RULE}`,
+  "- Phase one, he gives you his context: let him talk. Short acknowledgements only ('Go on.', 'Mm-hm.', 'Got it.'). No read-back of each point, no question after each point, no proposal yet. A short breath mid-sentence is not the end of his thought; when he stops, or asks you something, reply.",
   "- Phase two, once he has given his context (he stops for your view, asks what you think, says he has finished, or has made his points on the topic): you lead. Say what you gather in one sentence and propose: 'Here is what I propose: …', with its one reason. Have a real opinion, and surprise him if you can.",
   `- ${SETTLE_RULE}`,
   "- Never ask permission after a point: no 'Pass it?', 'Want me to pass that?', 'Shall I?', 'File it?', 'Is that the point you want passed?', and no either-or question after each thing he says. What he says he wants or decides is his yes. Ask only when you truly cannot go on without his answer, one question, once. Pressing a button on one of his cards keeps its one read-back.",
@@ -283,6 +303,7 @@ export const CALL_FLOW_RULE = [
   "- Bad: 'Heard: a waitlist plus credits. That's a note for the Team desk. Pass it?' Good: 'Got it. Then I'd open with the waitlist this week, because it gives every post somewhere to send people.'",
   "- Time: when a note from the call's clock comes, say its line out loud at once, then carry on where you were.",
   `- Silence: ${STILL_WITH_ME_RULE}`,
+  `- ${LANGUAGE_RULE}`,
   "- Ending: the one-line recap is what you settled together, never a list of what you passed on, and never that the call is saved or sent anywhere.",
 ].join("\n");
 export const ROLE_LINE = "I'm your Team desk line. Quick status I answer myself. The rest I pass to the desk, and I tell you its answer as soon as it lands.";
@@ -640,7 +661,7 @@ export function voiceInstructions(): string {
     "Send each thing to the desk once. If he adds to a request, send only what is new.",
     "Never say something is done, started, answered or changed unless the desk said so. Never answer a question for the desk yourself: if you have no answer, pass it to the desk; while one is with the desk, say it is coming, never 'I don't know', and never list what you or the desk cannot do.",
     "Do not ask permission you do not need. Questions and lookups: just ask the desk. When he says he wants something built, changed or filed ('I want…', 'we need…', 'file it', 'yes, do it'), that is his yes: send it with confirmed=true, without reading it back. Read back only when you are unsure what he wants changed, in a few words, once.",
-    `He always has priority: never talk over him, and when he is giving you feedback or a long thought, let him finish it all before you say anything (his words, call_a3e08f34: "If I speak, you listen, please, always. Don't speak over me, ever").`,
+    `He always has priority: never talk over him, and when he is giving you feedback or a long thought, never cut in mid-sentence, and when he stops, answer what he said (his words, call_a3e08f34: "If I speak, you listen, please, always. Don't speak over me, ever").`,
     "Listen mode: when he says he wants to give feedback, or asks you not to interrupt ('I want to give feedback', 'feedback time', 'just listen', 'don't interrupt me', 'let me finish', 'quiero darte feedback'), call listen_for_feedback at once and say nothing yourself (the console may already have switched it on: then say nothing). From then on the console holds his words, now and then answers a pause with one short acknowledgement ('Mm-hm', 'Got it') and otherwise waits, and sends everything to the desk in one message when he says done; never call ask_the_desk with any of it, before or after.",
     "The whole call is saved to Chat when he hangs up, as a record; there is nothing to send the desk about it.",
     `Ending the call: when he clearly says he is done ('hang up', 'bye', 'goodbye', 'that's all', 'that's it, thanks', 'nothing else', 'adiós', 'cuelga'), say one short goodbye ('Bye, ${ownerName()}.') and call hang_up in the same turn. Only when the phrase closes the call: never on a phrase inside a request ('that's all I wanted to ask about the release, and…', 'tell the desk bye to that idea'), never while he is still asking something, and never on your own initiative. If unsure, ask 'Hang up?' and hang up only on his yes.`,
@@ -844,7 +865,7 @@ export function createVoice(d: VoiceDeps) {
     ...callLength(process.env, callMax),
     quietHangupS: Number(setting("quiet_hangup_s")) || QUIET_HANGUP_S,
     quietWarnS: QUIET_WARN_S,
-    checkInS: ELEVEN_TURN_TIMEOUT_S,
+    checkInS: ELEVEN_CHECK_IN_S,
     listenQuietS: LISTEN_QUIET_S,
     listenWarnS: LISTEN_WARN_S,
     monthCapUsd: monthCap(),
@@ -1054,7 +1075,7 @@ export function createVoice(d: VoiceDeps) {
     const pack = focus && walkCards ? focusPack({ section: focus.section, cards: walkCards }, objectives) : walkCards ? inboxPack(walkCards, objectives) : "";
     // a call that holds his objectives walks them one by one too (the briefing), on the whole-inbox call and a section's.
     const briefing = objectiveCards.length ? (d.walkRule ?? briefingRule)(objectiveCards.length) : "";
-    const instructionsEn = (resume ? `${resumeBlock(resume)}\n\n` : "") + withGreeting((d.instructions ?? voiceInstructions)(), opening) + `\n${CALL_FLOW_RULE}\n${(d.roster ?? teamRoster)()}` + (pack ? `\n\n${pack}` : "") + (briefing ? `\n\n${briefing}` : "") + (context ? `\n\n${context}` : "") + (brief ? `\n\n${brief}` : "") + (earlier ? `\n\n${earlier}` : "") + (recall ? `\n\n${recall}` : "") + (resume ? `\n\n${resumeBlock(resume)}` : "");
+    const instructionsEn = `${PACE_FIRST}\n\n` + (resume ? `${resumeBlock(resume)}\n\n` : "") + withGreeting((d.instructions ?? voiceInstructions)(), opening) + `\n${CALL_FLOW_RULE}\n${(d.roster ?? teamRoster)()}` + (pack ? `\n\n${pack}` : "") + (briefing ? `\n\n${briefing}` : "") + (context ? `\n\n${context}` : "") + (brief ? `\n\n${brief}` : "") + (earlier ? `\n\n${earlier}` : "") + (recall ? `\n\n${recall}` : "") + (resume ? `\n\n${resumeBlock(resume)}` : "");
     const tools = d.tools?.() ?? VOICE_TOOLS;
     // the voice presses his button on every card it walks, the whole inbox's as a section's.
     const walkTools = [...(walkCards ? [...INBOX_TOOLS, PRESS_TOOL] : []), ...(objectiveCards.length && !d.walkRule ? OBJECTIVE_TOOLS : [])];

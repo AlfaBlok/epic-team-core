@@ -11,7 +11,7 @@ const cards = [
   { id: "notes", name: "Notes: Launch Notes" },
 ];
 const o = {
-  home: "Team desk partner",
+  home: "Team desk manager",
   cards: async () => cards,
   pack: async (c: { id: string; name: string }) => `# This call's level: the objective "${c.name}"\n- Testers who finished onboarding (red): now 41%, target 80%`,
   deskPack: async () => "# His objectives, in his order (4)",
@@ -44,7 +44,7 @@ describe("switch_to: load another partner on the spot", () => {
 
   it('"desk" brings the call\'s own partner back with the overview; an unknown name asks which one', async () => {
     const back = await switchAnswer("desk", o);
-    expect(back.name).toBe("Team desk partner");
+    expect(back.name).toBe("Team desk manager");
     expect(back.objective).toBeUndefined();
     expect(back.result).toContain("His objectives, in his order");
     const none = await switchAnswer("a pony", o);

@@ -4,15 +4,16 @@ import type { DB } from "./db.js";
  * A clinic pays for Epic Voice Clinic (the owner: "que un usuario pueda pagar").
  *
  *   clinic set up (docs/clinics/<slug>.json) ──▶ GET /api/public/clinic/<slug>/activar ── one button ──▶ Stripe Checkout
- *        ▲                                                                                         │ 14 días gratis, luego 149 €/mes
+ *        ▲                                                                                         │ 14 días gratis, luego 150 €/mes
  *        └── its receptionist answers ◀── clinic_plans: trialing / active ◀── the webhook (hosted stripeTeam.ts) ◀──┘
  *
- * The plan is the price Lucía says on the call: 149 euros a month a clinic, phone and WhatsApp, after 14 free days. A real
+ * The plan is the owner's price sketch on the Epic Clinic deck (its price slide, his yes 29 Nov: "Your yes sets
+ * €150"; it was 149, the price Lucía said on the call): 150 euros a month a clinic, after 14 free days. A real
  * clinic's receptionist answers only while its plan is on (trialing, active or past_due); our made-up demo clinics always
  * answer. The checkout and the webhook are the hosted billing plug's (the same Stripe account as the EpicTeam plan); this file
  * holds only the state they write and the page the clinic opens, so a one-team console shows the page with no button.
  */
-export const CLINIC_PLAN = { name: "Epic Voice Clinic", eurPerMonth: 149, trialDays: 14 } as const;
+export const CLINIC_PLAN = { name: "Epic Clinic", eurPerMonth: 150, trialDays: 14 } as const;
 const ON = new Set(["trialing", "active", "past_due"]);
 
 export interface ClinicPlan {
@@ -73,30 +74,82 @@ export function changeClinicPlan(db: DB, subscription: string, status: string, a
 }
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch]!);
-const day = (iso?: string) => {
+const day = (iso: string | undefined, en = false) => {
   if (!iso) return "";
   const d = new Date(iso);
-  return isNaN(+d) ? "" : d.toLocaleDateString("es-ES", { day: "numeric", month: "long", year: "numeric", timeZone: "Europe/Madrid" });
+  return isNaN(+d) ? "" : d.toLocaleDateString(en ? "en-IE" : "es-ES", { day: "numeric", month: "long", year: "numeric", timeZone: en ? "Europe/Dublin" : "Europe/Madrid" });
 };
 
+/** the page's words, Spanish by default, English for a clinic whose receptionist speaks English (lang "en"). */
+const T = (en: boolean, p = CLINIC_PLAN) =>
+  en
+    ? {
+        lang: "en-IE",
+        who: "Your receptionist",
+        title: "Start your receptionist",
+        onPunch: (who: string, clinic: string) => `${who} now answers ${clinic}'s calls.`,
+        trialTill: (d: string) => ` Free trial until ${d}.`,
+        offPunch: (clinic: string) => `Start ${clinic}'s receptionist: ${p.trialDays} days free, then €${p.eurPerMonth} a month.`,
+        steps: (who: string) => ["Set-up call", "Start with a card", `${p.trialDays} days free`, `${who} answers`],
+        wait: "Payment received. Starting… this page refreshes by itself.",
+        cancelled: "Nothing was charged. You can start whenever you like.",
+        onTrial: (d: string) => `Free trial until ${d}; the first charge of €${p.eurPerMonth} is that day.`,
+        onPlan: `The €${p.eurPerMonth} a month plan is running.`,
+        test: " Test mode: nothing real was charged.",
+        on: "Started.",
+        pay: `Start: ${p.trialDays} days free`,
+        status: "Nothing is charged today. Cancel any month.",
+        plan: "The plan",
+        rows: [["WhatsApp, phone and email", `€${p.eurPerMonth} a month`], ["Trial on your own number", `${p.trialDays} days free`], ["Setting up", "no charge"], ["Lock-in", "none"]],
+        foot: "Payment is handled by Stripe. Patients keep ringing the number they know.",
+        demo: " Demo clinic: test payments only.",
+        opening: "Opening the secure payment…",
+        unavailable: "Payment is not available right now.",
+      }
+    : {
+        lang: "es",
+        who: "Su recepcionista",
+        title: "Activar recepcionista",
+        onPunch: (who: string, clinic: string) => `${who} ya contesta las llamadas de ${clinic}.`,
+        trialTill: (d: string) => ` Prueba gratis hasta el ${d}.`,
+        offPunch: (clinic: string) => `Active la recepcionista de ${clinic}: ${p.trialDays} días gratis, luego ${p.eurPerMonth} € al mes.`,
+        steps: (who: string) => ["Puesta en marcha", "Activar con tarjeta", `${p.trialDays} días gratis`, `${who} contesta`],
+        wait: "Pago recibido. Activando… esta página se actualiza sola.",
+        cancelled: "No se ha cobrado nada. Puede activarla cuando quiera.",
+        onTrial: (d: string) => `Prueba gratis hasta el ${d}; el primer cobro de ${p.eurPerMonth} € es ese día.`,
+        onPlan: `Plan de ${p.eurPerMonth} € al mes en curso.`,
+        test: " Modo de prueba: no se ha cobrado nada real.",
+        on: "Activada.",
+        pay: `Activar: ${p.trialDays} días gratis`,
+        status: "Hoy no se cobra nada. Se cancela cualquier mes.",
+        plan: "El plan",
+        rows: [["WhatsApp, teléfono y email", `${p.eurPerMonth} € al mes`], ["Prueba en su propio número", `${p.trialDays} días gratis`], ["Instalación", "sin coste"], ["Permanencia", "ninguna"]],
+        foot: "El pago lo gestiona Stripe. Los pacientes siguen llamando al número de siempre.",
+        demo: " Clínica de demostración: solo pagos de prueba.",
+        opening: "Abriendo el pago seguro…",
+        unavailable: "El pago no está disponible ahora.",
+      };
+
 /** the page a clinic opens after its set-up call: the plan, one button to Stripe, and whether its receptionist is on. */
-export function activationPage(c: { slug: string; clinic: string; receptionist?: string; madeUp?: boolean }, plan: ClinicPlan | undefined, o: { back?: string } = {}): string {
+export function activationPage(c: { slug: string; clinic: string; receptionist?: string; madeUp?: boolean; lang?: string }, plan: ClinicPlan | undefined, o: { back?: string } = {}): string {
   const on = planOn(plan);
-  const who = c.receptionist ?? "Su recepcionista";
+  const en = c.lang === "en";
+  const t = T(en);
+  const who = c.receptionist ?? t.who;
   const punch = on
-    ? `${who} ya contesta las llamadas de ${c.clinic}.${plan?.status === "trialing" && plan.trialEnd ? ` Prueba gratis hasta el ${day(plan.trialEnd)}.` : ""}`
-    : `Active la recepcionista de ${c.clinic}: ${CLINIC_PLAN.trialDays} días gratis, luego ${CLINIC_PLAN.eurPerMonth} € al mes.`;
-  const steps = ["Puesta en marcha", "Activar con tarjeta", `${CLINIC_PLAN.trialDays} días gratis`, `${who} contesta`];
+    ? `${t.onPunch(who, c.clinic)}${plan?.status === "trialing" && plan.trialEnd ? t.trialTill(day(plan.trialEnd, en)) : ""}`
+    : t.offPunch(c.clinic);
+  const steps = t.steps(who);
   const done = on ? 4 : 1;
   const note =
     o.back === "ok" && !on
-      ? `<p id="wait" class="small">Pago recibido. Activando… esta página se actualiza sola.</p>`
+      ? `<p id="wait" class="small">${esc(t.wait)}</p>`
       : o.back === "cancelled"
-        ? `<p class="small">No se ha cobrado nada. Puede activarla cuando quiera.</p>`
+        ? `<p class="small">${esc(t.cancelled)}</p>`
         : "";
   return `<!doctype html>
-<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="robots" content="noindex"><title>Activar recepcionista · ${esc(c.clinic)}</title>
+<html lang="${t.lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex"><title>${esc(t.title)} · ${esc(c.clinic)}</title>
 <style>
 @font-face{font-family:"Inter";font-weight:400;font-display:swap;src:url(/fonts/inter-400.woff2) format("woff2")}
 @font-face{font-family:"Inter";font-weight:600;font-display:swap;src:url(/fonts/inter-600.woff2) format("woff2")}
@@ -130,18 +183,15 @@ td:last-child{text-align:right;white-space:nowrap;padding-left:12px}
 <div class="flow" aria-hidden="true">${steps.map((s, i) => `<span class="${i < done ? "done" : ""}${i === (on ? 3 : 1) ? " now" : ""}">${esc(s)}</span>`).join("<i>→</i>")}</div>
 ${
   on
-    ? `<div class="on" id="state" data-testid="plan-on"><b>Activada.</b> ${esc(plan!.status === "trialing" ? `Prueba gratis hasta el ${day(plan!.trialEnd)}; el primer cobro de ${CLINIC_PLAN.eurPerMonth} € es ese día.` : `Plan de ${CLINIC_PLAN.eurPerMonth} € al mes en curso.`)}${plan!.livemode ? "" : " Modo de prueba: no se ha cobrado nada real."}</div>`
-    : `<button id="pay" data-testid="plan-pay">Activar: ${CLINIC_PLAN.trialDays} días gratis</button>
-<p id="status" role="status">Hoy no se cobra nada. Se cancela cualquier mes.</p>${note}`
+    ? `<div class="on" id="state" data-testid="plan-on"><b>${esc(t.on)}</b> ${esc(plan!.status === "trialing" ? t.onTrial(day(plan!.trialEnd, en)) : t.onPlan)}${plan!.livemode ? "" : esc(t.test)}</div>`
+    : `<button id="pay" data-testid="plan-pay">${esc(t.pay)}</button>
+<p id="status" role="status">${esc(t.status)}</p>${note}`
 }
-<section id="plan"><h2>El plan</h2>
+<section id="plan"><h2>${esc(t.plan)}</h2>
 <table>
-<tr><td>Teléfono y WhatsApp, todas las llamadas</td><td>${CLINIC_PLAN.eurPerMonth} € al mes</td></tr>
-<tr><td>Prueba en su propio número</td><td>${CLINIC_PLAN.trialDays} días gratis</td></tr>
-<tr><td>Instalación</td><td>sin coste</td></tr>
-<tr><td>Permanencia</td><td>ninguna</td></tr>
+${t.rows.map(([a, b]) => `<tr><td>${esc(a)}</td><td>${esc(b)}</td></tr>`).join("\n")}
 </table>
-<p class="small">El pago lo gestiona Stripe. Los pacientes siguen llamando al número de siempre.${c.madeUp ? " Clínica de demostración: solo pagos de prueba." : ""}</p></section>
+<p class="small">${esc(t.foot)}${c.madeUp ? esc(t.demo) : ""}</p></section>
 </main>
 ${
   on
@@ -150,11 +200,11 @@ ${
 const base = "/api/public/clinic/" + ${JSON.stringify(c.slug)};
 const btn = document.getElementById("pay"), status = document.getElementById("status");
 btn.onclick = async () => {
-  btn.disabled = true; status.textContent = "Abriendo el pago seguro…";
+  btn.disabled = true; status.textContent = ${JSON.stringify(t.opening)};
   try {
     const r = await fetch(base + "/checkout", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
     const j = await r.json().catch(() => ({}));
-    if (!r.ok || !j.url) throw new Error((j.error && j.error.message) || "El pago no está disponible ahora.");
+    if (!r.ok || !j.url) throw new Error((j.error && j.error.message) || ${JSON.stringify(t.unavailable)});
     location.href = j.url;
   } catch (e) { status.textContent = e.message; btn.disabled = false; }
 };

@@ -3,6 +3,7 @@ import type { Outcome, Run, Store } from "../store.js";
 import type { T3Client, T3ThreadRun, T3ThreadState } from "../t3/client.js";
 import type { Dispatcher } from "../t3/dispatcher.js";
 import { LOG_FORMAT, parseCommits, type GitLog } from "../adapters/outcome.js";
+import { sqlOff } from "../sqlOff.js";
 
 /** the console closes runs from T3 thread state instead of trusting the persona to PATCH. */
 export interface ReconcileDeps {
@@ -439,12 +440,11 @@ export function createReconciler(d: ReconcileDeps) {
   async function adopt(): Promise<string[]> {
     const out: string[] = [];
     const cutoff = new Date(now() - RECENT_MS).toISOString();
-    const rows = d.db
-      .prepare(
-        `SELECT DISTINCT assignment_id FROM runs WHERE parent_run_id IS NULL AND kind = 'wake' AND assignment_id NOT LIKE 'bootstrap:%'
+    const rows = await sqlOff(d.db).all<{ assignment_id: string }>(
+      `SELECT DISTINCT assignment_id FROM runs WHERE parent_run_id IS NULL AND kind = 'wake' AND assignment_id NOT LIKE 'bootstrap:%'
          AND (outcome = 'running' OR ended_at > ?)`,
-      )
-      .all(cutoff) as { assignment_id: string }[];
+      cutoff,
+    );
     for (const { assignment_id } of rows) {
       const l = d.link(assignment_id);
       if (!l?.threadId || !l.projectId) continue;
@@ -457,7 +457,7 @@ export function createReconciler(d: ReconcileDeps) {
         continue;
       }
       const known = new Set(
-        (d.db.prepare("SELECT thread_id FROM runs WHERE assignment_id = ? AND thread_id IS NOT NULL").all(assignment_id) as { thread_id: string }[]).map((r) => r.thread_id),
+        (await sqlOff(d.db).all<{ thread_id: string }>("SELECT thread_id FROM runs WHERE assignment_id = ? AND thread_id IS NOT NULL", assignment_id)).map((r) => r.thread_id),
       );
       const children = new Set(threads.map((th) => th.threadId));
       const runsOf = d.store.listRuns({ assignmentId: assignment_id, limit: 200 });
@@ -516,7 +516,7 @@ export function createReconciler(d: ReconcileDeps) {
     running = true;
     try {
       res.adopted = await adopt().catch((e) => (console.error("reconcile adopt:", e), []));
-      const ids = (d.db.prepare("SELECT id FROM runs WHERE outcome = 'running' ORDER BY started_at LIMIT 200").all() as { id: string }[]).map((r) => r.id);
+      const ids = (await sqlOff(d.db).all<{ id: string }>("SELECT id FROM runs WHERE outcome = 'running' ORDER BY started_at LIMIT 200")).map((r) => r.id);
       let reads = 0;
       const max = d.maxReads ?? 25;
       for (const id of ids) {
@@ -529,9 +529,10 @@ export function createReconciler(d: ReconcileDeps) {
       for (const id of states.keys()) if (!open.has(id)) states.delete(id);
       for (const m of [unreadable, touched]) for (const id of m.keys()) if (!open.has(id)) m.delete(id);
       const cutoff = new Date(now() - RECENT_MS).toISOString();
-      const recent = d.db
-        .prepare("SELECT id FROM runs WHERE outcome IN ('progressed','blocked','monitoring','idle') AND thread_id IS NOT NULL AND ended_at > ? AND summary NOT LIKE '%[console:%' LIMIT 25")
-        .all(cutoff) as { id: string }[];
+      const recent = await sqlOff(d.db).all<{ id: string }>(
+        "SELECT id FROM runs WHERE outcome IN ('progressed','blocked','monitoring','idle') AND thread_id IS NOT NULL AND ended_at > ? AND summary NOT LIKE '%[console:%' LIMIT 25",
+        cutoff,
+      );
       for (const { id } of recent) {
         const run = d.store.getRun(id);
         if (run && (await noteMismatch(run).catch(() => false))) res.noted.push(id);

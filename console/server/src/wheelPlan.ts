@@ -113,10 +113,25 @@ export function keyResultPlanText(k: KeyResultPlan | undefined): string {
 }
 
 /**
- * the wake prompt's section: the objective's plan whole, per key result, to work from (its Plan tab). "" when the
- * milestone sits under no objective.
+ * the wake prompt's plan section stays under this many characters: an objective with 32 key results carried its whole
+ * plan at 32,000 and pushed a wake past the thread launch limit. Over it, each key result gets its next open step.
  */
-export function planSection(dir: string | undefined, id: string | undefined, name: string | undefined): string {
+export const PLAN_SECTION_MAX = 8_000;
+
+/** one key result's plan in one line: its next open step and how many are done (the whole plan stays on the Plan tab). */
+export function keyResultNextText(k: KeyResultPlan | undefined): string {
+  if (!k || (!k.how && !k.steps.length)) return "No plan written for this key result yet.";
+  const done = k.steps.filter((s) => s.done).length;
+  const next = k.steps.find((s) => !s.done);
+  if (!next) return k.steps.length ? `All ${k.steps.length} steps done${k.greenWhen ? `; green when: ${k.greenWhen.slice(0, 160)}` : ""}.` : `How: ${k.how!.slice(0, 200)} (no steps yet).`;
+  return `Next: ${next.do.slice(0, 200)}${next.owner ? `, ${next.owner}` : ""}${next.by ? `, by ${next.by}` : ""}${next.row ? `, ${next.row}` : ""} (${done} of ${k.steps.length} steps done).`;
+}
+
+/**
+ * the wake prompt's section: the objective's plan, per key result, to work from (its Plan tab): whole while it fits
+ * `max`, else each key result's next open step and a pointer to the whole plan. "" when the milestone sits under no objective.
+ */
+export function planSection(dir: string | undefined, id: string | undefined, name: string | undefined, max = PLAN_SECTION_MAX): string {
   if (!id) return "";
   const v = readWheelPlan(dir, id);
   if (!v) return "";
@@ -124,8 +139,27 @@ export function planSection(dir: string | undefined, id: string | undefined, nam
   const head = `## The plan: ${name ?? id} (work from it; its Plan tab, ${v.path} \`plan\`)`;
   if (!v.present) return `${head}\nNo plan written yet: write it per key result (how it gets to green, the steps, green when, if it stalls) before you dispatch.`;
   const n = Math.max(labels.length, ...v.keyResults.map((k) => k.kr), 0);
-  const parts = Array.from({ length: n }, (_, i) => `### ${labels[i] ?? `Key result ${i + 1}`}\n${keyResultPlanText(v.keyResults.find((k) => k.kr === i + 1))}`);
-  return [head, ...(v.line ? [v.line] : []), ...parts].join("\n");
+  const label = (i: number) => labels[i] ?? `Key result ${i + 1}`;
+  const kr = (i: number) => v.keyResults.find((k) => k.kr === i + 1);
+  const whole = [head, ...(v.line ? [v.line] : []), ...Array.from({ length: n }, (_, i) => `### ${label(i)}\n${keyResultPlanText(kr(i))}`)].join("\n");
+  if (whole.length <= max) return whole;
+  const lead = [
+    head,
+    ...(v.line ? [v.line.slice(0, 400)] : []),
+    `The whole plan is ${whole.length} characters, too long for this prompt: per key result its next open step. Read a key result's whole plan (how, steps, green when, if it stalls) on the Plan tab or in ${v.path} \`plan.keyResults\` before you act on it; a worker's brief carries its own key result's plan whole.`,
+  ];
+  const out = [...lead];
+  let size = lead.join("\n").length;
+  for (let i = 0; i < n; i++) {
+    const line = `- ${label(i).slice(0, 160)}: ${keyResultNextText(kr(i))}`;
+    if (size + line.length + 1 > max - 120) {
+      out.push(`- … and ${n - i} more key results: read them on the Plan tab.`);
+      break;
+    }
+    out.push(line);
+    size += line.length + 1;
+  }
+  return out.join("\n");
 }
 
 /** the key results' names in file order (the plan's headings: the names only, their numbers stay on the Key results tab). */

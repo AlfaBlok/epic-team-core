@@ -40,7 +40,7 @@ function fakes(state: Partial<VoiceState> = {}) {
   return { voice, media: () => m, state: st, dc };
 }
 
-const W = whoAnswers.socialDeskPartner();
+const W = whoAnswers.teamDesk();
 function Dock({ f }: { f: ReturnType<typeof fakes> }) {
   const d = useCallDock({ api: f.voice, media: f.media, state: f.state, callee: W.callee, name: W.shown, label: "Partner", wide: true, base: W.base });
   return (
@@ -165,7 +165,7 @@ describe("the call screen: who he talks to, big, and his mic level", () => {
     await act(async () => void fireEvent.click(startBtn));
     await act(async () => void f.dc.onopen());
     await waitFor(() => expect(screen.getByTestId("call-who").textContent).toBe(`with the ${W.shown}`));
-    expect(screen.getByTestId("call-persona").textContent).toContain("Senior partner: your objectives and key results");
+    expect(screen.getByTestId("call-persona").textContent).toContain("Team desk manager: all your objectives, passes your words on");
     const meter = screen.getByTestId("call-level");
     expect(meter.getAttribute("role")).toBe("meter");
     expect(meter.getAttribute("data-level")).toBe("0");
@@ -173,10 +173,10 @@ describe("the call screen: who he talks to, big, and his mic level", () => {
   });
 
   it("each line's role", () => {
-    expect(roleOf("Acme briefer", "/api/voice/marketing")).toMatch(/^Briefer/);
-    expect(roleOf("Team desk partner", "/api/voice/coach")).toMatch(/^Senior partner/);
-    expect(roleOf("Team desk line", "/api/voice")).toMatch(/^Desk line/);
+    expect(roleOf("Team desk manager", "/api/voice/coach")).toMatch(/^Team desk manager/);
+    expect(roleOf("Team desk manager", "/api/tenants/t/desk/voice")).toMatch(/^Team desk manager/);
+    expect(roleOf("Acme briefer", "/api/voice/marketing")).toBe("On the line with you");
     expect(roleOf("manager of Acme: Launch", "/api/objectives/p1/voice")).toMatch(/^Objective manager/);
-    expect(roleOf("manager of Spring", "/api/milestones/ms_1/voice")).toMatch(/^Campaign manager/);
+    expect(roleOf("manager of Spring", "/api/milestones/ms_1/voice")).toMatch(/^Objective manager/);
   });
 });

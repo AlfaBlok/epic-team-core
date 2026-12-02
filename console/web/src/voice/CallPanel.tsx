@@ -9,6 +9,7 @@ import { busy, lostSince, useCallTab } from "./CallProvider";
 import { connectingText, useConnectingSeconds } from "./connecting";
 import { getCallLang, useCallLang, type CallLang } from "./callLang";
 import { useManagerFor } from "./managers";
+import { callKind } from "./whoAnswers";
 import { lostFor } from "./timeLeft";
 
 /** GET /api/voice/state: what the button needs before a call. */
@@ -297,6 +298,7 @@ export function useCallDock(
           <LangPick lang={lang} onPick={setLang} />
           <Button
             data-testid="call-start"
+            data-call-to={callKind(props.base)}
             variant="outline"
             className={cn(
               PHONE_TAP,
@@ -394,10 +396,11 @@ export function useCallDock(
   ) : undefined;
   const button =
     !onCall && !other ? (
-      <span className={cn("shrink-0 items-center gap-1.5", props.wide ? "inline-flex" : "hidden phone:inline-flex")}>
+      <span className={cn("max-w-full shrink-0 flex-wrap items-center gap-1.5", props.wide ? "inline-flex" : "hidden phone:inline-flex")}>
       {!props.noLang && <LangPick lang={lang} onPick={setLang} />}
       <Button
         data-testid="call-start-compact"
+        data-call-to={callKind(props.base)}
         variant="outline"
         className={cn("h-11 shrink-0 gap-1.5 rounded-full border-emerald-600/50 px-4 text-emerald-800 hover:bg-emerald-500/10 dark:text-emerald-300 [&_svg]:size-[18px]", props.wide ? "inline-flex" : "hidden phone:inline-flex")}
         disabled={!st.available || v.phase === "ending"}
@@ -413,12 +416,11 @@ export function useCallDock(
 }
 
 /** what the one on the line does, in a few words under the name. */
-export function roleOf(name: string, base: string): string {
-  if (/briefer/i.test(name)) return "Briefer: the numbers and what happened";
-  if (/partner$/i.test(name)) return "Senior partner: your objectives and key results";
-  if (/desk line$/i.test(name)) return "Desk line: quick status, passes your words on";
-  if (base.includes("/milestones/")) return "Campaign manager: this objective only";
-  if (base.includes("/objectives/")) return "Objective manager: this objective only";
+export function roleOf(_name: string, base: string): string {
+  // two people in each app (root L-102): the Team desk manager and an objective's manager (a campaign is one).
+  const k = callKind(base);
+  if (k === "desk") return "Team desk manager: all your objectives, passes your words on";
+  if (k === "objective") return "Objective manager: this objective only";
   return "On the line with you";
 }
 

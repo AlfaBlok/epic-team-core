@@ -473,6 +473,7 @@ export function createRealClient(): ApiClient {
     redLine: () => call("GET", "/red-line"),
     editRedLine: (input) => call("POST", "/red-line/edit", input),
     briefingAnswer: (input) => call("POST", "/briefing/answer", input),
+    listBriefingAsks: () => call("GET", "/briefing/asks"),
     deleteRedLine: (input) => call("POST", "/red-line/delete", input),
     undoRedLine: (input) => call("POST", "/red-line/undo", input),
     laptop: () => call("GET", "/laptop"),
@@ -539,8 +540,11 @@ export function createRealClient(): ApiClient {
     getCampaignPlan: (tenantId, id) => call("GET", `/tenants/${encodeURIComponent(tenantId)}/campaigns/${encodeURIComponent(id)}/plan`),
     getCampaignBriefings: (tenantId, id) => call("GET", `/tenants/${encodeURIComponent(tenantId)}/campaigns/${encodeURIComponent(id)}/briefings`),
     saveCampaignPlan: (tenantId, id, input) => call("POST", `/tenants/${encodeURIComponent(tenantId)}/campaigns/${encodeURIComponent(id)}/plan/sections`, input),
+    getCampaignOnboarding: (tenantId, id) => call("GET", `/tenants/${encodeURIComponent(tenantId)}/campaigns/${encodeURIComponent(id)}/onboarding`),
+    answerCampaignOnboarding: (tenantId, id, input) => call("POST", `/tenants/${encodeURIComponent(tenantId)}/campaigns/${encodeURIComponent(id)}/onboarding/answer`, input),
     getObjectivePlan: (id) => call("GET", `/pursuits/${encodeURIComponent(id)}/plan`),
     getObjectiveBlueprint: (id) => call("GET", `/pursuits/${encodeURIComponent(id)}/blueprint`),
+    getEngineShare: () => call("GET", "/engine/share"),
     getTotems: () => call("GET", "/totems"),
     getTotem: (product, id) => call("GET", `/totems/${encodeURIComponent(product)}/${encodeURIComponent(id)}`),
     getTrackers: (wheel) => call("GET", `/trackers/${encodeURIComponent(wheel)}`),
@@ -577,6 +581,7 @@ export function createRealClient(): ApiClient {
     getMessages: (tenantId) => call("GET", `/tenants/${encodeURIComponent(tenantId)}/social/messages`),
     getChatHistory: (tenantId, repo, id) => call("GET", `/tenants/${encodeURIComponent(tenantId)}/social/chats/${encodeURIComponent(id)}/history?repo=${encodeURIComponent(repo)}`),
     getSiteKpis: (tenantId) => call("GET", `/tenants/${encodeURIComponent(tenantId)}/site-kpis`),
+    getSiteSources: (tenantId) => call("GET", `/tenants/${encodeURIComponent(tenantId)}/site-sources`),
     getSocialLaunch: (tenantId) => call("GET", `/tenants/${encodeURIComponent(tenantId)}/social/launch`),
     getSocialMotion: (tenantId, repo, campaign) => {
       const q = new URLSearchParams({ ...(repo ? { repo } : {}), ...(campaign ? { campaign } : {}) }).toString();

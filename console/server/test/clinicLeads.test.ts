@@ -77,60 +77,66 @@ describe("the rep qualifies the lead", () => {
   });
 });
 
-describe("the call lands as a lead row", () => {
-  it("a test letter's code runs start to finish into its row: who answered, questions, needs, answer", async () => {
+describe("a call is a note, never a record", () => {
+  const EMPTY = { "Who answered": "", Questions: "", Needs: "", Answer: "" };
+  it("a test letter's qualified call points its row at the call and fills nothing from the caller's words", async () => {
     const t = setup();
+    const before = t.leads.rows().find((x) => x.Code === "PRUEBA01")!;
     const s = (await (await t.post("/calls", { code: "prueba01" })).json()) as { call: string };
     const r = (await (await t.post(`/calls/${s.call}/tool`, { name: "qualify_lead", args: { who: "Soy el dueño", clinic: "Clínica de prueba", city: "Madrid", asks: "¿Funciona con mi programa de agenda?", needs: "cubrir la hora de comer y las llamadas perdidas", answer: "sí" } })).json()) as { result: string };
     expect(r.result).toMatch(/Anotado/);
     await t.settle();
     const row = t.leads.rows().find((x) => x.Code === "PRUEBA01")!;
-    expect(row).toMatchObject({ Name: "Clínica de prueba, Madrid", Status: "test", "Who answered": "dueño", Questions: "¿Funciona con mi programa de agenda?", Needs: "cubrir la hora de comer y las llamadas perdidas", Answer: "sí" });
-    expect(row.Called).toBe(`2026-11-27 ${s.call}`);
-    expect(t.writes[0]).toMatch(/Clinic lead from call cc_\w+ \(code PRUEBA01\)/);
+    expect(row).toEqual({ ...before, Called: `2026-11-27 ${s.call}` });
+    expect(row).toMatchObject({ Status: "test", ...EMPTY });
+    expect(t.writes[0]).toMatch(/Clinic call cc_\w+ pointed at the row of code PRUEBA01/);
     // once per call; the end adds nothing more
     expect(((await (await t.post(`/calls/${s.call}/tool`, { name: "qualify_lead", args: { who: "x", needs: "y" } })).json()) as { result: string }).result).toMatch(/Ya está anotado/);
     await t.post(`/calls/${s.call}/end`, { reason: "bye", transcript: [{ who: "caller", text: "Adiós" }] });
     await t.settle();
     expect(t.writes).toHaveLength(1);
     expect(t.leads.rows()).toHaveLength(2);
-    // the console keeps the lead with its needs (the requirements key result reads it)
-    expect(JSON.parse((t.db.prepare("SELECT data FROM clinic_bookings WHERE kind = 'lead'").get() as { data: string }).data)).toMatchObject({ needs: "cubrir la hora de comer y las llamadas perdidas", code: "PRUEBA01" });
+    // what the caller said is the call's note in the console, where staff read it
+    expect(JSON.parse((t.db.prepare("SELECT data FROM clinic_bookings WHERE kind = 'lead'").get() as { data: string }).data)).toMatchObject({ who: "dueño", needs: "cubrir la hora de comer y las llamadas perdidas", code: "PRUEBA01" });
   });
 
-  it("a letter's call that hangs up before the note still lands, with what the caller asked", async () => {
+  it("a letter's call that hangs up before the note moves no Status: the row only points at the call", async () => {
     const t = setup();
     const s = (await (await t.post("/calls", { code: "AB12CD" })).json()) as { call: string };
     await t.post(`/calls/${s.call}/end`, { reason: "hangup", transcript: [{ who: "voice", text: "Hola" }, { who: "caller", text: "¿Cuánto cuesta al mes?" }, { who: "caller", text: "Vale, gracias" }] });
     await t.settle();
-    const row = t.leads.rows().find((x) => x.Code === "AB12CD")!;
-    expect(row).toMatchObject({ Status: "lead", "Who answered": "no lo dijo", Questions: "¿Cuánto cuesta al mes?" });
-    expect(row.Answer).toMatch(/colgó sin decirlo/);
+    expect(t.leads.rows().find((x) => x.Code === "AB12CD")).toMatchObject({ Name: "Clínica Real", Status: "posted", Called: `2026-11-27 ${s.call}`, ...EMPTY });
+    const note = JSON.parse((t.db.prepare("SELECT data FROM clinic_bookings WHERE kind = 'lead'").get() as { data: string }).data);
+    expect(note).toMatchObject({ asks: "¿Cuánto cuesta al mes?", code: "AB12CD", fromEnd: true });
   });
 
-  it("a call without a code lands only when qualified, as an inbound row; a call with no note writes nothing", async () => {
+  it("a call without a letter's code never makes a row, whatever clinic the caller names", async () => {
     const t = setup();
-    const a = (await (await t.post("/calls", {})).json()) as { call: string };
-    await t.post(`/calls/${a.call}/end`, { reason: "bye", transcript: [{ who: "caller", text: "Quiero una cita" }] });
+    const b = (await (await t.post("/calls", {}, "10.0.0.2")).json()) as { call: string };
+    await t.post(`/calls/${b.call}/tool`, { name: "qualify_lead", args: { who: "recepcionista", clinic: "Clínica Real", city: "Sevilla", needs: "el WhatsApp", answer: "quizá" } });
     await t.settle();
     expect(t.writes).toHaveLength(0);
-    const b = (await (await t.post("/calls", {}, "10.0.0.2")).json()) as { call: string };
-    await t.post(`/calls/${b.call}/tool`, { name: "qualify_lead", args: { who: "recepcionista", clinic: "Dental Sur", city: "Sevilla", needs: "el WhatsApp", answer: "quizá" } });
-    await t.settle();
-    const row = t.leads.rows().find((x) => x.Name === "Dental Sur")!;
-    expect(row).toMatchObject({ Status: "inbound", City: "Sevilla", "Who answered": "recepcionista", Needs: "el WhatsApp", Answer: "quizá" });
-    expect(t.leads.rows().find((x) => x.Code === "AB12CD")!.Status).toBe("posted");
+    expect(t.leads.rows()).toHaveLength(2);
+    expect(t.leads.rows().find((x) => x.Name === "Clínica Real")).toMatchObject({ Status: "posted", City: "Valencia", Called: "", ...EMPTY });
+    expect(t.db.prepare("SELECT COUNT(*) n FROM clinic_bookings WHERE kind = 'lead'").get()).toEqual({ n: 1 });
+    // on a real page too: no code, no row; an unknown code changes nothing
+    const listed = toCsv([[...LEAD_COLUMNS], ["Dental Norte", "listed", "NN1", ...LEAD_COLUMNS.slice(3).map(() => "")]]);
+    expect(withLead(listed, { call: "cc_9", day: "2026-11-29", who: "dueño", clinic: "Dental Norte", asks: "", needs: "x", answer: "sí" })).toEqual({ text: listed });
+    expect(withLead(listed, { call: "cc_9", day: "2026-11-29", who: "dueño", code: "ZZ9", asks: "", needs: "x", answer: "sí" })).toEqual({ text: listed });
+    expect(withLead(undefined, { call: "cc_9", day: "2026-11-29", who: "dueño", code: "NN1", asks: "", needs: "x", answer: "sí" })).toEqual({ text: undefined });
   });
 
-  it("a bad code is no code, and a caller's words never break the table", async () => {
+  it("a bad code is no code, and a caller's words never reach the table", async () => {
     const t = setup();
     const s = (await (await t.post("/calls", { code: "<script>" })).json()) as { call: string };
     expect((t.db.prepare("SELECT code FROM clinic_calls WHERE id = ?").get(s.call) as { code: string | null }).code).toBeNull();
-    const w = withLead(undefined, { call: "cc_1", day: "2026-11-27", who: "dueño", clinic: 'Clínica "La, Sonrisa"', asks: "uno\ndos, tres", needs: "a|b", answer: "sí" });
-    const rows = parseCsv(w.text);
+    const listed = toCsv([[...LEAD_COLUMNS], ['Clínica "La, Sonrisa"', "listed", "NN1", ...LEAD_COLUMNS.slice(3).map(() => "")]]);
+    const w = withLead(listed, { call: "cc_1", day: "2026-11-27", code: "nn1", who: "dueño", clinic: "Otra", asks: "uno\ndos, tres", needs: "a|b", answer: "sí" });
+    expect(w.row).toBe('Clínica "La, Sonrisa"');
+    const rows = parseCsv(w.text!);
     expect(rows[0]).toEqual(LEAD_COLUMNS);
-    expect(rows[1][0]).toBe('Clínica "La, Sonrisa"');
-    expect(rows[1][LEAD_COLUMNS.indexOf("Questions")]).toBe("uno dos, tres");
+    expect(rows[1].filter((x, i) => x && i !== LEAD_COLUMNS.indexOf("Called"))).toEqual(['Clínica "La, Sonrisa"', "listed", "NN1"]);
+    expect(rows[1][LEAD_COLUMNS.indexOf("Called")]).toBe("2026-11-27 cc_1");
     expect(questionsIn([{ who: "caller", text: "Hola" }, { who: "caller", text: "¿Y el precio?" }, { who: "voice", text: "¿Algo más?" }])).toBe("¿Y el precio?");
   });
 });

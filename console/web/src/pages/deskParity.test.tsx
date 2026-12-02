@@ -80,8 +80,8 @@ beforeEach(() => {
     calls.push(`${init?.method ?? "GET"} ${url}`);
     const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { "content-type": "application/json" } });
     if (url.startsWith("https://api.openai.com/")) return new Response("v=0 answer", { status: 201 });
-    if (url.endsWith("/voice/state")) return json(state);
-    if (/\/voice\/calls$/.test(url) && init?.method === "POST") return json({ call: { ...call, startedAt: now }, clientSecret: "ek_1", expiresAt: 0, model: "gpt-realtime-2.1-mini", limits: { callMaxMin: 20, callWarnMin: 18, quietHangupS: 120, monthCapUsd: 5 } }, 201);
+    if (/\/voice(\/coach)?\/state$/.test(url)) return json(state);
+    if (/\/voice(\/coach)?\/calls$/.test(url) && init?.method === "POST") return json({ call: { ...call, startedAt: now }, clientSecret: "ek_1", expiresAt: 0, model: "gpt-realtime-2.1-mini", limits: { callMaxMin: 20, callWarnMin: 18, quietHangupS: 120, monthCapUsd: 5 } }, 201);
     return json({ call, monthUsd: 0.25 });
   });
 });
@@ -94,8 +94,8 @@ afterEach(() => {
 function features(root: HTMLElement): Set<string> {
   const out = new Set<string>();
   for (const el of root.querySelectorAll("[data-testid]")) out.add(`testid:${el.getAttribute("data-testid")}`);
-  // each desk's own Call names who answers it (the Team desk line, the SocialApp desk line): one feature.
-  const line = (s: string) => s.replace(/the (Team|SocialApp) desk line/g, "the desk");
+  // both desks' one Call is the Team desk manager.
+  const line = (s: string) => s;
   for (const b of within(root).queryAllByRole("button")) out.add(`button:${line((b.textContent ?? "").replace(/\s+/g, " ").trim() || (b.getAttribute("aria-label") ?? ""))}`);
   for (const el of root.querySelectorAll("textarea[aria-label], input[aria-label], section[aria-label], [role=status], [role=alert]"))
     out.add(`${el.tagName.toLowerCase()}${el.getAttribute("role") ? `[${el.getAttribute("role")}]` : ""}:${line(el.getAttribute("aria-label") ?? "").replace(/Team desk|Campaign desk/, "<desk>")}`);
@@ -145,7 +145,7 @@ describe("T34-S24 / T58-S4 desk parity: every Team desk feature is on the social
     const worldCalls = calls.splice(0);
 
     // The check really looked at a full desk (a broken render would compare two empty sets).
-    for (const f of ["testid:chat-top", "testid:call-panel", "testid:chat-scroll", "testid:chat-dock", "testid:chat-working", "testid:chat-sending", "testid:chat-send-error", "testid:chat-hint", "testid:chat-divider", "testid:chat-page-chip", "testid:chat-since-chip", "testid:call-month", "button:Call the desk", "button:Send"])
+    for (const f of ["testid:chat-top", "testid:call-panel", "testid:chat-scroll", "testid:chat-dock", "testid:chat-working", "testid:chat-sending", "testid:chat-send-error", "testid:chat-hint", "testid:chat-divider", "testid:chat-page-chip", "testid:chat-since-chip", "testid:call-month", "button:Call the Team desk manager", "button:Send"])
       expect(team.idle, f).toContain(f);
     for (const f of ["testid:call-divider", "testid:call-line-you", "testid:call-line-desk", "testid:call-cost", "button:Hang up", "button:Mute"]) expect(team.onCall, f).toContain(f);
 
@@ -153,9 +153,10 @@ describe("T34-S24 / T58-S4 desk parity: every Team desk feature is on the social
     expect(missing(team.onCall, world.onCall), "Team desk features missing on the campaign desk (on a call)").toEqual([]);
 
     // Same features, each desk on its own routes: the campaign's chat and Call, never the platform's Team desk or its voice.
-    expect(teamCalls.some((c) => c === "POST /api/voice/calls")).toBe(true);
-    expect(worldCalls.some((c) => c === "POST /api/tenants/social/desk/voice/calls")).toBe(true);
-    // the one exception is the product desk's senior partner (its own owner-only call routes, the briefer's).
+    // both desks' one Call is the Team desk manager (root L-102: two people to call in each app).
+    expect(teamCalls.some((c) => c === "POST /api/voice/coach/calls")).toBe(true);
+    expect(worldCalls.some((c) => c === "POST /api/voice/coach/calls")).toBe(true);
+    // the one exception is the Team desk manager (its own owner-only call routes).
     const partner = (c: string) => /\/api\/voice\/(marketing|coach)\//.test(c);
     expect(worldCalls.filter((c) => (/\/api\/voice\//.test(c) && !partner(c)) || /\/api\/desk\//.test(c))).toEqual([]);
     expect(team.teamDeskLoads).toBeGreaterThan(0);

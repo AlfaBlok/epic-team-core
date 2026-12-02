@@ -51,16 +51,22 @@ export const threadRefusal = (db: DB, world: string, threadId: string | null | u
   return holder ? `thread ${threadId} is not a thread of the ${world} world: a run binds only its own world's threads` : undefined;
 };
 
+/** Outcomes that end a run: its seat hold no longer holds anything (service.ts TERMINAL is this list). */
+export const RUN_ENDED_OUTCOMES = ["progressed", "blocked", "monitoring", "idle", "failed", "blank_report", "stopped"] as const;
+const ENDED_SQL = RUN_ENDED_OUTCOMES.map((o) => `'${o}'`).join(", ");
+
 /**
  * True when something outside `world` holds `seat` now: a running run or a server seat hold of another world, the Team
  * desk's live session or a live ticket session of another world. Then this world's stop must not release it at the broker.
+ * A seat hold counts only while its run has not ended: a run that ended without releasing its hold (a restart
+ * mid-launch) would otherwise keep the seat "held elsewhere" for good.
  */
 export function seatHeldElsewhere(db: DB, world: string, seat: string): boolean {
   if (world === DEFAULT_TENANT) return false;
   const held = (sql: string, ...args: unknown[]) => !!tryGet(db, sql, ...args)?.t;
   return (
     held("SELECT tenant_id AS t FROM runs WHERE seat = ? AND outcome = 'running' AND tenant_id != ? LIMIT 1", seat, world) ||
-    held("SELECT r.tenant_id AS t FROM cycle_seat_hold h JOIN runs r ON r.id = h.run_id WHERE h.seat = ? AND r.tenant_id != ? LIMIT 1", seat, world) ||
+    held(`SELECT r.tenant_id AS t FROM cycle_seat_hold h JOIN runs r ON r.id = h.run_id WHERE h.seat = ? AND r.tenant_id != ? AND r.ended_at IS NULL AND r.outcome NOT IN (${ENDED_SQL}) LIMIT 1`, seat, world) ||
     held(`SELECT '${homeWorld()}' AS t FROM desk_session WHERE seat = ? AND ended_at IS NULL LIMIT 1`, seat) ||
     held("SELECT m.tenant_id AS t FROM ticket_session s JOIN milestones m ON m.id = s.milestone_id WHERE s.seat = ? AND s.archived_at IS NULL AND m.tenant_id != ? LIMIT 1", seat, world)
   );

@@ -17,7 +17,6 @@ import { CARD_LINK, CardButton } from "@/components/ui/cardButton";
 import { FoldSection, useSectionOpen } from "@/components/homeSection";
 import { useSlotReady } from "@/components/slot";
 import { useGoalTalk } from "@/components/campaignGoals";
-import { askCard, SectionCallButton, teamCard } from "@/voice/SectionCall";
 import { cn } from "@/lib/utils";
 
 /**
@@ -705,8 +704,9 @@ function KindSection({ kind, cards, onAnswered }: { kind: TeamCardKind; cards: T
  * the team's goal cards together, and counts in red as waiting on him; the team's ideas, the Senior advisor's suggestions
  * and the scorecard digests are one list for his review, in green. Never a grey count: a list with nothing in it hides.
  */
-export const INBOX_SECTION_TITLE = { goal: "Goals to set", team: "Ideas and digests from the team" } as const;
-export const TEAM_GROUP_KINDS: TeamCardKind[] = ["support", "advisor", "idea", "digest"];
+export const INBOX_SECTION_TITLE = { goal: "Goals to set", team: "Ideas from the team" } as const;
+// His note e-b2cd17: "in the inbox, we shouldn't have the briefing"): the digests left the inbox for Briefings.
+export const TEAM_GROUP_KINDS: TeamCardKind[] = ["support", "advisor", "idea"];
 
 /**
  * what Goals to set's count is made of, in his words: "7 of your 13 objectives still need a goal, and 8 campaigns
@@ -744,7 +744,6 @@ export function InboxGoalsToSet({ scorecard }: { scorecard?: string }) {
       testId="inbox-goals-to-set"
       open={open || !!needle}
       onToggle={setOpen}
-      call={count > 0 && <SectionCallButton section={INBOX_SECTION_TITLE.goal} testId="inbox-goals-to-set" onOpen={() => setOpen(true)} cards={() => [...lines.map((t) => askCard({ id: t.openUrl, title: `${t.name}: ${t.text}`, where: t.name, url: t.openUrl })), ...cards.map(teamCard)]} />}
     >
       {/* The owner on a call ("is there a relation between these 15 numbers?"): the count is two kinds of goal,
           said on the section, so it is never read as his objectives: his objectives still needing a goal, then his campaigns. */}
@@ -799,7 +798,6 @@ export function InboxIdeasAndDigests({ kinds = TEAM_GROUP_KINDS, scorecard }: { 
       testId="inbox-team-cards"
       open={open || !!q}
       onToggle={setOpen}
-      call={cards.length > 0 && <SectionCallButton section={INBOX_SECTION_TITLE.team} testId="inbox-team-cards" onOpen={() => setOpen(true)} cards={() => cards.map(teamCard)} />}
     >
       <ul className="grid min-w-0 grid-cols-1 gap-[18px]" data-testid="inbox-team-cards-list">
         <TeamCardRows rows={rows} onAnswered={(x) => setGone((s) => new Set(s).add(x.id))} />
@@ -813,7 +811,7 @@ export const INBOX_SHOW = ["all", "blocked", "goal", "review", "team"] as const;
 /** the old one-kind choices (?show=idea …) still open, as that kind inside its list; no button of their own. */
 const OLD_SHOW = ["advisor", "digest", "idea"] as const;
 export type InboxShow = (typeof INBOX_SHOW)[number] | (typeof OLD_SHOW)[number];
-export const SHOW_WORD: Record<(typeof INBOX_SHOW)[number], string> = { all: "All", blocked: "Blocked", goal: "Goals to set", review: "Review", team: "Ideas and digests" };
+export const SHOW_WORD: Record<(typeof INBOX_SHOW)[number], string> = { all: "All", blocked: "Blocked", goal: "Goals to set", review: "Review", team: "Ideas" };
 
 export function useInboxShow(): [InboxShow, (s: InboxShow) => void] {
   const [params, setParams] = useSearchParams();
@@ -861,6 +859,6 @@ export function showKeeps(show: InboxShow): { blocked: boolean; review: boolean;
     review: show === "review",
     rest: false,
     goals: show === "goal",
-    kinds: show === "team" ? TEAM_GROUP_KINDS : show === "advisor" || show === "digest" || show === "idea" ? [show] : [],
+    kinds: show === "team" ? TEAM_GROUP_KINDS : show === "advisor" || show === "idea" ? [show] : [],
   };
 }

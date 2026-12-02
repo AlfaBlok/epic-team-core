@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { failedWakesAction, failedWakesQuestion, openFailedWakesAsk, wakeStreak } from "../src/cycle/failedWakes.js";
+import { FAILED_WAKES_ALERT_KIND, failedWakesAction, failedWakesAlert, failedWakesQuestion, fleetAlert, fleetStreak, openFailedWakesAsk, wakeStreak } from "../src/cycle/failedWakes.js";
 import { askLine } from "../src/inbox/raise.js";
 import type { Run } from "../src/store.js";
 
@@ -43,5 +43,42 @@ describe("the card", () => {
     const spine = `# E907: x\n\n## Waiting on\n\n${line}\n`;
     expect(openFailedWakesAsk(spine, q)).toBe("E907-A1");
     expect(openFailedWakesAsk(spine, failedWakesQuestion("Writer", "Team unattended"))).toBeUndefined();
+  });
+});
+
+describe("the alarm that reaches the owner", () => {
+  it("a simulated streak alarms once, at its third failure, never at the fourth or later", () => {
+    // newest first: the wake before the streak worked, then 1, 2, 3, 4 failures
+    const ok = run("progressed");
+    const f = [run("failed", { summary: "worker unavailable: start failed (exit 1): ssh to host1 not reachable after 48 attempts" }), run("failed"), run("failed"), run("failed")];
+    const after = (k: number) => wakeStreak([...f.slice(0, k), ok]); // the newest k wakes failed, the one before worked
+    expect(after(2)).toBeUndefined();
+    const third = after(3);
+    expect(third && third.state === "failed" && third.fresh).toBe(true);
+    const fourth = after(4);
+    expect(fourth && fourth.state === "failed" && fourth.fresh).toBe(false);
+    // no wake ever worked: the third failure is still fresh
+    const none = wakeStreak([run("failed"), run("failed"), run("failed")]);
+    expect(none && none.state === "failed" && none.fresh).toBe(true);
+  });
+  it("names the team, the persona, the count, the newest error and his inbox", () => {
+    const runs = [run("failed", { summary: "ssh to host1 not reachable after 48 attempts" }), run("failed"), run("failed")];
+    const text = failedWakesAlert("Writer", "Team unattended", runs, "https://example.com/inbox");
+    expect(text).toContain("Team unattended: the Writer failed its last 3 wakes in a row");
+    expect(text).toContain("not reachable after 48 attempts");
+    expect(text).toContain("https://example.com/inbox");
+    expect(FAILED_WAKES_ALERT_KIND).toBe("failed-wakes");
+  });
+});
+
+describe("the whole fleet", () => {
+  it("five failed wakes in a row across personas raise one alarm, at the fifth only", () => {
+    const f = (a: string) => run("failed", { assignmentId: a });
+    expect(fleetStreak([f("a"), f("b"), f("c"), f("a"), run("progressed")])).toBeUndefined(); // four
+    const s = fleetStreak([f("a"), f("b"), f("c"), f("a"), f("d"), run("progressed")]);
+    expect(s?.personas).toBe(4);
+    expect(fleetAlert(s!, "https://example.com/inbox")).toContain("No agent can start: the last 5 wakes, of 4 personas, all failed");
+    expect(fleetStreak([f("a"), f("b"), f("c"), f("a"), f("d"), f("e")])).toBeUndefined(); // the sixth: already told
+    expect(fleetStreak([run("monitoring"), f("b"), f("c"), f("a"), f("d"), f("e")])).toBeUndefined(); // a wake worked
   });
 });

@@ -116,12 +116,15 @@ describe("Home is the goals view, the Inbox one tap away", () => {
     expect(within(tools).queryAllByRole("link")).toHaveLength(0);
     fireEvent.click(toggle);
     await waitFor(() => expect(within(tools).getAllByRole("link").length).toBeGreaterThan(5));
-    expect(within(tools).getAllByRole("link").slice(0, 6).map((a) => [a.textContent?.trim(), a.getAttribute("href")])).toEqual([
+    expect(within(tools).getAllByRole("link").slice(0, 9).map((a) => [a.textContent?.trim(), a.getAttribute("href")])).toEqual([
+      ["Website views", "/website-views"],
       ["Pages", "/pages"],
       ["Post stats", "/x-stats"],
       ["Daily reports", "/daily"],
       ["Persona outcomes", "/outcomes"],
       ["Voice notes", "/voice-notes"],
+      ["Engine share", "/engine-share"],
+      ["Companies and leads", "/crm"],
       ["Seats", "/seats"],
     ]);
     // below the objectives

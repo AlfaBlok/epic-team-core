@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { boardOpening, campaignOpening, cut, objectiveOpening, objectiveRule, PREPARED_RULE, sayable } from "../src/voice/prepared.js";
+import { boardOpening, campaignOpening, cut, objectiveOpening, objectiveRule, HELD, PREPARED_RULE, sayable } from "../src/voice/prepared.js";
 import { greetingOf, GREETING_LEAD, withGreeting } from "../src/voice/voice.js";
 import { objectiveCallInstructions } from "../src/voice/levelCall.js";
 
@@ -22,7 +22,8 @@ const card = (over: Partial<Parameters<typeof objectiveOpening>[0]> = {}) => ({
 describe("prepared call openings ", () => {
   it("an objective's manager says who it is, where it stands, and that it leads through the big things", () => {
     const o = objectiveOpening(card());
-    expect(o).toMatch(/^Hi \w+, the manager of Acme: Launch Acme here\. In one line: 1 of 3 key results green\. I'll lead you through 2 big things, one at a time\. Shall I start with the first\?$/);
+    // his call_edd801b7 (29 Nov: "jumping into a speech"; who, then what is on his mind; the status held back
+    expect(o).toMatch(/^Hi \w+, the manager of Acme: Launch Acme here\. What's on your mind\? \|\|held\|\| In one line: 1 of 3 key results green\. You lead him through 2 big things, one at a time, starting with the first\.$/);
     expect(o).not.toContain('"');
     expect(objectiveRule(card())).toContain("for the first one: we open work this week on 'Posts a day', since nothing moves it yet.");
     expect(objectiveRule(card())).toContain("2. This week's one step");
@@ -37,29 +38,30 @@ describe("prepared call openings ", () => {
 
   it("a campaign's manager reads its spine's Status and Next action", () => {
     const o = campaignOpening("Acme testers", ["Status: 3 testers, none daily (see [page](http://x)).", "Next action: send the voice-note welcome to the 16 mails (E907-S5)."]);
-    expect(o).toBe(`Hi ${o.split(" ")[1].replace(",", "")}, the Acme testers manager here. Where we stand: 3 testers, none daily (see page). Our proposal: send the voice-note welcome to the 16 mails. Shall we start there?`);
+    expect(o).toBe(`Hi ${o.split(" ")[1].replace(",", "")}, the Acme testers manager here. What's on your mind? ||held|| Where we stand: 3 testers, none daily (see page). Our proposal: send the voice-note welcome to the 16 mails.`);
   });
 
-  it("the board counts green, names the two reddest, and starts with the first", () => {
-    const o = boardOpening([{ name: "House: Buy a house", light: "red" }, { name: "Acme: Launch Acme", light: "red" }, { name: "Cars: Launch the car bots", light: "green" }, { name: "X: Y", light: "red" }], "Team desk partner");
-    expect(o).toContain("your Team desk partner here, on the board of your 3 objectives".replace("3", "4"));
-    expect(o).toContain("1 green; the reddest are Buy a house and Launch Acme");
-    expect(o).toMatch(/Shall we start with Buy a house\?$/);
+  it("the board counts green, names his top five in his order by full name, and starts with the first", () => {
+    const o = boardOpening([{ name: "House: Buy a house", light: "red" }, { name: "Acme: Launch Acme", light: "red" }, { name: "Cars: Launch the car bots", light: "green" }, { name: "X: Y", light: "red" }], "Team desk manager");
+    expect(o).toContain("your Team desk manager here. What's on your mind? ||held|| He has 4 objectives");
+    expect(o).toContain("1 green. His top 4, in his order: House: Buy a house, Acme: Launch Acme, Cars: Launch the car bots and X: Y; red among them: House: Buy a house and Acme: Launch Acme and X: Y");
+    expect(o).toMatch(/starting with House: Buy a house\.$/);
   });
 
   it("the prepared line replaces the call's greeting, read back as the greeting", () => {
     const ins = `${objectiveCallInstructions("Acme: Launch Acme")}\n${PREPARED_RULE}`;
     const line = objectiveOpening(card());
     const out = withGreeting(ins, line);
-    expect(greetingOf(out)).toBe(line);
+    expect(greetingOf(out)).toBe(line.split(HELD)[0]);
+    expect(out).toContain("(Held back from the greeting, said only when he asks where we stand or wants you to lead: In one line: 1 of 3 key results green.");
     expect(out.split(GREETING_LEAD).length).toBe(2);
     expect(withGreeting(ins, undefined)).toBe(ins);
     expect(PREPARED_RULE).toMatch(/never ask any of them again/);
   });
 
   it("a manager with its own name greets by it", () => {
-    expect(objectiveOpening(card(), { person: "Ana" })).toMatch(/^Hi \w+, Ana here, the manager of Acme: Launch Acme\. In one line/);
-    expect(boardOpening([{ name: "A: B", light: "red" }], "Team desk partner", "Lea")).toMatch(/^Hi \w+, Lea here, your Team desk partner, on the board of your 1 objectives/);
+    expect(objectiveOpening(card(), { person: "Ana" })).toMatch(/^Hi \w+, Ana here, the manager of Acme: Launch Acme\. What's on your mind\?/);
+    expect(boardOpening([{ name: "A: B", light: "red" }], "Team desk manager", "Lea")).toMatch(/^Hi \w+, Lea here, your Team desk manager\. What's on your mind\? \|\|held\|\| He has 1 objectives/);
   });
 
   it("the folded objectives are not in the manager's name", () => {

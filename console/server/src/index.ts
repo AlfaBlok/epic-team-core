@@ -230,6 +230,8 @@ const app = createApp(db, {
     everyMs: staging || devCopy || process.env.CONSOLE_HOST_DISK === "0" ? 0 : 5 * 60_000,
     probe: vps3Ssh ? hooks.host.diskProbe(vps3Ssh) : undefined,
   },
+  // every 5 min the start a wake makes, tried dry on the worker server; 2 fails in a row alarm. CONSOLE_RUN_START_CHECK=0 turns it off.
+  runStart: { everyMs: staging || devCopy || process.env.CONSOLE_RUN_START_CHECK === "0" ? 0 : 5 * 60_000 },
   // the worker server's CPU count, load and memory, read by the Hosts page's caps (cached with its other probes, ~15 s).
   hostLoad: { probe: vps3Ssh ? sshHostLoad(vps3Ssh) : undefined },
   // every hour, the T3 MCP tokens' expiry (warn 5 days before); a 401 from T3 alerts at once. CONSOLE_T3_TOKEN_WATCH=0 turns it off.

@@ -1,7 +1,7 @@
 import { isIP } from "node:net";
-import type { DB } from "../db.js";
 import { createAuth, runWithAuth, type Identity } from "../auth/identity.js";
-import { isTenantSafe, judge } from "../auth/routeScope.js";
+import { isHomeAgentCall, isTenantSafe, judge } from "../auth/routeScope.js";
+import { DEFAULT_TENANT, type DB } from "../db.js";
 import { dispatcherFace, type FaceRunner } from "./dispatcherFace.js";
 
 /**
@@ -11,7 +11,8 @@ import { dispatcherFace, type FaceRunner } from "./dispatcherFace.js";
  *  - no `Authorization: Bearer at_…` that checks out → 401; a request carrying a Cookie → 401 (no sessions here);
  *    the peer address is never looked at (loopback and tailnet get nothing for free).
  *  - only agent routes: the world-safe routes (auth/routeScope.ts TENANT_SAFE, minus /api/access/*), /api/health,
- *    /api/me and the dispatcher face (dispatcherFace.ts); anything else → 404.
+ *    /api/me, the dispatcher face (dispatcherFace.ts) and, for the home world's tokens only, the WhatsApp skill's
+ *    sends (routeScope.ts HOME_AGENT_CALLS); anything else → 404.
  *  - every forwarded call is judged as CONSOLE_AUTH=on (another world's id → 404) and runs scoped to the token's
  *    world (`via: "gateway"`; the main gate leaves such a context alone), whatever CONSOLE_AUTH the main port has.
  *  - the forwarded request has no socket and no Cookie; Set-Cookie never comes back.
@@ -26,9 +27,11 @@ export type Fetch = (req: Request, env?: unknown) => Response | Promise<Response
 const DISPATCHER = /^\/api\/dispatcher\/(status|pick|done)$/;
 /** a world's secret routes are world-safe on the main port, but never reachable from a box. */
 const SECRETS = /^\/api\/(secrets(\/|$)|waiting-on-owner\/[^/]+\/secret$)/;
-const isGatewayRoute = (method: string, path: string) =>
+const isGatewayRoute = (method: string, path: string, tenant: string) =>
   (method === "GET" && (path === "/api/health" || path === "/api/me")) ||
-  (!path.startsWith("/api/access/") && !SECRETS.test(path) && isTenantSafe(method, path));
+  (!path.startsWith("/api/access/") && !SECRETS.test(path) && isTenantSafe(method, path)) ||
+  // the home world's jobs reach the WhatsApp skill (the holder's sends to the owner); never another world's
+  (tenant === DEFAULT_TENANT && isHomeAgentCall(method, path));
 
 const refuse = (status: number, code: string, message: string) =>
   new Response(JSON.stringify({ error: { code, message } }), { status, headers: { "content-type": "application/json", "www-authenticate": "Bearer" } });
@@ -76,7 +79,7 @@ export function createGateway(o: { db: DB; fetch: Fetch; dispatcher?: FaceRunner
       return new Response(a.body, { status: a.status, headers: { "content-type": "application/json" } });
     }
 
-    if (!isGatewayRoute(method, url.pathname)) return refuse(404, "not_found", `no agent route ${req.method} ${url.pathname} on the gateway`);
+    if (!isGatewayRoute(method, url.pathname, id.tenant)) return refuse(404, "not_found", `no agent route ${req.method} ${url.pathname} on the gateway`);
     const v = judge(o.db, id, method, url.pathname);
     if (!v.allow) return refuse(v.status, v.reason, v.message);
 

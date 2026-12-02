@@ -3,9 +3,10 @@ import type { Context, Hono } from "hono";
 import { z } from "zod";
 import type { DB } from "./db.js";
 import { clientAddress } from "./clientAddress.js";
-import { elevenCalls, type ElevenCalls } from "./voice/elevenAgent.js";
+import type { ElevenCalls } from "./voice/elevenAgent.js";
+import { makeVoiceAgent, type AgentSpec } from "./voiceAgentMaker.js";
 import { VoiceError } from "./voice/voice.js";
-import { CALL_UI_CA, CALL_UI_ES, PAGE_CSS, WEEKDAYS, callScript, clinicAgentBody, clinicIn, esc, madridToday, type Clinic, type ClinicService } from "./clinicDemo.js";
+import { CALL_UI_CA, CALL_UI_ES, PAGE_CSS, WEEKDAYS, callScript, clinicIn, esc, madridToday, type Clinic, type ClinicService } from "./clinicDemo.js";
 import { objectiveIn, sayObjective, SETUP_OBJECTIVES_MAX, type ClinicObjective } from "./clinicSetup.js";
 
 /**
@@ -202,6 +203,23 @@ const of = (company?: string) => (company ? (/^[aeiouàèéíòóúh]/i.test(com
 export const intakeGreeting = (company?: string) =>
   `Hola, sóc la Núria, l'agent virtual en català${of(company)}. En uns deu minuts m'expliques com és la teva clínica i com vols que atengui els teus pacients, i en acabar la trucada el teu agent ja estarà configurat. Comencem: com es diu la clínica i a quina ciutat és?`;
 
+/** the Catalan intake's agent, for the one maker (voiceAgentMaker.ts): whose it is read from the clinics' files when
+ * it is first made, as before. */
+export const intakeAgentSpec = (clinics: () => Map<string, Clinic>): AgentSpec => ({
+  role: "intake",
+  workspace: {},
+  name: INTAKE_AGENT_NAME,
+  tags: ["clinic-intake", "ca"],
+  lang: "ca",
+  prompt: () => intakePrompt(intakeCompany(clinics())),
+  firstMessage: () => intakeGreeting(intakeCompany(clinics())),
+  tools: () => INTAKE_TOOLS as any,
+  maxS: INTAKE_CALL_MAX_S,
+  endCall: "Acaba la trucada quan la persona s'acomiada, després d'un comiat curt.",
+  transfers: [],
+  keptAs: "eleven_clinic_intake_ca_agent_id",
+});
+
 export function intakePrompt(company?: string): string {
   return [
     "# Estil: el més important d'aquesta trucada",
@@ -293,23 +311,7 @@ export function createClinicIntake(d: IntakeDeps) {
     );
     CREATE INDEX IF NOT EXISTS clinic_intake_started ON clinic_intake_calls (started_at);
   `);
-  const k = "eleven_clinic_intake_ca_agent_id";
-  const door: ElevenCalls =
-    d.eleven ??
-    elevenCalls({
-      name: INTAKE_AGENT_NAME,
-      tags: ["clinic-intake", "ca"],
-      key: d.key,
-      prompt: () => intakePrompt(intakeCompany(d.clinics())),
-      firstMessage: () => intakeGreeting(intakeCompany(d.clinics())),
-      tools: () => INTAKE_TOOLS as any,
-      body: clinicAgentBody({}, INTAKE_CALL_MAX_S, "Acaba la trucada quan la persona s'acomiada, després d'un comiat curt."),
-      knownLang: "ca",
-      known: {
-        get: () => (db.prepare("SELECT value FROM voice_settings WHERE key = ?").get(k) as { value: string } | undefined)?.value,
-        set: (id) => void db.prepare("INSERT INTO voice_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(k, id),
-      },
-    });
+  const door: ElevenCalls = d.eleven ?? makeVoiceAgent(intakeAgentSpec(d.clinics), { db, key: d.key });
   const iso = () => new Date(now()).toISOString();
   const visitorHash = (addr: string) => crypto.createHash("sha256").update(`clinic-intake|${addr}`).digest("hex").slice(0, 16);
   const row = (id: string) => db.prepare("SELECT * FROM clinic_intake_calls WHERE id = ?").get(id) as any;

@@ -448,6 +448,11 @@ export interface SiteCount {
   testSignupsToday: number;
   /** Plain words on where the numbers come from (or why there are none yet). */
   source: string;
+  /**
+   * Views of the site's app sign-in page (cloud.<host>/login), one per visitor and day, tests left out: the
+   * `signin_open` step its login page tells the same counter (site_steps). Absent when the app never sent one.
+   */
+  app?: { host: string; url: string; views: { date: string; value: number }[] };
 }
 
 /** The raw rows every site's count reads (console.db, test rows kept apart). */
@@ -459,6 +464,8 @@ export interface SitesRaw {
   beacons: { day: string; site: string; test: number; n: number }[];
   /** Test visits per day and page (site_visits test = 1). */
   testVisits: { day: string; page: string; n: number }[];
+  /** Sign-in page views per day and site (site_steps signin_open, test = 0). */
+  signins?: { day: string; site: string; n: number }[];
 }
 
 /** One line of data/sites-daily.md. */
@@ -520,8 +527,17 @@ export function computeSites(raw: SitesRaw, today: string, written: SitesDailyRo
             })),
           }
         : {}),
+      ...appOf(raw, s.host, days),
     };
   });
+}
+
+/** The app's sign-in page views per day over `days`, or nothing when its sign-in page never counted one. */
+function appOf(raw: SitesRaw, host: SiteHost, days: string[]): Pick<SiteCount, "app"> {
+  const rows = (raw.signins ?? []).filter((r) => r.site === host);
+  if (!rows.length) return {};
+  const app = `cloud.${host}`;
+  return { app: { host: app, url: `https://${app}/login`, views: days.map((d) => ({ date: d, value: rows.filter((r) => r.day === d).reduce((a, r) => a + r.n, 0) })) } };
 }
 
 export const SITES_DAILY_FILE = "data/sites-daily.md";
@@ -568,3 +584,164 @@ export function dueSitesDaily(raw: SitesRaw, written: SitesDailyRow[], today: st
 }
 
 setSiteSetup(NEUTRAL_SITE_SETUP);
+
+
+// ---------------------------------------------------------------------------------------------------- where each site's visitors came from
+
+/**
+ * Where each visit came from (the owner asked which post sent each site's visitors, 29 Nov): per site, the visits each source sent, the post
+ * id a link carried first (`?s=P-0094`), then the referring site, then direct. Counts only, nothing about a visitor: the
+ * same site_visits rows the daily views count (test visits left out). A post id names a ledger row of the world's social
+ * repos; ids repeat across repos, so a site's id is matched to the row whose text or link carries `<site host>…?s=<id>`
+ * (the link that sent the visitor), else the one row with that id in a repo that links the site, else the only row.
+ */
+export type SiteSourceKind = "post" | "site" | "direct";
+/** The ledger row a post id names: what the page and the call partner say about it. */
+export interface SitePost {
+  id: string;
+  title: string;
+  /** the channel in plain words ("Reddit r/secondbrain", "X"). */
+  channel: string;
+  /** the live post's address, null when it never went live. */
+  link: string | null;
+  date: string | null;
+  /** the social repo whose ledger holds it */
+  repo: string;
+}
+export interface SiteSource {
+  /** the post id, the referring host or `direct` */
+  source: string;
+  kind: SiteSourceKind;
+  /** the label a person reads: the post's title, a site name ("x.com", "Reddit app") or "Direct or unknown" */
+  label: string;
+  /** visits per day, only the days with any, oldest first: [date, visits] */
+  days: [string, number][];
+  /** a post's visits: the sites its visitors came through ("reddit.com 12"), when the browser said */
+  via?: { host: string; n: number }[];
+  post?: SitePost | null;
+}
+export interface SiteSourcesBody {
+  tenantId: string;
+  shown: boolean;
+  today: string;
+  /** per site (the same order as site-kpis), its sources, posts first, each group by visits in all */
+  sites: { host: SiteHost; sources: SiteSource[] }[];
+  /** what the counts are, in plain words */
+  note: string;
+  /** a ledger that could not be read (the posts then show their id only) */
+  warning?: string;
+}
+/** one row of site_visits, grouped (tests left out) */
+export interface SourceRow {
+  day: string;
+  page: string;
+  source: string;
+  referrer: string;
+  n: number;
+}
+/** the fields of a ledger row the match reads */
+export interface LedgerPost {
+  id: string | null;
+  date?: string | null;
+  platform?: string | null;
+  community?: string | null;
+  title?: string | null;
+  text?: string | null;
+  link?: string | null;
+}
+
+export const SOURCES_NOTE = "Each visit counted once per visitor and day, from the link's post id first, else the site the visitor came from, else direct. Counts only, nothing about the visitor; tests left out.";
+
+/** a referring host in plain words: an app's package id or a short link named by the site it belongs to. */
+export function referrerLabel(host: string): string {
+  const h = host.toLowerCase();
+  if (h === "com.reddit.frontpage" || h.startsWith("com.reddit.")) return "Reddit app";
+  if (h === "t.co" || h === "twitter.com" || h === "x.com" || h === "com.twitter.android") return "x.com";
+  if (h === "lnkd.in" || h === "com.linkedin.android") return h === "lnkd.in" ? "linkedin.com" : "LinkedIn app";
+  if (h === "youtu.be") return "youtube.com";
+  if (/^android-app:|^com\.google\.android\.gm$/.test(h)) return "Gmail app";
+  if (h === "com.google.android.googlequicksearchbox") return "Google app";
+  return h.replace(/^(old|new|m|l|out)\.(reddit\.com)$/, "$2").replace(/^(m|l|lm)\.(facebook\.com)$/, "$2");
+}
+
+const clipTitle = (s: string, n = 90) => {
+  const t = s.replace(/\s*\(re: \[.*$/, "").replace(/\s+/g, " ").trim();
+  return t.length > n ? `${t.slice(0, n - 1).trimEnd()}…` : t;
+};
+const firstUrl = (s: string | null | undefined) => /https?:\/\/[^\s|)\]]+/.exec(s ?? "")?.[0] ?? null;
+
+/** a post's channel in plain words */
+export function channelOf(p: LedgerPost): string {
+  const pl = (p.platform ?? "").trim();
+  const c = (p.community ?? "").trim();
+  const name = /^x$/i.test(pl) ? "X" : pl ? pl[0].toUpperCase() + pl.slice(1) : "";
+  return [name, /^r\//.test(c) ? c : ""].filter(Boolean).join(" ") || "a post";
+}
+
+/** (host, post id) → its ledger row, matched by the link that carried the visitor (see above). */
+export function postMatcher(ledgers: { repo: string; posts: LedgerPost[] }[]): (host: SiteHost, id: string) => SitePost | null {
+  const byId = new Map<string, { repo: string; p: LedgerPost; hay: string }[]>();
+  const linksSite = new Map<string, Set<string>>(); // repo → the sites its rows link
+  for (const l of ledgers)
+    for (const p of l.posts) {
+      const hay = `${p.text ?? ""} ${p.link ?? ""} ${p.title ?? ""}`.toLowerCase();
+      if (p.id) byId.set(p.id.toUpperCase(), [...(byId.get(p.id.toUpperCase()) ?? []), { repo: l.repo, p, hay }]);
+      const set = linksSite.get(l.repo) ?? new Set<string>();
+      for (const s of SITES) if (hay.includes(s.host)) set.add(s.host);
+      linksSite.set(l.repo, set);
+    }
+  const out = (r: { repo: string; p: LedgerPost }): SitePost => ({
+    id: r.p.id ?? "",
+    title: clipTitle(r.p.title || r.p.text || r.p.id || ""),
+    channel: channelOf(r.p),
+    link: firstUrl(r.p.link),
+    date: r.p.date ?? null,
+    repo: r.repo,
+  });
+  return (host, id) => {
+    const rows = byId.get(id.toUpperCase()) ?? [];
+    if (!rows.length) return null;
+    const tag = new RegExp(`${host.replace(/\./g, "\\.")}[^\\s|)]*[?&]s=${id.replace(/[.-]/g, "\\$&")}(?![\\w.-])`, "i");
+    const exact = rows.filter((r) => tag.test(r.hay));
+    if (exact.length) return out(exact[0]);
+    const near = rows.filter((r) => linksSite.get(r.repo)?.has(host));
+    if (near.length === 1) return out(near[0]);
+    return rows.length === 1 ? out(rows[0]) : null;
+  };
+}
+
+/** each site's sources from the grouped visit rows: posts first, then referring sites, then direct, each by visits in all. */
+export function computeSiteSources(rows: SourceRow[], postOf: ((host: SiteHost, id: string) => SitePost | null) | null = null): { host: SiteHost; sources: SiteSource[] }[] {
+  return SITES.map((s) => {
+    const mine = rows.filter((r) => siteOfPage(r.page) === s.host);
+    const by = new Map<string, { kind: SiteSourceKind; days: Map<string, number>; via: Map<string, number> }>();
+    for (const r of mine) {
+      // the source is the post id, else the referring host (an older row may hold the host with no referrer cell)
+      const hostOnly = !!r.source && /\./.test(r.source) && refHostOf(r.source) === r.source;
+      const tag = r.source && r.source !== DIRECT && r.source !== "TEST" && r.source !== r.referrer && !hostOnly ? r.source : null;
+      const ref = r.referrer || (hostOnly ? r.source : "");
+      const key = tag ?? (ref ? referrerLabel(ref) : DIRECT);
+      const kind: SiteSourceKind = tag ? "post" : ref ? "site" : "direct";
+      const x = by.get(key) ?? { kind, days: new Map(), via: new Map() };
+      x.days.set(r.day, (x.days.get(r.day) ?? 0) + r.n);
+      if (tag && r.referrer) x.via.set(referrerLabel(r.referrer), (x.via.get(referrerLabel(r.referrer)) ?? 0) + r.n);
+      by.set(key, x);
+    }
+    const order: SiteSourceKind[] = ["post", "site", "direct"];
+    const total = (d: Map<string, number>) => [...d.values()].reduce((a, n) => a + n, 0);
+    const sources = [...by]
+      .sort((a, b) => order.indexOf(a[1].kind) - order.indexOf(b[1].kind) || total(b[1].days) - total(a[1].days) || a[0].localeCompare(b[0]))
+      .map(([source, x]): SiteSource => {
+        const post = x.kind === "post" ? (postOf?.(s.host, source) ?? null) : undefined;
+        return {
+          source,
+          kind: x.kind,
+          label: x.kind === "post" ? (post?.title ?? `Post ${source}`) : x.kind === "site" ? source : "Direct or unknown",
+          days: [...x.days].sort((a, b) => a[0].localeCompare(b[0])),
+          ...(x.via.size ? { via: [...x.via].sort((a, b) => b[1] - a[1]).map(([host, n]) => ({ host, n })) } : {}),
+          ...(x.kind === "post" ? { post } : {}),
+        };
+      });
+    return { host: s.host, sources };
+  });
+}

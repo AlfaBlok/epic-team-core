@@ -659,18 +659,23 @@ export function createSpineFileReader(repoDir: (name: string) => string | undefi
     return dir && !rel.includes("..") && rel.endsWith(".md") ? ticketIndex().lines(path.join(dir, rel)) : [];
   };
   /** every file read so far with its mtime now (a changed spine changes the line), and the index's version: the kept scorecards' change check. */
-  const signature = (): string => {
-    const out: string[] = [`index@${ticketIndex().version()}`];
-    for (const abs of cache.keys()) {
-      try {
-        out.push(`${abs}@${fs.statSync(abs).mtimeMs}`);
-      } catch {
-        out.push(`${abs}@gone`);
-      }
+  const signature = (): string => spineSignature(cache.keys());
+  /** the files read so far (absolute paths): a build on the tree worker hands them back for the main thread's signature. */
+  const files = (): string[] => [...cache.keys()];
+  return Object.assign(read, { signature, rows, files });
+}
+
+/** the files' mtimes now and the ticket index's version, one line: changes when any of them changes. */
+export function spineSignature(files: Iterable<string>): string {
+  const out: string[] = [`index@${ticketIndex().version()}`];
+  for (const abs of files) {
+    try {
+      out.push(`${abs}@${fs.statSync(abs).mtimeMs}`);
+    } catch {
+      out.push(`${abs}@gone`);
     }
-    return out.join("|");
-  };
-  return Object.assign(read, { signature, rows });
+  }
+  return out.join("|");
 }
 
 /** a work item's colour: done (or finished, waiting for review) green, moving amber, stuck red, unknown grey. */

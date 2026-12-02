@@ -111,19 +111,19 @@ describe("an objective's Call reaches his own workspace on a customer site, like
 });
 
 // the owner 27 Nov: who answers says its one name, the same one
-// the call screen shows (web voice/whoAnswers.ts): the Team desk partner over all his objectives, an objective's manager,
+// the call screen shows (web voice/whoAnswers.ts): the Team desk manager over all his objectives, an objective's manager,
 // a campaign's manager, the social desk's partner.
 import { campaignGreeting as _cg, levelName as _ln, objectiveGreeting as _og, objectiveCallInstructions as _oi } from "../src/voice/levelCall.js";
-import { COACH_GREETING as _coachGreet, coachInstructions as _coachIn, TEAM_DESK_PARTNER as _tdp } from "../src/voice/coach.js";
+import { COACH_GREETING as _coachGreet, coachInstructions as _coachIn, TEAM_DESK_MANAGER as _tdp } from "../src/voice/coach.js";
 import { MARKETING_GREETING as _mg } from "../src/voice/marketing.js";
 import { GREETING_LEAD as _lead, greetingOf as _greetingOf } from "../src/voice/voice.js";
 import { describe as _d, expect as _e, it as _i } from "vitest";
 
 _d("each call says who answers, by name", () => {
-  _i("the Team desk partner covers all his objectives and never calls itself a strategist or coach", () => {
-    _e(_tdp).toBe("Team desk partner");
-    _e(_coachGreet()).toMatch(/Team desk partner here, over all your objectives/);
-    _e(_coachIn()).toMatch(/Team desk partner.*across every one of his objectives/);
+  _i("the Team desk manager covers all his objectives and never calls itself a strategist or coach", () => {
+    _e(_tdp).toBe("Team desk manager");
+    _e(_coachGreet()).toMatch(/Team desk manager here, over all your objectives/);
+    _e(_coachIn()).toMatch(/Team desk manager.*across every one of his objectives/);
     _e(_coachIn()).toMatch(/never call yourself a coach, a briefer or a strategist/);
   });
   _i("an objective's call is its manager; a campaign's call is its manager, in the greeting", () => {

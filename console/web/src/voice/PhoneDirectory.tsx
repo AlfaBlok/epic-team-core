@@ -1,57 +1,52 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { BookUser, Phone } from "lucide-react";
+import { Phone } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { sidebarObjectives, useGoalSets } from "@/components/goalRing";
 import { keptPart, loadCampaignHome } from "@/lib/sidebarScripts";
 import { scorecardHref } from "@/lib/scorecards";
 import { useSkin } from "@/lib/skin";
 import { cn } from "@/lib/utils";
-import { fullName, shortName, TEAM_DESK_PARTNER } from "./whoAnswers";
+import { fullName, shortName, TEAM_DESK_MANAGER, type CallKind } from "./whoAnswers";
 import type { ScorecardNode } from "@/api/pursuit-types";
 
 /**
- * His phone directory (the owner, 28 Nov: "a phone directory on the top left-hand side. And when I press it, I
- * just get all the people that I can call"). One button at the top left of the top bar, in both apps, and beside it the
- * phone that calls his Team desk partner (TopCall).
+ * His phone directory, a page in the menu of both apps (his note e-b2cd17, 29 Nov 13:49Z: "the phone directory to
+ * have an entry there"). It lists exactly the two kinds of people he can call (his note vn_812a5e3d, 12:10Z: "I have the
+ * team desk manager, and I have the objective manager"; root L-102): the Team desk manager first, then one objective
+ * manager per objective of the app's sidebar, in the sidebar's order (one list: sidebarObjectives, or the social skin's
+ * useCampaignHome). Each Call opens the same call its own page starts (?call=1), never a new kind of call:
  *
- * The directory is the sidebar, line for line (the owner asked why a directory did not match its own
- * objectives): one source, the list the app's sidebar draws, one
- * manager per sidebar entry, nothing else.
+ *   Team desk manager      ──▶  /chat?call=1                  (the Team desk chat's one Call)
+ *   <objective> manager    ──▶  /sets/<id>?call=1             (the objective page's one Call)
+ *                               /milestones/<id>?tab=chat&call=1  (a social campaign's chat)
  *
- *   console sidebar     sidebarObjectives(GET /api/scorecards)      ──▶  same list  ──▶  /sets/<id>?call=1
- *   social sidebar      useCampaignHome() (objectives whose `apps`   ──▶  same list  ──▶  /sets/<id>?call=1
- *                       name the app; else its campaigns)                                 (/milestones/<id>?tab=chat&call=1)
- *   top bar phone       the Team desk partner                       ──▶  /chat?call=partner
- *
- * One tap opens that entry's own page with its call starting (the same call routes and call bar as its own Call button),
- * prepared on its own status and our proposal (server voice/prepared.ts). Shown only where calls can start.
- * scripts/sidebar_edge_check.mjs `--directory` fails on any difference between the two, in both apps.
+ * Every Call carries data-call-to (desk | objective); scripts/sidebar_edge_check.mjs --calls reads this page too and fails
+ * on any other kind, a second Team desk line or an objective missing.
  */
-export type DirectoryEntry = { key: string; title: string; who: string; about?: string; light?: string; href: string };
-
-/** the Team desk partner: the phone at the top of both apps, never a line of the directory. */
-export const TEAM_DESK_HREF = "/chat?call=partner";
+export type DirectoryEntry = { key: string; title: string; who: string; about?: string; light?: string; href: string; to: Exclude<CallKind, "other"> };
 
 const withCall = (href: string) => `${href}${href.includes("?") ? "&" : "?"}call=1`;
-const managerOf = (name: string) => `${shortName(name)} manager`;
 
-/** one directory line per sidebar entry, in the sidebar's order, opening the page the sidebar entry opens. */
+/** the first line: the Team desk manager, in the app he is in (a relative link: it never opens the other app). */
+export const DESK_ENTRY: DirectoryEntry = { key: "team-desk", title: TEAM_DESK_MANAGER, who: TEAM_DESK_MANAGER, about: "All your objectives, your words to the Team desk", href: "/chat?call=1", to: "desk" };
+
+/** one line per sidebar entry, in the sidebar's order, opening the page the sidebar entry opens with its call starting. */
 export function sidebarEntries(nodes: ScorecardNode[], hrefOf: (id: string) => string): DirectoryEntry[] {
   return nodes.map((n) => ({
     key: n.id,
     title: fullName(n.name),
-    who: managerOf(n.name),
+    who: `${shortName(n.name)} manager`,
     about: n.total ? `${n.greens} of ${n.total} key results green` : "No key results yet",
     ...(n.state ? { light: n.state } : {}),
     href: withCall(hrefOf(n.id)),
+    to: "objective" as const,
   }));
 }
 
-/** the console skin's directory: the console skin's sidebar list (sidebarObjectives), every entry it shows. */
+/** the console skin's lines: the Team desk manager, then its sidebar list (sidebarObjectives), every entry it shows. */
 export function objectiveEntries(nodes: ScorecardNode[] | undefined): DirectoryEntry[] {
-  return sidebarEntries(sidebarObjectives(nodes), scorecardHref);
+  return [DESK_ENTRY, ...sidebarEntries(sidebarObjectives(nodes), scorecardHref)];
 }
 
 /** the social skin's sidebar link for one of its entries: its objective page, or a campaign's chat tab. */
@@ -59,70 +54,59 @@ export const socialHref = (configured: boolean) => (id: string) => (configured ?
 
 const DOT: Record<string, string> = { green: "bg-emerald-600", amber: "bg-amber-500", red: "bg-red-600" };
 
-export function DirectoryList({ entries, onPick }: { entries: DirectoryEntry[]; onPick?: () => void }) {
+export function DirectoryList({ entries, canCall }: { entries: DirectoryEntry[]; canCall: boolean }) {
   return (
     <ol className="grid gap-1.5" data-testid="directory-list">
       {entries.map((e) => (
-        <li key={e.key} className="flex min-w-0 items-center gap-3 rounded-lg border bg-card px-3 py-2" data-testid="directory-entry" data-set={e.key}>
+        <li key={e.key} className="flex min-w-0 items-center gap-3 rounded-lg border bg-card px-3 py-2.5" data-testid="directory-entry" data-set={e.key} data-to={e.to}>
           <span className="grid min-w-0 flex-1 gap-0.5">
             <span className="flex min-w-0 items-center gap-1.5 text-sm font-medium leading-snug text-foreground [overflow-wrap:anywhere]" data-testid="directory-title">
               {e.light && <span aria-hidden className={cn("inline-block size-2 shrink-0 rounded-full", DOT[e.light] ?? "bg-muted-foreground/40")} />}
               {e.title}
             </span>
             <span className="text-xs leading-snug text-muted-foreground [overflow-wrap:anywhere]" data-testid="directory-who">
-              {e.who}
-              {e.about ? ` · ${e.about}` : ""}
+              {e.to === "objective" ? `${e.who} · ` : ""}
+              {e.about}
             </span>
           </span>
-          <Button asChild size="sm" className="h-11 shrink-0 gap-1.5 rounded-full bg-emerald-600 px-4 text-white hover:bg-emerald-700" data-testid="directory-call">
-            <Link to={e.href} onClick={onPick} aria-label={`Call the ${e.who}`}>
-              <Phone className="h-4 w-4" /> Call
-            </Link>
-          </Button>
+          {canCall && (
+            <Button asChild size="sm" className="h-11 shrink-0 gap-1.5 rounded-full bg-emerald-600 px-4 text-white hover:bg-emerald-700" data-testid="directory-call">
+              <Link to={e.href} aria-label={`Call the ${e.who}`} data-call-to={e.to}>
+                <Phone className="h-4 w-4" /> Call
+              </Link>
+            </Button>
+          )}
         </li>
       ))}
     </ol>
   );
 }
 
-/**
- * the phone at the top (the owner, 28 Nov, ^e-ce8227: "You need a phone button at the objective level. You need a phone
- * button at the overall level. One opens up with the context of the team desk"): one tap calls his Team desk partner, in
- * the app he is in (a relative link: it never opens the other app, 28 Nov). Each objective's page has its own Call.
- */
-export function TopCall() {
-  return (
-    <Button asChild variant="ghost" size="icon" className="shrink-0 text-emerald-700 dark:text-emerald-400" data-testid="topbar-call">
-      <Link to={TEAM_DESK_HREF} aria-label={`Call your ${TEAM_DESK_PARTNER}`} title={`Call your ${TEAM_DESK_PARTNER}`}>
-        <Phone className="h-5 w-5" />
-      </Link>
-    </Button>
-  );
-}
-
-/** the sheet's words and its lines. */
-export function DirectoryBody({ entries, onPick }: { entries: DirectoryEntry[]; onPick?: () => void }) {
+export function DirectoryBody({ entries, canCall }: { entries: DirectoryEntry[]; canCall: boolean }) {
+  const objectives = entries.filter((e) => e.to === "objective").length;
   return (
     <>
-      <p className="text-xs text-muted-foreground" data-testid="directory-count">
-        {entries.length} {entries.length === 1 ? "call" : "calls"}, one for each objective in your sidebar. The phone at the top calls your {TEAM_DESK_PARTNER}.
+      <p className="text-sm text-muted-foreground" data-testid="directory-count">
+        {canCall
+          ? `Two kinds of people to call: your ${TEAM_DESK_MANAGER}, and the manager of each of your ${objectives} ${objectives === 1 ? "objective" : "objectives"}.`
+          : "Calls are not switched on in this workspace."}
       </p>
-      <DirectoryList entries={entries} onPick={onPick} />
+      <DirectoryList entries={entries} canCall={canCall} />
     </>
   );
 }
 
-function TeamDirectory({ onPick }: { onPick?: () => void }) {
+function TeamDirectory({ canCall }: { canCall: boolean }) {
   const sets = useGoalSets();
-  return <DirectoryBody entries={objectiveEntries(sets.data?.nodes)} onPick={onPick} />;
+  if (!sets.data && !sets.error) return <p className="text-sm text-muted-foreground">Reading your objectives…</p>;
+  return <DirectoryBody entries={objectiveEntries(sets.data?.nodes)} canCall={canCall} />;
 }
 
 // the social skin's lines come with the social sidebar's own script (components/campaignHome SocialDirectory)
 const SocialDirectory = keptPart(loadCampaignHome, "SocialDirectory");
 
-/** the button at the top left and its sheet, and the phone beside it (both only where calls can start, both apps). */
-export function PhoneDirectory() {
-  const [open, setOpen] = useState(false);
+/** whether calls can start here (the Team desk manager's state): no Call button where they cannot. */
+function useCanCall(): boolean {
   const [can, setCan] = useState(false);
   useEffect(() => {
     let live = true;
@@ -134,22 +118,17 @@ export function PhoneDirectory() {
       live = false;
     };
   }, []);
+  return can;
+}
+
+/** the page: /directory, in the menu of both apps. */
+export function PhoneDirectoryPage() {
   const social = !!useSkin().campaigns;
-  if (!can) return null;
+  const canCall = useCanCall();
   return (
-    <>
-      <Button variant="ghost" size="icon" className="shrink-0" aria-label="Phone directory: everyone you can call" title="Phone directory" onClick={() => setOpen(true)} data-testid="topbar-directory">
-        <BookUser className="h-5 w-5" />
-      </Button>
-      <TopCall />
-      <Sheet open={open} onOpenChange={setOpen}>
-        <SheetContent className="flex w-[26rem] max-w-[100vw] flex-col gap-3 overflow-y-auto px-3 pt-[calc(env(safe-area-inset-top)+1rem)]" data-testid="directory-sheet" aria-describedby={undefined}>
-          <div className="grid gap-0.5 pr-8">
-            <SheetTitle className="text-base font-semibold">Phone directory</SheetTitle>
-          </div>
-          {open && (social ? <SocialDirectory onPick={() => setOpen(false)} /> : <TeamDirectory onPick={() => setOpen(false)} />)}
-        </SheetContent>
-      </Sheet>
-    </>
+    <div className="mx-auto grid w-full min-w-0 max-w-2xl gap-3" data-testid="directory-page">
+      <h1 className="text-xl font-semibold tracking-tight">Phone directory</h1>
+      {social ? <SocialDirectory canCall={canCall} /> : <TeamDirectory canCall={canCall} />}
+    </div>
   );
 }

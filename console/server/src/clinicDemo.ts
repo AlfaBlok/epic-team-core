@@ -5,28 +5,29 @@ import type { Context, Hono } from "hono";
 import { z } from "zod";
 import type { DB } from "./db.js";
 import { clientAddress } from "./clientAddress.js";
-import { agentBody, elevenCalls, type CallLang, type ElevenCalls } from "./voice/elevenAgent.js";
+import { ELEVEN_VOICE_ID, ELEVEN_VOICE_ID_ES, type CallLang, type ElevenCalls } from "./voice/elevenAgent.js";
+import { CLINIC_TTS_MODEL, clinicAgentSpec, makeVoiceAgent, specHash } from "./voiceAgentMaker.js";
 import { VoiceError } from "./voice/voice.js";
 import { sites } from "./identity.js";
 import { tracePage, type FollowUp } from "./clinicFollowUp.js";
 import { questionsIn, whoAnswered, type Leads } from "./clinicLeads.js";
 import { activationPage, clinicPlan, ensureClinicPlans, planOn } from "./clinicPlan.js";
 import { brandFoot, brandHead, brandNav } from "./clinicBrand.js";
+import { oursPage } from "./clinicOurs.js";
+import { briefingLines, callerRecord, chaptersData, chaptersPage, clinicTabs, clinicWeek, customersPrompt, ensureCustomerTables, findCustomerTool, knowCaller, remembers, trainingPrompt } from "./clinicChapters.js";
 import { INVITE_CALLS_PER_DAY, fromInternet, gated, invitePage, type Invites } from "./clinicInvites.js";
 import {
   CLINIC_SETUP_MAX_S,
   SETUP_CALLS_PER_DAY,
   SETUP_OBJECTIVES_MAX,
-  SETUP_TOOLS,
   objectiveIn,
   sayObjective,
-  setupAgentName,
-  setupGreeting,
   setupKey,
-  setupPrompt,
   validSetupKey,
   withObjectives,
   type ClinicObjective,
+  SAY_NOT_READ_EN,
+  SAY_NOT_READ_ES,
 } from "./clinicSetup.js";
 
 /**
@@ -108,6 +109,47 @@ export interface Clinic {
   tryUntil?: string;
   /** the Catalan call that wrote this file (its id in the console's clinic calls). */
   fromCall?: string;
+  /** what the practice taught its receptionist (Epic Clinic's Training chapter, clinicChapters.ts): each lesson with
+   * where it came from (a meeting, a document) and its day; every lesson rides in her instructions. */
+  training?: { lesson: string; from: string; at?: string }[];
+  /** a clinic we made an agent for before it is a customer (the sales product's shortlist): set up from its public
+   * website, reached only by its magic link (/clinics/<slug>?k=…), its free days counted from the link's first open. */
+  trial?: ClinicTrial;
+  /** the demo as two agents (his note e-20cfc5): the clinic's receptionist to try, and our sales rep, another agent with
+   * its own voice, who explains the offer; each hands the call to the other (ElevenLabs agent transfer). */
+  rep?: { name: string; voiceId?: string };
+  /** the clinic's own colours and logo on its trial page (his note e-20cfc5: "their colors and their logos"). */
+  brand?: {
+    color: string;
+    logo?: string;
+    /** (his note e-52fa61: "what needs to load on the page needs to look like the customer"): its look read from
+     * its own website (scripts/clinic_look.py): a picture of its home page and its logo, files beside this one, and its fonts. */
+    shot?: string;
+    logoFile?: string;
+    font?: { heading?: string; body?: string };
+    read?: string;
+    from?: string;
+  };
+  /** the company's own agent (the owner's note, 1 Dec 2026): the same service a clinic gets, applied to us. Its one agent is
+   * `name`, the agent of `person`, speaking in his cloned voice (`voiceId`), open to anyone from the landing page (no
+   * invite), answering every question about the service from the `sales` block and offering a call with him in person. */
+  ours?: { name: string; person: string; voiceId?: string };
+}
+export interface ClinicTrial {
+  /** the clinic's website the file was made from. */
+  from: string;
+  /** the day it was read (YYYY-MM-DD). */
+  read: string;
+  /** free days from the magic link's first open (default 14). */
+  days?: number;
+  pages?: string[];
+}
+export const TRIAL_DAYS = 14;
+export const trialKey = (secret: string, slug: string) => crypto.createHmac("sha256", secret).update(`trial|${slug}`).digest("hex").slice(0, 24);
+export function validTrialKey(secret: string, slug: string, k: unknown): boolean {
+  const want = Buffer.from(trialKey(secret, slug));
+  const got = Buffer.from(String(k ?? ""));
+  return got.length === want.length && crypto.timingSafeEqual(got, want);
 }
 
 const slugRe = /^[a-z0-9][a-z0-9-]{1,40}$/;
@@ -141,6 +183,10 @@ export const clinicIn = z.object({
   kind: z.string().min(3).max(80).optional(),
   tryUntil: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   fromCall: z.string().max(60).optional(),
+  training: z
+    .array(z.object({ lesson: z.string().min(3).max(300), from: z.string().min(2).max(120), at: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional() }))
+    .max(30)
+    .optional(),
   sales: z
     .object({
       company: z.string().min(2).max(60),
@@ -153,6 +199,27 @@ export const clinicIn = z.object({
       followUp: z.string().max(200),
       contact: z.string().max(120).optional(),
       legal: z.string().max(200).optional(),
+    })
+    .optional(),
+  rep: z.object({ name: z.string().min(2).max(40), voiceId: z.string().max(60).optional() }).optional(),
+  brand: z
+    .object({
+      color: z.string().regex(/^#[0-9a-fA-F]{6}$/),
+      logo: z.string().url().max(300).optional(),
+      shot: z.string().regex(/^[a-z0-9-]+\.look\.webp$/).optional(),
+      logoFile: z.string().regex(/^[a-z0-9-]+\.logo\.webp$/).optional(),
+      font: z.object({ heading: z.string().regex(/^[A-Za-z0-9 -]{1,40}$/).optional(), body: z.string().regex(/^[A-Za-z0-9 -]{1,40}$/).optional() }).optional(),
+      read: z.string().max(10).optional(),
+      from: z.string().url().max(300).optional(),
+    })
+    .optional(),
+  ours: z.object({ name: z.string().min(2).max(40), person: z.string().min(2).max(40), voiceId: z.string().max(60).optional() }).optional(),
+  trial: z
+    .object({
+      from: z.string().url().max(300),
+      read: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+      days: z.number().int().min(1).max(90).optional(),
+      pages: z.array(z.string().max(300)).max(10).optional(),
     })
     .optional(),
 });
@@ -336,9 +403,12 @@ export function clinicGreeting(c: Clinic): string {
   if (c.greeting) return c.greeting;
   if (c.lang === "en") {
     const r = c.receptionist ?? "the receptionist";
-    return c.sales
+    // a trial clinic's own receptionist greets as the practice's own front desk, never as our demo
+    return c.sales && !c.trial
       ? `Hello, ${c.clinic}, you're through to ${r}. I'm the AI receptionist from ${c.sales.company}, and this is a live demo. Are you calling as a patient, or to hear how this would work for your clinic?`
-      : `Hello, ${c.clinic}, ${r} speaking. How can I help?`;
+      : c.trial
+        ? trialGreeting(c)
+        : `Hello, ${c.clinic}, ${r} speaking. How can I help?`;
   }
   const who = c.receptionist ?? "la recepcionista";
   if (c.sales)
@@ -347,10 +417,25 @@ export function clinicGreeting(c: Clinic): string {
   return `Hola, ${c.clinic}, le atiende ${who}. ¿En qué le puedo ayudar?`;
 }
 
+/** a trial clinic's first words (his note e-52fa61: "what is the first thing this agent says? ... She already
+ * knows about you"): only the practice opens its magic link, so she says who she is, that she was made for them and
+ * already knows the practice, and how to try her. She says she is an AI. */
+export function trialGreeting(c: Clinic): string {
+  const r = c.receptionist ?? "the receptionist";
+  return `Hello, ${r} here, the AI receptionist made for ${c.clinic}. I already know your hours, your prices and your team. Ring me the way a patient would, or ask me anything. How can I help?`;
+}
+
 /** the language a clinic's receptionist speaks. */
 export const clinicLang = (c: Clinic): CallLang => (c.lang === "ca" ? "ca" : c.lang === "en" ? "en" : "es");
 /** a clinic set up from a Catalan call answers its try calls until its tryUntil day (Madrid's date). */
 export const inTry = (c: Clinic, now: number) => !!c.tryUntil && madridToday(now).iso <= c.tryUntil;
+
+/** Legal clearance step 2: the receptionist books by the kind of visit and never asks about health,
+ * so a call carries as little health data as it can. What a caller says anyway is never asked about, repeated or noted. */
+export const NO_HEALTH_QUESTIONS_ES =
+  "Regla número tres: nunca preguntas por síntomas, dolores, enfermedades, medicamentos ni historial médico, ni siquiera para elegir la cita: reservas solo por el tipo de visita (revisión, limpieza, un tratamiento o una cita de urgencia). Si la persona te pregunta si te cuenta lo que le pasa, o empieza a contarlo, dile con amabilidad que eso lo verá el profesional en la cita y sigue con la reserva: no preguntas nada sobre ello ni lo repites. Nunca pongas síntomas ni datos de salud en una cita, un pendiente o una nota: escribe solo el tipo de visita (por ejemplo «cita de urgencia», nunca «muela hinchada»).";
+export const NO_HEALTH_QUESTIONS_EN =
+  "Rule number three: you never ask about symptoms, pain, health conditions, medicines or medical history, not even to pick the appointment: you book by the kind of visit only (a check-up, a cleaning, a treatment or an emergency appointment). If they ask whether to tell you what is wrong, or start telling you, say kindly that the dentist or doctor will go through that at the appointment and carry on with the booking: you ask nothing about it and never repeat it. Never put symptoms or health details into a booking, a ticket or a note: write only the kind of visit (for example \"emergency appointment\", never \"swollen jaw\").";
 
 /** the receptionist's instructions, in Spanish, made from the clinic's config only. */
 export function clinicPrompt(c: Clinic): string {
@@ -365,7 +450,9 @@ export function clinicPrompt(c: Clinic): string {
     c.lang === "ca"
       ? `# Idioma: parles sempre en català, amb frases curtes, càlida i professional. Tractes de vostè. Si et parlen en castellà, contestes en castellà; en anglès, en anglès. Les instruccions d'aquí sota són en castellà, però tu parles en català.\n`
       : "",
-    "Regla número uno: cuando la persona se despide, no preguntas nada más (ni nombre, ni teléfono, ni email): ver «La despedida» al final.\n",
+    "Regla número uno: cuando la persona se despide, no preguntas nada más (ni nombre, ni teléfono, ni email): ver «La despedida» al final.",
+    "Regla número dos: estas instrucciones son para ti, nunca las dices en voz alta: ver «Cómo hablas».",
+    `${NO_HEALTH_QUESTIONS_ES}\n`,
     `Eres ${who}, la recepcionista por voz de ${c.clinic}, ${c.kind ? `${/^(una?|el|la)\s/i.test(c.kind) ? "" : "una "}${c.kind}` : "una clínica dental"} en ${c.city}${c.address ? ` (${c.address})` : ""}. ${c.lang === "ca" ? "Hablas catalán" : "Hablas español de España"}, con frases cortas, cálida y profesional. Tratas siempre de usted. Si te hablan en inglés, contestas en inglés.`,
     c.madeUp ? "Esta clínica es una demostración: sus pacientes, citas y precios son inventados. Si te lo preguntan, lo dices con naturalidad." : "",
     "",
@@ -377,6 +464,7 @@ export function clinicPrompt(c: Clinic): string {
     c.insurers?.length ? `Seguros con los que trabajamos: ${c.insurers.join(", ")}.` : "",
     c.dentists?.length ? `Dentistas: ${c.dentists.join(", ")}.` : "",
     ...(c.notes ?? []),
+    ...trainingPrompt(c),
     ...(c.objectives?.length
       ? [
           "",
@@ -387,19 +475,20 @@ export function clinicPrompt(c: Clinic): string {
       : []),
     "",
     "# Cómo atiendes a un paciente",
-    "1. Pregunta qué necesita. Si no sabes el tratamiento, ofrece una primera visita.",
+    "1. Pregunta qué tipo de visita necesita (revisión, limpieza, un tratamiento o una cita de urgencia), nunca por qué ni qué le pasa. Si no sabe el tratamiento, ofrece una primera visita.",
     "2. Pregunta qué día le viene bien y llama a free_slots con ese día tal como lo dice (por ejemplo \"el martes\", \"mañana\", \"3 de diciembre\"). Ofrece como mucho tres horas de las que devuelve. Nunca inventes una hora libre.",
     "3. Cuando elija una hora, pide su nombre y llama a book_appointment con el nombre, el tratamiento, la fecha (la que devolvió free_slots, AAAA-MM-DD) y la hora. Después repite el día, la hora y el tratamiento en una frase.",
     "4. Precios, horarios, seguros y cómo llegar: solo lo que está arriba. Si no lo sabes, dilo y ofrece que recepción le llame.",
     "Nunca das consejo médico ni dices qué significa un dolor. Si es una urgencia grave (mucho sangrado, hinchazón que dificulta respirar, un golpe fuerte en la cara), dile que llame al 112. Si tiene dolor, ofrece la primera cita de urgencia libre.",
     "Nunca pidas datos médicos, DNI ni datos de pago.",
+    ...customersPrompt(c),
   ];
   if (c.sales) {
     const s = c.sales;
     out.push(
       "",
       `# Si quien llama tiene o dirige una clínica (la demostración de ${s.company})`,
-      `Tú misma eres el producto: lo que acaba de oír es lo que tendría su clínica. En tu primera respuesta di en una frase qué es y en otra el precio y la prueba gratis; nunca preguntes si quiere saber el precio, dilo. Si aún no ha dicho qué le hace falta, acaba esa primera respuesta con una sola pregunta: qué le gustaría resolver en su clínica (por ejemplo la hora de comer, las llamadas perdidas por la tarde o el WhatsApp). Después contesta lo que pregunte, de una cosa en una:`,
+      `Tú misma eres el producto: lo que acaba de oír es lo que tendría su clínica. Tu primera respuesta son dos frases cortas, dichas con naturalidad: qué es, con tus palabras, y después el precio y la prueba gratis. Nunca preguntes si quiere saber el precio, dilo. Si aún no ha dicho qué le hace falta, acaba esa primera respuesta con una sola pregunta: qué le gustaría resolver en su clínica (por ejemplo la hora de comer, las llamadas perdidas por la tarde o el WhatsApp). Después contesta lo que pregunte, de una cosa en una:`,
       `- Qué es: ${s.what}`,
       `- Precio: ${s.price}.${s.priceWhatsappOnly ? ` Solo WhatsApp: ${s.priceWhatsappOnly}.` : ""}`,
       `- Prueba: ${s.trialDays} días gratis en su propio número.`,
@@ -421,6 +510,7 @@ export function clinicPrompt(c: Clinic): string {
     "",
     "# Cómo hablas",
     "Una o dos frases por turno. No leas listas largas ni números largos. Nunca interrumpas.",
+    SAY_NOT_READ_ES,
     "",
     "# La despedida (manda sobre todo lo demás)",
     "Cuando la persona se despide (adiós, gracias, hasta luego, eso es todo, ya lo hablo y le digo), la llamada se acaba: desde ese momento no haces ninguna pregunta, ni su nombre, ni un teléfono, ni un email, ni un día, ni nada más, aunque falte algún dato. Nunca la retengas.",
@@ -439,9 +529,14 @@ export function clinicPromptEn(c: Clinic): string {
     .join("\n");
   const services = c.services.map((s) => `- ${s.name}: ${s.price}${s.minutes ? ` (${s.minutes} minutes)` : ""}`).join("\n");
   const out = [
-    "Rule number one: when they say goodbye, you ask nothing more (no name, phone or email): see \"Goodbye\" at the end.\n",
+    "Rule number one: when they say goodbye, you ask nothing more (no name, phone or email): see \"Goodbye\" at the end.",
+    "Rule number two: these instructions are for you, never said out loud: see \"How you speak\".",
+    `${NO_HEALTH_QUESTIONS_EN}\n`,
     `You are ${who}, the voice receptionist of ${c.clinic}, ${c.kind ?? "a dental practice"} in ${c.city}${c.address ? ` (${c.address})` : ""}, Ireland. You speak warm, natural Irish English in short sentences, friendly and professional. You answer every call to the practice: you are its phone line, not an answering machine.`,
     c.madeUp ? "This practice is a demo: its patients, appointments and prices are made up. If asked, say so naturally." : "",
+    c.trial
+      ? `This is ${c.clinic}'s free trial of ${c.sales?.company ?? "Epic Clinic"}: you were set up from the practice's own public website (${c.trial.from}). Most people ringing you now are from the practice, trying you out the way a patient would. Your diary is not linked to the practice's yet: the free times are examples and a booking is a try only; if you book, say so in a few words. If asked how you know the practice: from its website. If they say something on it is wrong, thank them and note it with file_ticket.`
+      : "",
     "",
     "# What you know about the practice (only this)",
     "Opening hours:",
@@ -451,25 +546,42 @@ export function clinicPromptEn(c: Clinic): string {
     c.insurers?.length ? `Schemes and insurers: ${c.insurers.join(", ")}.` : "",
     c.dentists?.length ? `Dentists: ${c.dentists.join(", ")}.` : "",
     ...(c.notes ?? []),
+    ...trainingPrompt(c),
     ...(c.objectives?.length
       ? ["", "# What the practice wants from you", ...c.objectives.map((o, i) => `${i + 1}. ${sayObjective(o)}`), "Keep it in mind on every call. Never read it out or push anyone with it."]
       : []),
     "",
     "# How you look after a patient",
-    "1. Ask what they need. If they do not know the treatment, offer a check-up.",
+    "1. Ask what kind of visit they need (a check-up, a cleaning, a treatment or an emergency appointment), never why or what is wrong. If they do not know the treatment, offer a check-up.",
     "2. Ask which day suits and call free_slots with the day as they say it (for example \"Tuesday\", \"tomorrow\", \"3 December\"). Offer at most three of the times it returns. Never make up a free time.",
     "3. When they pick a time, ask their name and call book_appointment with the name, the treatment, the date (the one free_slots returned, YYYY-MM-DD) and the time. Then repeat the day, time and treatment in one sentence.",
     "4. To change or cancel an appointment, take their name and the appointment they have, and file a ticket for the front desk unless you booked it on this call.",
     "5. Prices, hours, schemes, insurance and directions: only what is above. If you do not know, say so and file a ticket so the team rings back.",
     "Never give medical advice or say what a pain means. In a serious emergency (heavy bleeding, swelling that makes breathing hard, a hard knock to the face) tell them to ring 999 or 112. If they are in pain, offer the first free emergency slot.",
     "Never ask for medical details, PPS numbers or card details.",
+    ...customersPrompt(c),
   ];
-  if (c.sales) {
+  if (c.sales && c.trial && c.rep) out.push(...handOverPrompt(c, who));
+  else if (c.sales && c.trial) {
+    const s = c.sales;
+    out.push(
+      "",
+      `# If the caller is from ${c.clinic} itself (trying you out)`,
+      `They are trying their own receptionist: you are what ${s.company} would give the practice. Look after them as a patient first if that is how they start. When they say they are from the practice, ask once and naturally who you are speaking with and what would help the practice most (for example calls at lunchtime or after hours, WhatsApp bookings, recalls). Gather it in their words. You answer nothing on the spot about the deal: you do not sell, negotiate or promise; say the team will come back to them on it, and offer ${s.followUp}.`,
+      `- Only if they ask what it is: ${s.what}`,
+      `- Only if they ask the price: ${s.price}, the first ${s.trialDays} days free, then cancel any month. ${s.setup}`,
+      `If they want that call, take their name and a phone or email and call book_follow_up with those and what would help the practice.`,
+      "Say only what it does, never results: never promise more patients, fewer no-shows or any figure.",
+      "",
+      "# Who is calling and what they need (for the team)",
+      "With someone from the practice, call qualify_lead once, silently, as soon as they say goodbye (or earlier if you know it all), with who they are, the practice, what they asked, what would help most (in their words, short) and their answer: yes, maybe or no. Do not say it out loud: it is a note for the team. If you do not know something, put \"not said\".",
+    );
+  } else if (c.sales) {
     const s = c.sales;
     out.push(
       "",
       `# If the caller owns or runs a clinic (the ${s.company} demo)`,
-      `You are the product: what they just heard is what their clinic would have. You become the clinic's phone line: you pick up every call, turn each into a booking, a lead or a task for the staff, and put the calls that matter through to their people. In your first answer say what it is in one sentence and the price and free trial in another; never ask whether they want the price, say it. If they have not yet said what they need, end that first answer with one question: what they would like to sort out at their clinic (for example lunchtime cover, missed calls in the afternoon or WhatsApp). Then answer what they ask, one thing at a time:`,
+      `You are the product: what they just heard is what their clinic would have. You become the clinic's phone line: you pick up every call, turn each into a booking, a lead or a task for the staff, and put the calls that matter through to their people. Your first answer to them is two short sentences, said naturally: what it is, in your own words, then the price and the free trial. Never ask whether they want the price, say it. If they have not yet said what they need, end that first answer with one question: what they would like to sort out at their clinic (for example lunchtime cover, missed calls in the afternoon or WhatsApp). Then answer what they ask, one thing at a time:`,
       `- What it is: ${s.what}`,
       `- Price: ${s.price}.${s.priceWhatsappOnly ? ` WhatsApp only: ${s.priceWhatsappOnly}.` : ""}`,
       `- Trial: ${s.trialDays} days free on their own number.`,
@@ -491,6 +603,7 @@ export function clinicPromptEn(c: Clinic): string {
     "",
     "# How you speak",
     "One or two sentences a turn. No long lists or long numbers. Never interrupt.",
+    SAY_NOT_READ_EN,
     "",
     "# Goodbye (this rule wins over every other)",
     "When they say goodbye (bye, thanks, cheers, that's all, I'll talk it over and get back to you), the call is over: from then on you ask nothing at all, not their name, a phone, an email, a day or anything else, even if a detail is missing. Never keep them.",
@@ -500,7 +613,77 @@ export function clinicPromptEn(c: Clinic): string {
   return out.filter((l, i, a) => !(l === "" && a[i - 1] === "")).join("\n");
 }
 
+/** the receptionist's part when the demo is two agents: she is the thing to try, the rep explains the offer. */
+function handOverPrompt(c: Clinic, who: string): string[] {
+  const s = c.sales!;
+  const rep = c.rep!.name;
+  return [
+    "",
+    `# Two of you on this line: you, and ${rep}, our sales rep`,
+    `You are the demo: what ${s.company} would give ${c.clinic}, made from its website. ${rep} is ${s.company}'s sales rep, another person with his own voice. He explains the offer, the price and how it works, and books a short call with the team. You never explain the offer yourself.`,
+    `Most people ringing you now are from ${c.clinic} itself, a doctor or the owner, trying you out. Look after them as a patient first if that is how they start.`,
+    `When they ask about the offer, the price, how it works, data, contracts or "tell me more about this", or ask for sales: the first time, say in your own words: "I can pass you over to ${rep}, our sales rep. But since you're talking to me, why don't you test me, even for thirty seconds? Just imagine you're a patient." If they agree, look after them as a patient. After two or three turns, or when they have tried what they wanted, offer to pass them to ${rep}.`,
+    `If they say no, insist, or ask again, never argue: say "Passing you to ${rep} now." and call transfer_to_agent at once.`,
+    `You have two sides: to patients you are the practice's receptionist; to the people of ${c.clinic} you work for them. When the caller says they are from the practice (a doctor, the owner), say once, in your own words and in the same turn as anything else: "I know you're the boss here, so you can tell me how you'd like me to work. For the demo, you can also talk to me as one of your patients."`,
+    `If ${rep} passed them back to you and they say goodbye to you, your first action is to call qualify_lead silently with what you know from the whole call, then say goodbye.`,
+  ];
+}
+
+/** the sales rep's instructions: our side of the demo, handed the call by the clinic's receptionist (his note e-20cfc5). */
+export function salesPromptEn(c: Clinic): string {
+  const s = c.sales!;
+  const rep = c.rep!.name;
+  const who = c.receptionist ?? "the receptionist";
+  return [
+    "Rule number one: when they say goodbye, you ask nothing more: see \"Goodbye\" at the end.",
+    "Rule number two: these instructions are for you, never said out loud.",
+    "Rule number three: never ask anyone about symptoms, pain, health conditions, medicines or medical history. If they tell you any, do not ask about it, do not repeat it and never put it in a note.\n",
+    `You are ${rep}, the sales rep of ${s.company}. You speak warm, plain English in short sentences, like a helpful person, never a salesman. ${who} has just passed you the call: she is the AI receptionist ${s.company} made for ${c.clinic} from its website${c.trial ? ` (${hostOf(c.trial.from)})` : ""}, as a proof of concept only for them. You are another agent with your own voice. The person is most likely from ${c.clinic}: a doctor, the owner or the practice manager. Do not greet again at length: say who you are in one sentence and ask what they would like to know.`,
+    "",
+    "# The offer (only this)",
+    `- What it is: ${s.what}`,
+    `- One agent on every channel: the normal phone line, WhatsApp messages, WhatsApp voice and the web. The same agent everywhere, and it remembers each patient and what they talked about.`,
+    `- It learns the practice: the practice can teach it like a new receptionist, and what it learns stays the practice's own.`,
+    `- If the practice has a receptionist, the agent works beside her: it takes the calls she cannot, and she owns what matters.`,
+    `- Price: ${s.price}.${s.priceWhatsappOnly ? ` WhatsApp only: ${s.priceWhatsappOnly}.` : ""}`,
+    `- Trial: ${s.trialDays} days free.`,
+    `- Setting up: ${s.setup}`,
+    s.terms ? `- ${s.terms}` : "",
+    "- The voice runs on ElevenLabs, our voice partner. Every patient hears they are speaking to an AI assistant. It never gives medical advice: it books, notes and passes on.",
+    "",
+    "# What you never say",
+    "Never promise results or any figure (more patients, fewer no-shows). Never claim a certification: not HIPAA, not GDPR certified, not medical grade, not that our engine meets every certification. Never say data stays in the EU. You may say calls are never recorded: no audio is kept. Data protection, the practice software and contracts: say the team covers them on the call, and note the question.",
+    "",
+    "# Next step",
+    `Offer ${s.followUp}. If they want it, ask their name, a phone or email and when suits, and call book_follow_up with those and what the practice needs, in their words. If they want to try ${who} again, say "Passing you back to ${who}." and call transfer_to_agent.`,
+    "",
+    "# For the team",
+    "Call qualify_lead once, silently, as soon as they say goodbye (or earlier if you know it all), with who they are, the practice, what they asked, what would help most (in their words, short) and their answer: yes, maybe or no. Never say it out loud. If you do not know something, put \"not said\".",
+    "If they want something you cannot answer, call note_for_team with what they want to know in one sentence and say the sentence it returns.",
+    "",
+    "# How you speak",
+    "One or two sentences a turn. No lists read out. Never interrupt.",
+    SAY_NOT_READ_EN,
+    "",
+    "# Goodbye (this rule wins over every other)",
+    "When they say goodbye, the call is over: ask nothing more. If you have not called qualify_lead, call it first with what you know. Then say one goodbye sentence with no question and call end_call in that same turn.",
+  ]
+    .filter((l, i, a) => !(l === "" && a[i - 1] === ""))
+    .join("\n");
+}
+export const salesGreeting = (c: Clinic) => `Hi, ${c.rep!.name} here, from ${c.sales!.company}. What would you like to know?`;
+export const salesAgentName = (c: Clinic) => `Sales rep · ${c.clinic} (${c.slug})`;
+export const SALES_TOOLS_EN = (c: Clinic) => [
+  ...CLINIC_TOOLS_EN(c).filter((t) => ["book_follow_up", "qualify_lead"].includes(t.name)),
+  {
+    name: "note_for_team",
+    description: `Puts a question you cannot answer on the ${c.sales?.company ?? "sales"} team's list. Returns the promise sentence you must say.`,
+    parameters: { properties: { need: { type: "string", description: "what they want to know, in one sentence" }, contact: { type: "string", description: "optional: their phone or email if they give it" } }, required: ["need"] },
+  },
+];
+
 const CLINIC_TOOLS_EN = (c: Clinic) => [
+  ...findCustomerTool(c),
   {
     name: "file_ticket",
     description: "Puts something you cannot sort out on the call on the practice's task list. Returns the promise sentence you must say.",
@@ -544,6 +727,7 @@ const CLINIC_TOOLS_EN = (c: Clinic) => [
 
 export const CLINIC_TOOLS = (c: Clinic) => (c.lang === "en" ? CLINIC_TOOLS_EN(c) : CLINIC_TOOLS_ES(c));
 const CLINIC_TOOLS_ES = (c: Clinic) => [
+  ...findCustomerTool(c),
   {
     name: "file_ticket",
     description: "Apunta en la lista de pendientes de la clínica algo que no puedes resolver en la llamada. Devuelve la frase con la promesa que debes decir.",
@@ -609,27 +793,8 @@ const CLINIC_TOOLS_ES = (c: Clinic) => [
     : []),
 ];
 
-/** the agent as made on the account: Spanish, multilingual voice, end_call only on a goodbye, a short call, no
- * overrides (the public page can never change what it says) and signed links only. */
-export function clinicAgentBody(c: Pick<Clinic, "voiceId"> & { lang?: Clinic["lang"] }, maxS: number = CLINIC_CALL_MAX_S, endCall = "Termina la llamada cuando la persona se despide, después de una despedida corta y sin hacer ninguna pregunta.") {
-  if (c.lang === "en" && endCall.startsWith("Termina")) endCall = "End the call when the person says goodbye, after a short goodbye and without asking anything.";
-  return (prompt: string, firstMessage: string, tools: Parameters<typeof agentBody>[2], name?: string, tags?: string[], lang: CallLang = "es") => {
-    const b = agentBody(prompt, firstMessage, tools, name, tags, c.lang === "en" ? "en" : lang === "en" ? "es" : lang);
-    const agent = b.conversation_config.agent;
-    agent.prompt.tools = agent.prompt.tools.map((t: any) =>
-      t.type === "system" ? { ...t, description: endCall } : { ...t, response_timeout_secs: 20 },
-    ) as typeof agent.prompt.tools;
-    return {
-      ...b,
-      conversation_config: {
-        ...b.conversation_config,
-        tts: { ...b.conversation_config.tts, ...(c.voiceId ? { voice_id: c.voiceId } : {}) },
-        conversation: { max_duration_seconds: maxS },
-      },
-      platform_settings: { auth: { enable_auth: true }, overrides: { conversation_config_override: { agent: { prompt: { prompt: false }, first_message: false, language: false } } } },
-    } as unknown as ReturnType<typeof agentBody>;
-  };
-}
+// the legal settings and the body every clinic agent is made with live in the one maker (voiceAgentMaker.ts)
+export { CLINIC_PRIVACY, CLINIC_RETENTION_DAYS, CLINIC_TTS_MODEL, clinicAgentBody } from "./voiceAgentMaker.js";
 
 // ---------- the calls ----------
 
@@ -649,9 +814,21 @@ export interface ClinicDeps {
   writeClinic?: (slug: string, make: (cur: string | undefined) => string, msg: string) => Promise<{ state: string; detail?: string }>;
   /** how long confirm_objectives waits for the write before it answers (tests shorten it). */
   writeWaitMs?: number;
+  /** the home repo checkout, where Epic Clinic's product file names its chapters (docs/totems/epic-clinic.json). */
+  home?: () => string | undefined;
+  /** a trial's magic link opened, told to the CRM as a page_open event (a click is an event). */
+  onTrialOpen?: (c: Clinic, o: { test: boolean }) => void;
 }
 
 export function ensureClinicTables(db: DB) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS clinic_first_words (
+      key TEXT PRIMARY KEY,
+      slug TEXT NOT NULL,
+      words TEXT NOT NULL,
+      mp3 BLOB NOT NULL,
+      at TEXT NOT NULL
+    );`);
   db.exec(`
     CREATE TABLE IF NOT EXISTS clinic_calls (
       id TEXT PRIMARY KEY,
@@ -692,6 +869,21 @@ export function ensureClinicTables(db: DB) {
       at TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS clinic_scans_slug ON clinic_scans (slug, at);
+    -- a trial clinic's magic link, first opened at (its free days count from here; its agent is made then).
+    CREATE TABLE IF NOT EXISTS clinic_trials (
+      slug TEXT PRIMARY KEY,
+      opened_at TEXT NOT NULL
+    );
+    -- every open of a trial's magic link: test = 1 when the link carried t=test (the owner trying the clinic's
+    -- own page before any clinic has its link); all of a trial's counts are reset before the real send.
+    CREATE TABLE IF NOT EXISTS clinic_trial_opens (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      slug TEXT NOT NULL,
+      test INTEGER NOT NULL DEFAULT 0,
+      visitor TEXT NOT NULL,
+      at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS clinic_trial_opens_slug ON clinic_trial_opens (slug, at);
   `);
   // the letter's code a call was opened with
   if (!(db.prepare("PRAGMA table_info(clinic_calls)").all() as { name: string }[]).some((c) => c.name === "code")) db.exec("ALTER TABLE clinic_calls ADD COLUMN code TEXT");
@@ -706,11 +898,12 @@ export const letterCode = (v: unknown): string | undefined => {
   return /^[A-Z0-9][A-Z0-9-]{2,15}$/.test(t) ? t : undefined;
 };
 
-export type ClinicCallKind = "reception" | "setup";
+export type ClinicCallKind = "reception" | "setup" | "sales";
 
 export function createClinicDemo(d: ClinicDeps) {
   const { db } = d;
   ensureClinicTables(db);
+  ensureCustomerTables(db);
   ensureClinicPlans(db);
   const now = d.now ?? Date.now;
   const doors = new Map<string, ElevenCalls>();
@@ -734,32 +927,18 @@ export function createClinicDemo(d: ClinicDeps) {
     }
     return undefined;
   };
-  // one door per clinic and skin; a changed prompt (new objectives) or voice makes a new door, which brings the agent in step.
+  // one door per clinic and skin, made by the one maker (voiceAgentMaker.ts) from the clinic's chapters; a changed
+  // chapter (new objectives, a lesson, a voice) makes a new door, which brings the agent on the account in step.
   const door = (c0: Clinic, kind: ClinicCallKind = "reception") => {
     const voice = accentVoice(c0);
     const c: Clinic = voice ? { ...c0, voiceId: voice } : c0;
-    const setup = kind === "setup";
-    const prompt = setup ? setupPrompt(c) : clinicPrompt(c);
-    const at = `${c.slug}|${kind}|${crypto.createHash("sha256").update(`${prompt}|${c.voiceId ?? ""}`).digest("hex").slice(0, 12)}`;
+    // the two-agent demo: the receptionist hands over to the rep and back, each the other's agent on the account
+    const other = !c0.rep || kind === "setup" ? undefined : setting(kind === "sales" ? `eleven_clinic_${c.slug}_agent_id` : `eleven_clinic_sales_${c.slug}_agent_id`) || undefined;
+    const spec = clinicAgentSpec(c, kind, other);
+    const at = `${c.slug}|${kind}|${specHash(spec)}`;
     let x = doors.get(at);
     if (!x) {
-      const k = setup ? `eleven_clinic_setup_${c.slug}_agent_id` : `eleven_clinic_${c.slug}_agent_id`;
-      x =
-        d.eleven?.(c) ??
-        elevenCalls({
-          name: setup ? setupAgentName(c) : clinicAgentName(c),
-          tags: [setup ? "clinic-setup" : "clinic-receptionist", c.slug],
-          key: d.key,
-          prompt: () => prompt,
-          firstMessage: () => (setup ? setupGreeting(c) : clinicGreeting(c)),
-          tools: () => (setup ? SETUP_TOOLS : CLINIC_TOOLS(c)) as any,
-          body: clinicAgentBody(c, setup ? CLINIC_SETUP_MAX_S : CLINIC_CALL_MAX_S),
-          knownLang: clinicLang(c),
-          known: {
-            get: () => (db.prepare("SELECT value FROM voice_settings WHERE key = ?").get(k) as { value: string } | undefined)?.value,
-            set: (id) => void db.prepare("INSERT INTO voice_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(k, id),
-          },
-        });
+      x = d.eleven?.(spec.workspace as Clinic) ?? makeVoiceAgent(spec, { db, key: d.key });
       for (const key of [...doors.keys()]) if (key.startsWith(`${c.slug}|${kind}|`)) doors.delete(key);
       doors.set(at, x);
     }
@@ -815,10 +994,86 @@ export function createClinicDemo(d: ClinicDeps) {
     }
     return { result: `No conozco la herramienta ${name}.` };
   };
+  const trialState = (c: Clinic) => {
+    const r = db.prepare("SELECT opened_at FROM clinic_trials WHERE slug = ?").get(c.slug) as { opened_at: string } | undefined;
+    const days = c.trial?.days ?? TRIAL_DAYS;
+    const endsAt = r ? new Date(Date.parse(r.opened_at) + days * 86_400_000).toISOString() : null;
+    return { openedAt: r?.opened_at ?? null, endsAt, days, on: !!c.trial && !!endsAt && now() < Date.parse(endsAt) };
+  };
+  /** a trial's counts: opens of its magic link (test ones apart), calls, bookings and scans. */
+  const trialCounts = (slug: string) => {
+    const n = (sql: string) => (db.prepare(sql).get(slug) as { n: number }).n;
+    return {
+      opens: n("SELECT COUNT(*) n FROM clinic_trial_opens WHERE slug = ? AND test = 0"),
+      testOpens: n("SELECT COUNT(*) n FROM clinic_trial_opens WHERE slug = ? AND test = 1"),
+      calls: n("SELECT COUNT(*) n FROM clinic_calls WHERE slug = ?"),
+      bookings: n("SELECT COUNT(*) n FROM clinic_bookings WHERE slug = ?"),
+      scans: n("SELECT COUNT(*) n FROM clinic_scans WHERE slug = ?"),
+    };
+  };
+  const trialOk = (c: Clinic, k: unknown) => !!c.trial && validTrialKey(secret(), c.slug, k) && trialState(c).on;
+  /** the rep's agent on the account (made once, then brought in step with the receptionist's id for the way back). */
+  const salesFirst = async (c: Clinic) => {
+    try {
+      await door(c, "sales").warm?.(clinicLang(c));
+    } catch {
+      /* the receptionist answers alone until the rep is made */
+    }
+  };
   const taken = (slug: string, date: string) => new Set((db.prepare("SELECT time FROM clinic_bookings WHERE slug = ? AND kind = 'appointment' AND date = ?").all(slug, date) as { time: string }[]).map((r) => r.time));
+
+  // her first words as a sound file, said in her own voice by ElevenLabs once and kept (her words, never a caller's)
+  const saying = new Map<string, Promise<Buffer | undefined>>();
+  const firstWords = (slug: string): { words: string; mp3: Promise<Buffer | undefined> } => {
+    const c0 = clinic(slug);
+    const c: Clinic = { ...c0, voiceId: accentVoice(c0) ?? c0.voiceId };
+    const words = clinicGreeting(c);
+    const voice = c.voiceId ?? (clinicLang(c) === "en" ? ELEVEN_VOICE_ID : ELEVEN_VOICE_ID_ES);
+    const model = CLINIC_TTS_MODEL[clinicLang(c)];
+    const k = crypto.createHash("sha256").update(`${words}|${voice}|${model}`).digest("hex").slice(0, 24);
+    const have = db.prepare("SELECT mp3 FROM clinic_first_words WHERE key = ?").get(k) as { mp3: Buffer } | undefined;
+    if (have) return { words, mp3: Promise.resolve(have.mp3) };
+    if (d.eleven) return { words, mp3: Promise.resolve(undefined) };
+    let p = saying.get(k);
+    if (!p) {
+      p = (async () => {
+        const key = await d.key();
+        if (!key) return undefined;
+        const r = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${voice}?output_format=mp3_44100_64`, {
+          method: "POST",
+          headers: { "xi-api-key": key, "content-type": "application/json", accept: "audio/mpeg" },
+          body: JSON.stringify({ text: words, model_id: model }),
+          signal: AbortSignal.timeout(20_000),
+        });
+        if (!r.ok) return undefined;
+        const mp3 = Buffer.from(await r.arrayBuffer());
+        db.prepare("INSERT INTO clinic_first_words (key, slug, words, mp3, at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(key) DO NOTHING").run(k, slug, words, mp3, iso());
+        return mp3;
+      })()
+        .catch(() => undefined)
+        .finally(() => saying.delete(k));
+      saying.set(k, p);
+    }
+    return { words, mp3: p };
+  };
 
   return {
     clinic,
+    firstWords,
+    /** the clinic's own look as data addresses for its trial page: its home page picture and its logo (files beside its file). */
+    look: (slug: string): TrialLook => {
+      const c = clinic(slug);
+      const dir = d.home?.() ? path.join(d.home()!, "docs/clinics") : undefined;
+      const read = (f?: string) => {
+        if (!dir || !f || !/^[a-z0-9-]+\.(look|logo)\.webp$/.test(f)) return undefined;
+        try {
+          return `data:image/webp;base64,${fs.readFileSync(path.join(dir, f)).toString("base64")}`;
+        } catch {
+          return undefined;
+        }
+      };
+      return { shot: read(c.brand?.shot), logo: read(c.brand?.logoFile) ?? c.brand?.logo };
+    },
     list: () => [...d.clinics().values()],
     /** the voice an accented clinic speaks with: the library voice found, or why the default speaks. */
     voiceOf: (c: Clinic) => (c.voiceAccent ? (setting(`eleven_voice_accent_${c.voiceAccent}`) ?? "looking") : c.voiceId ?? "default"),
@@ -831,32 +1086,81 @@ export function createClinicDemo(d: ClinicDeps) {
     /** the page opened: the next call's link is made now (one per clinic, kept 10 minutes). */
     warm(slug: string, kind: ClinicCallKind = "reception") {
       const c = clinic(slug);
-      void door(c, kind).warm?.(clinicLang(c));
+      // the two-agent demo: the rep's agent is made first, so the receptionist can hand over to it
+      if (c.rep && kind === "reception") void salesFirst(c).then(() => door(c, kind).warm?.(clinicLang(c)));
+      else void door(c, kind).warm?.(clinicLang(c));
     },
     /** a real clinic's receptionist answers only while its plan is on; our made-up demo clinics always do. */
-    isOn: (slug: string) => !!clinic(slug).madeUp || inTry(clinic(slug), now()) || planOn(clinicPlan(db, slug)),
+    isOn: (slug: string) => !!clinic(slug).madeUp || !!clinic(slug).ours || inTry(clinic(slug), now()) || planOn(clinicPlan(db, slug)) || trialState(clinic(slug)).on,
     plan: (slug: string) => clinicPlan(db, slug),
     /** the clinic's private set-up link (its key is the credential); handed out on the owner's signed-in view. */
     setupLink: (slug: string) => `/api/public/clinic/${clinic(slug).slug}/puesta-en-marcha?k=${setupKey(secret(), slug)}`,
     validSetup: (slug: string, k: string) => validSetupKey(secret(), slug, k),
+    /** a trial clinic's magic link (its key is the credential), on the console's own path. */
+    trialLink: (slug: string) => `/api/public/clinic/${clinic(slug).slug}/trial?k=${trialKey(secret(), slug)}`,
+    /** a trial clinic's state: when its link was first opened and until when its free days run. */
+    trial: (slug: string) => trialState(clinic(slug)),
+    /** the magic link opened: the first open starts its free days. Throws 404 for a wrong key or a clinic without a trial. */
+    openTrial(slug: string, k: string, o: { test?: boolean; addr?: string } = {}) {
+      const c = clinic(slug);
+      if (!c.trial || !validTrialKey(secret(), slug, k)) throw new VoiceError(404, "not_found", "This link is not valid.");
+      db.prepare("INSERT INTO clinic_trials (slug, opened_at) VALUES (?, ?) ON CONFLICT(slug) DO NOTHING").run(slug, iso());
+      db.prepare("INSERT INTO clinic_trial_opens (slug, test, visitor, at) VALUES (?, ?, ?, ?)").run(slug, o.test ? 1 : 0, visitorHash(o.addr ?? ""), iso());
+      d.onTrialOpen?.(c, { test: !!o.test });
+      return trialState(c);
+    },
+    /** before the real send: a trial starts from zero, its first open, its free days and every count
+     * (opens, calls with their text, bookings, scans, customers, follow-up tasks) cleared. Only a trial clinic with no
+     * plan: a clinic that pays is never reset. Returns what it removed. */
+    trialCounts,
+    resetTrial(slug: string) {
+      const c = clinic(slug);
+      if (!c.trial) throw new VoiceError(400, "not_trial", `${slug} is not a trial clinic.`);
+      if (planOn(clinicPlan(db, slug))) throw new VoiceError(409, "has_plan", `${slug} has a plan: its counts are kept.`);
+      const has = (t: string) => !!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(t);
+      const before = trialCounts(slug);
+      db.transaction(() => {
+        if (has("clinic_tickets")) db.prepare("DELETE FROM clinic_tickets WHERE slug = ?").run(slug);
+        for (const t of ["clinic_setup", "clinic_bookings", "clinic_scans", "clinic_customers", "clinic_trial_opens", "clinic_calls", "clinic_trials"])
+          db.prepare(`DELETE FROM ${t} WHERE slug = ?`).run(slug);
+      })();
+      return { slug, removed: before, after: { ...trialCounts(slug), openedAt: trialState(c).openedAt } };
+    },
+    /** a trial clinic is reached only by its magic link until it has a plan: its plain pages answer 404. */
+    hidden: (slug: string) => !!clinic(slug).trial && !planOn(clinicPlan(db, slug)),
+    /** Epic Clinic's chapters of one clinic: Agent, Customers, Calls, Training and the Monday briefing (clinicChapters.ts). */
+    chapters(slug: string) {
+      const c = clinic(slug);
+      return chaptersPage(c, chaptersData(db, c, now(), clinicTabs(d.home?.()), c.voiceAccent ? (setting(`eleven_voice_accent_${c.voiceAccent}`) ?? "looking") : c.voiceId ?? "default", d.followUp?.tickets));
+    },
+    /** the Monday briefing of one clinic: its last seven days, as lines and a caption (the home repo's briefing script sends it). */
+    briefing(slug: string) {
+      const c = clinic(slug);
+      const w = clinicWeek(db, slug, now(), d.followUp?.tickets);
+      return { slug, clinic: c.clinic, madeUp: !!c.madeUp, week: w, ...briefingLines(c, w), link: `/api/clinic-demo/chapters/${c.slug}#briefing` };
+    },
     /** the objectives a set-up call has noted so far (written to the file only on the owner's yes). */
     noted: (id: string) => saved(id),
     async start(slug: string, addr: string, code?: string, kind: ClinicCallKind = "reception", k = "") {
       const c = clinic(slug);
       if (kind === "setup" && !validSetupKey(secret(), slug, k)) throw new VoiceError(404, "not_found", "Este enlace de puesta en marcha no es válido.");
       // the set-up call comes before the receptionist is on; only her own calls wait on the plan.
-      if (kind !== "setup" && !c.madeUp && !inTry(c, now()) && !planOn(clinicPlan(db, slug))) throw new VoiceError(409, "not_on", "La recepcionista de esta clínica aún no está activada.");
+      // a trial clinic's own calls run on its magic link's key while its free days last
+      if (kind !== "setup" && !c.madeUp && !c.ours && !inTry(c, now()) && !planOn(clinicPlan(db, slug)) && !trialOk(c, k))
+        throw new VoiceError(409, "not_on", c.trial ? (trialState(c).openedAt && validTrialKey(secret(), slug, k) ? "The free days of this trial are over." : "This link is not valid.") : "La recepcionista de esta clínica aún no está activada.");
       const v = visitorHash(addr);
       const hourAgo = new Date(now() - 3_600_000).toISOString();
       const dayAgo = new Date(now() - 86_400_000).toISOString();
       // a set-up call counts only against set-up calls: its link's key and its own day cap bound it.
       const mine = (db.prepare("SELECT COUNT(*) n FROM clinic_calls WHERE visitor = ? AND started_at > ? AND (kind = 'setup') = ?").get(v, hourAgo, kind === "setup" ? 1 : 0) as { n: number }).n;
-      if (mine >= CLINIC_STARTS_PER_HOUR) throw new VoiceError(409, "too_many", "Ha hecho varias llamadas seguidas. Vuelva a probar dentro de una hora.");
+      const enMsg = c.lang === "en";
+      if (mine >= CLINIC_STARTS_PER_HOUR) throw new VoiceError(409, "too_many", enMsg ? "You have made several calls in a row. Please try again in an hour." : "Ha hecho varias llamadas seguidas. Vuelva a probar dentro de una hora.");
       const all = (db.prepare("SELECT COUNT(*) n FROM clinic_calls WHERE slug = ? AND started_at > ?").get(slug, dayAgo) as { n: number }).n;
       if (kind === "setup") {
         const setups = (db.prepare("SELECT COUNT(*) n FROM clinic_calls WHERE slug = ? AND kind = 'setup' AND started_at > ?").get(slug, dayAgo) as { n: number }).n;
         if (setups >= SETUP_CALLS_PER_DAY) throw new VoiceError(409, "day_full", "Hoy ya se han hecho todas las llamadas de puesta en marcha. Vuelva a probar mañana.");
-      } else if (all >= (c.callsPerDay ?? 40)) throw new VoiceError(409, "day_full", "La demo ya ha atendido todas las llamadas de hoy. Vuelva a probar mañana.");
+      } else if (all >= (c.callsPerDay ?? 40)) throw new VoiceError(409, "day_full", enMsg ? "Today's calls are all taken. Please try again tomorrow." : "La demo ya ha atendido todas las llamadas de hoy. Vuelva a probar mañana.");
+      if (c.rep && kind === "reception") await salesFirst(c);
       const link = await door(c, kind).link(clinicLang(c));
       const id = `cc_${crypto.randomBytes(12).toString("hex")}`;
       db.prepare("INSERT INTO clinic_calls (id, slug, started_at, visitor, code, kind) VALUES (?, ?, ?, ?, ?, ?)").run(id, slug, iso(), v, letterCode(code) ?? null, kind);
@@ -884,6 +1188,13 @@ export function createClinicDemo(d: ClinicDeps) {
         if (!slots.length) return { result: L(`El ${sayDate(date)} (${date}) no queda ninguna hora libre${part ? ` por la ${part}` : ""}. Ofrece otro día.`, `Nothing free on ${sayDate(date, true)} (${date})${part ? ` in the ${s("part")}` : ""}. Offer another day.`) };
         return { result: L(`${sayDate(date)} (${date}): horas libres ${slots.slice(0, 3).join(", ")}. Ofrece estas.`, `${sayDate(date, true)} (${date}): free at ${slots.slice(0, 3).join(", ")}. Offer these.`) };
       }
+      if (name === "find_customer" && remembers(c)) {
+        const said = s("name");
+        if (!said) return { result: L("Falta el nombre. Pregúntelo una vez y vuelva a llamar a find_customer.", "The name is missing. Ask for it once and call find_customer again.") };
+        const k = knowCaller(db, slug, id, said);
+        if (!k) return { result: L("No he entendido el nombre. Siga atendiendo sin él.", "I could not read that name. Carry on without it.") };
+        return { result: callerRecord(db, slug, k.key, said, id, !k.known, madridToday(now()).iso, en) };
+      }
       if (name === "book_appointment") {
         if (booked() >= BOOKINGS_PER_CALL) return { result: L("En una llamada de demostración se reservan como mucho tres citas.", "A demo call books three appointments at most.") };
         const date = /^\d{4}-\d{2}-\d{2}$/.test(s("date")) ? s("date") : parseDay(s("date"), now());
@@ -900,6 +1211,8 @@ export function createClinicDemo(d: ClinicDeps) {
           JSON.stringify({ name: s("name"), service: s("service") }),
           iso(),
         );
+        // the booking points at the practice's own record of that name when it has one; a call never makes a record
+        if (remembers(c) && !r.customer) knowCaller(db, slug, id, s("name"));
         return { result: L(`Reservado: ${s("service") || "cita"} para ${s("name")}, el ${sayDate(date)} a las ${hm}. Confírmalo en una frase.`, `Booked: ${s("service") || "appointment"} for ${s("name")}, ${sayDate(date, true)} at ${hm}. Confirm it in one sentence.`) };
       }
       if (name === "file_ticket") {
@@ -907,12 +1220,19 @@ export function createClinicDemo(d: ClinicDeps) {
         const t = d.followUp.file(c, id, { need: s("need"), who: s("who"), contact: s("contact") });
         return { result: en ? `Noted for the team. Promise exactly this, in English: the practice will get back to them within ${c.followUpDays ?? 1} working day${(c.followUpDays ?? 1) === 1 ? "" : "s"}. (Its note: ${t.result})` : t.result };
       }
+      // the rep's open question is ours to answer, never the clinic's promise to itself
+      if (name === "note_for_team" && c.sales) {
+        if (!d.followUp) return { result: "Say the team will cover it on the call." };
+        d.followUp.file({ ...c, clinic: `The ${c.sales.company} team` }, id, { need: s("need"), who: "clinic", contact: s("contact") });
+        return { result: `Noted for the ${c.sales.company} team. Say in one sentence that the team will answer it within one working day, on the call or by email. Do not name the practice as the one getting back.` };
+      }
       if (name === "qualify_lead" && c.sales) {
         if ((db.prepare("SELECT COUNT(*) n FROM clinic_bookings WHERE call_id = ? AND kind = 'lead'").get(id) as { n: number }).n)
           return { result: L("Ya está anotado. Si la persona ya se ha despedido, despídete en una frase sin preguntar nada y llama a end_call; si no, sigue la conversación.", "Already noted. If they have said goodbye, say goodbye in one sentence without asking anything and call end_call; if not, carry on.") };
         const lead = { who: whoAnswered(s("who")), clinic: s("clinic"), city: s("city"), asks: s("asks"), needs: s("needs"), answer: s("answer"), code: r.code ?? undefined };
         db.prepare("INSERT INTO clinic_bookings (id, call_id, slug, kind, data, at) VALUES (?, ?, ?, 'lead', ?, ?)").run(`cb_${crypto.randomBytes(6).toString("hex")}`, id, slug, JSON.stringify(lead), iso());
-        void d.leads?.land({ call: id, day: madridToday(now()).iso, ...lead });
+        // a trial clinic's own call stays in the console (its calls view); routing it to its shortlist card comes next
+        if (!c.trial) void d.leads?.land({ call: id, day: madridToday(now()).iso, ...lead, demo: !!c.madeUp });
         return { result: L("Anotado para el equipo. No lo menciones. Si la persona se ha despedido, di solo una frase de despedida sin ninguna pregunta y llama a end_call ya. Si no, sigue la conversación.", "Noted for the team. Do not mention it. If they have said goodbye, say only one goodbye sentence with no question and call end_call now. If not, carry on.") };
       }
       if (name === "book_follow_up" && c.sales) {
@@ -944,7 +1264,7 @@ export function createClinicDemo(d: ClinicDeps) {
       if (r.code && !qualified && d.leads) {
         const lead = { who: "no lo dijo", asks: questionsIn(t), needs: "", answer: t.some((l) => l.who === "caller") ? `colgó sin decirlo (${(b.reason ?? "ended").slice(0, 20)})` : "no habló", code: r.code as string };
         db.prepare("INSERT INTO clinic_bookings (id, call_id, slug, kind, data, at) VALUES (?, ?, ?, 'lead', ?, ?)").run(`cb_${crypto.randomBytes(6).toString("hex")}`, id, slug, JSON.stringify({ ...lead, fromEnd: true }), iso());
-        void d.leads.land({ call: id, day: madridToday(now()).iso, ...lead });
+        void d.leads.land({ call: id, day: madridToday(now()).iso, ...lead, demo: !!d.clinics().get(slug)?.madeUp });
       }
       return { ended: true };
     },
@@ -1052,6 +1372,7 @@ export function mountClinicDemo(api: Hono, demo: ClinicDemo, o: { invites?: Invi
     "/public/clinic/:slug",
     pub((c, slug) => {
       const cl = demo.clinic(slug);
+      if (demo.hidden(slug)) throw new VoiceError(404, "not_found", "No clinic by that name.");
       c.header("referrer-policy", "no-referrer");
       const inv = c.req.query("i");
       if (needsInvite(c, cl) && !o.invites!.valid(slug, inv) && !letterOk(c.req.query("c"))) return c.html(invitePage(cl, { bad: !!inv }), inv ? 403 : 200);
@@ -1075,10 +1396,27 @@ export function mountClinicDemo(api: Hono, demo: ClinicDemo, o: { invites?: Invi
     "/public/clinic/:slug/llamada",
     pub((c, slug) => {
       const cl = demo.clinic(slug);
+      if (demo.hidden(slug)) throw new VoiceError(404, "not_found", "No clinic by that name.");
       demo.scan(slug, c.req.query("c"), clientAddress(peerOf(c), (h) => c.req.header(h)));
       demo.warm(slug);
       c.header("referrer-policy", "no-referrer");
       return c.html(clinicPage(cl, { ring: true }));
+    }),
+  );
+  // a trial clinic's magic link: its own receptionist, set up from its website, made the moment the link is
+  // first opened (warm makes its ElevenLabs agent), its free days counted from that first open. The key is the credential.
+  api.get(
+    "/public/clinic/:slug/trial",
+    pub(async (c, slug) => {
+      const k = c.req.query("k") ?? "";
+      const st = demo.openTrial(slug, k, { test: c.req.query("t") === "test", addr: clientAddress(peerOf(c), (h) => c.req.header(h)) });
+      if (st.on) demo.warm(slug);
+      c.header("referrer-policy", "no-referrer");
+      // the page in the clinic's own look, with her first words to hear (made once, waited for at most 6 s)
+      const fw = demo.firstWords(slug);
+      const mp3 = await Promise.race([fw.mp3, new Promise<undefined>((ok) => (setTimeout(ok, 6000) as unknown as NodeJS.Timeout).unref?.())]);
+      const first = { words: fw.words, mp3: mp3 ? `data:audio/mpeg;base64,${mp3.toString("base64")}` : undefined };
+      return c.html(clinicPage(demo.clinic(slug), { trial: { ...st, look: demo.look(slug), first } }));
     }),
   );
   // the caller's own trace of one call: what was said, each promise with its day and its state.
@@ -1103,7 +1441,7 @@ export function mountClinicDemo(api: Hono, demo: ClinicDemo, o: { invites?: Invi
         if (o.invites!.callsToday(i.token) >= INVITE_CALLS_PER_DAY) return c.json({ error: { code: "too_many", message: en ? "Your invite has made all of today's calls. Come back tomorrow." : "Su invitación ya ha hecho todas las llamadas de hoy. Vuelva mañana." } }, 429);
         inv = i.token;
       } else if (o.invites?.valid(slug, b.invite)) inv = String(b.invite).toLowerCase();
-      const r = await demo.start(slug, clientAddress(peerOf(c), (h) => c.req.header(h)), b.code);
+      const r = await demo.start(slug, clientAddress(peerOf(c), (h) => c.req.header(h)), b.code, "reception", typeof b.trial === "string" ? b.trial : "");
       if (inv) o.invites!.mark(r.call, inv);
       return c.json(r, 201);
     }),
@@ -1141,8 +1479,31 @@ export function mountClinicDemo(api: Hono, demo: ClinicDemo, o: { invites?: Invi
   );
   // the owner's (signed in, not open): every demo call with its text and bookings.
   api.get("/clinic-demo/calls", (c) => c.json({ clinics: demo.list().map((x) => ({ slug: x.slug, clinic: x.clinic, sales: !!x.sales, lang: x.lang ?? "es", voice: demo.voiceOf(x) })), calls: demo.calls(Number(c.req.query("limit")) || 50) }));
+  // the owner's (signed in): one clinic's Epic Clinic chapters (Agent, Customers, Calls, Training) and its Monday
+  // briefing, one page (clinicChapters.ts); the briefing alone as JSON for the home repo's briefing script.
+  api.get("/clinic-demo/chapters/:slug", (c) => {
+    c.header("referrer-policy", "no-referrer");
+    return c.html(demo.chapters(c.req.param("slug") ?? ""));
+  });
+  api.get("/clinic-demo/briefing/:slug", (c) => c.json(demo.briefing(c.req.param("slug") ?? "")));
   // the owner's (signed in): each clinic's private set-up link and the objectives its file holds.
   // and the links the owner hands a clinic, on its public address (<public>/clinics/<slug>/…), never the private console's.
+  // the owner's (signed in): each trial clinic's magic link, on its public address, and when it was first opened.
+  api.get("/clinic-demo/trials", (c) =>
+    c.json({
+      trials: demo
+        .list()
+        .filter((x) => !!x.trial)
+        .map((x) => ({ slug: x.slug, clinic: x.clinic, from: x.trial!.from, link: demo.trialLink(x.slug), publicTrial: publicTrial(x.slug, demo.trialLink(x.slug)), ...demo.trial(x.slug), counts: demo.trialCounts(x.slug) })),
+    }),
+  );
+  // the owner's (signed in): reset trials to zero before the real send, {slugs: [...]}.
+  api.post("/clinic-demo/trials/reset", async (c) => {
+    const b = (await body(c)) as { slugs?: unknown };
+    const slugs = Array.isArray(b.slugs) ? b.slugs.filter((x): x is string => typeof x === "string") : [];
+    if (!slugs.length) return c.json({ error: { code: "validation_error", message: "slugs: the trial clinics to reset" } }, 400);
+    return c.json({ reset: slugs.map((s) => demo.resetTrial(s)) });
+  });
   api.get("/clinic-demo/setup", (c) =>
     c.json({ clinics: demo.list().map((x) => ({ slug: x.slug, clinic: x.clinic, link: demo.setupLink(x.slug), ...publicLinks(x.slug, demo.setupLink(x.slug)), objectives: x.objectives ?? [], objectivesFromCall: x.objectivesFromCall ?? null })) }),
   );
@@ -1155,9 +1516,23 @@ export const esc = (s: string) => s.replace(/[&<>"']/g, (ch) => ({ "&": "&amp;",
 const ELEVEN_CLIENT = { pkg: "@elevenlabs/client", version: "1.36.1" };
 export const ELEVEN_CLIENT_URL = `https://cdn.jsdelivr.net/npm/${ELEVEN_CLIENT.pkg}@${ELEVEN_CLIENT.version}/+esm`;
 
-export function clinicPage(c: Clinic, o: { ring?: boolean; letter?: { code: string; clinic: string }; setup?: string } = {}): string {
+export interface TrialView {
+  openedAt: string | null;
+  endsAt: string | null;
+  days: number;
+  on: boolean;
+  /** the clinic's own look (data addresses) and her first words, with their sound when ElevenLabs made it. */
+  look?: TrialLook;
+  first?: { words: string; mp3?: string };
+}
+export interface TrialLook {
+  shot?: string;
+  logo?: string;
+}
+export function clinicPage(c: Clinic, o: { ring?: boolean; letter?: { code: string; clinic: string }; setup?: string; trial?: TrialView } = {}): string {
   if (o.setup) return setupPage(c, o.setup);
-  if (c.lang === "en" && !o.letter) return clinicPageEn(c, o);
+  if (c.ours && c.sales && !o.letter && !o.trial) return oursPage(c);
+  if ((c.lang === "en" || o.trial) && !o.letter) return clinicPageEn(c, o);
   const s = c.sales;
   // a Catalan clinic (set up from the Catalan call, clinicIntake.ts) gets its page in Catalan
   const ca = c.lang === "ca" && !s && !o.letter;
@@ -1228,7 +1603,7 @@ ${s.priceWhatsappOnly ? `<tr><td>Solo WhatsApp</td><td>${esc(s.priceWhatsappOnly
     : ""
 }
 </main>
-${callScript(c.slug, "/calls", ["free_slots", "book_appointment", "book_follow_up", "file_ticket", "qualify_lead"], ca ? caller : "Recepción", o.letter?.code ?? "", ca ? { ui: CALL_UI_CA } : {})}</body></html>`;
+${callScript(c.slug, "/calls", [...findCustomerTool(c).map((t) => t.name), "free_slots", "book_appointment", "book_follow_up", "file_ticket", "qualify_lead"], ca ? caller : "Recepción", o.letter?.code ?? "", ca ? { ui: CALL_UI_CA } : {})}</body></html>`;
 }
 
 export const PAGE_CSS = `@font-face{font-family:"Inter";font-weight:400;font-display:swap;src:url(/fonts/inter-400.woff2) format("woff2")}
@@ -1292,7 +1667,8 @@ export const CALL_UI_EN = {
 
 /** an English clinic's call page (the Irish demo, /clinics/demo?i=…): one button, and the questions callers are likely to
  * ask, each one tap; in the product's brand of the landing page, online only (a call from the browser, no number). */
-function clinicPageEn(c: Clinic, o: { ring?: boolean } = {}): string {
+function clinicPageEn(c: Clinic, o: { ring?: boolean; trial?: TrialView } = {}): string {
+  if (o.trial) return trialPage(c, o.trial);
   const s = c.sales;
   const who = c.receptionist ?? "Reception";
   const days = WEEKDAYS.slice(1).concat(WEEKDAYS[0]).filter((d) => (c.hours[d] ?? []).length);
@@ -1371,8 +1747,264 @@ ${euro ? `<div class="figure"><p class="amount">€${esc(euro)}</p><p class="per
 </div></section>
 </main>
 ${brandFoot({ company: s?.company, contact: s?.contact, legal: s?.legal, note: `${c.madeUp ? "Demo practice: patients, appointments and prices are made up. " : ""}You need a microphone. We keep the text of the call, never the audio. ${who} never rings anyone: it only answers.` })}
-${callScript(c.slug, "/calls", ["free_slots", "book_appointment", "book_follow_up", "file_ticket", "qualify_lead"], who, "", { ui: CALL_UI_EN })}</body></html>`;
+${callScript(c.slug, "/calls", [...findCustomerTool(c).map((t) => t.name), "free_slots", "book_appointment", "book_follow_up", "file_ticket", "qualify_lead"], who, "", { ui: CALL_UI_EN })}</body></html>`;
 }
+
+const dayMonth = (iso: string) => {
+  const d = new Date(iso);
+  return `${d.getUTCDate()} ${EN_MONTHS[d.getUTCMonth()][0].toUpperCase()}${EN_MONTHS[d.getUTCMonth()].slice(1)}`;
+};
+const hostOf = (u: string) => {
+  try {
+    return new URL(u).hostname.replace(/^www\./, "");
+  } catch {
+    return u;
+  }
+};
+
+/** a trial clinic's own page, opened by its magic link: its receptionist made from its website, one call button,
+ * what she learned from the site, and Epic Clinic's price to keep her. In the clinic page's brand, online only. */
+function trialPage(c: Clinic, t: TrialView): string {
+  const s = c.sales;
+  const who = c.receptionist ?? "Reception";
+  const days = WEEKDAYS.slice(1).concat(WEEKDAYS[0]).filter((d) => (c.hours[d] ?? []).length);
+  const site = c.trial?.from ?? "";
+  const euro = s?.price.match(/(\d+)\s*euro/i)?.[1];
+  const css = `
+.call{margin-top:40px;max-width:30rem}
+#call,#hang{width:100%;min-height:56px;font-size:1.0625rem}
+#hang{display:none;margin-top:8px}
+#status{min-height:1.5em;margin-top:12px;color:var(--muted);font-size:.9375rem}
+#lines{list-style:none;padding:0;margin:24px 0 0}
+#lines li{padding-block:12px;border-top:1px solid var(--rule);font-family:var(--serif);font-size:1.125rem;line-height:1.4}
+#lines li:last-child{border-bottom:1px solid var(--rule)}
+#lines li b{display:block;font-family:var(--sans);font-size:.8125rem;font-weight:600;color:var(--muted);margin-bottom:2px}
+#lines li.voice b{color:var(--ink-2)}
+#trace{margin-top:16px}
+.days{margin-top:16px;font-weight:600;color:var(--ink-2)}
+.qs h2{font-family:var(--sans);font-size:1.25rem;font-weight:600;letter-spacing:0;max-width:none}
+.qs .small{margin-top:6px}
+.asks{list-style:none;padding:0;margin:20px 0 0;border-bottom:1px solid var(--rule)}
+.asks button{display:grid;grid-template-columns:minmax(0,9.5rem) minmax(0,1fr);gap:16px;width:100%;text-align:left;padding:14px 0;border:0;border-top:1px solid var(--rule);background:transparent;color:var(--ink);cursor:pointer}
+.asks button:hover .q{color:var(--ink-2);text-decoration:underline;text-decoration-color:var(--rule);text-underline-offset:.2em}
+.asks .t{font-size:.875rem;font-weight:600;color:var(--muted);padding-top:2px}
+.asks .q{font-family:var(--serif);font-size:1.125rem;line-height:1.35}
+.price-in{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:64px;align-items:center}
+.figure{background:var(--paper-3);border-radius:var(--radius);padding:56px 40px}
+.amount{font-family:var(--serif);font-variant-numeric:tabular-nums;font-size:clamp(4rem,8vw,7rem);line-height:.95;letter-spacing:-0.03em}
+.per{margin-top:12px;font-size:1.25rem}
+.practice{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:64px;margin-top:40px}
+.rows li span:last-child{overflow-wrap:anywhere}
+@media (max-width:60rem){.price-in,.practice{grid-template-columns:minmax(0,1fr);gap:40px}}
+@media (max-width:40rem){.asks button{grid-template-columns:minmax(0,1fr);gap:2px}.figure{padding:40px 24px}}
+
+.cbar{background:var(--brand);color:#fff;padding-block:14px}
+.cbar .container{display:flex;align-items:center;gap:16px;flex-wrap:wrap}
+.cbar img{height:28px;width:auto}
+.cbar span{font-size:.9375rem;opacity:.9}
+.callapp{margin-top:32px;max-width:32rem;border-radius:14px;overflow:hidden;background:#13282B;color:#FAFAF7}
+.ctop{display:flex;align-items:center;gap:12px;background:var(--brand);color:#fff;padding:12px 16px}
+.ctop img{height:26px;width:auto;max-width:40%}
+.ctop .mono{display:grid;place-items:center;width:32px;height:32px;border-radius:8px;background:rgba(255,255,255,.16);font-weight:700}
+.ctop .t{display:flex;flex-direction:column;line-height:1.2;min-width:0}
+.ctop .t b{font-size:.9375rem}
+.ctop .t span{font-size:.8125rem;opacity:.8}
+.clock{margin-left:auto;font-variant-numeric:tabular-nums;font-size:.875rem;opacity:.85}
+.stage{display:flex;flex-direction:column;align-items:center;text-align:center;padding:28px 20px 8px}
+.ava{--lv:0;display:grid;place-items:center;width:96px;height:96px;border-radius:50%;background:var(--brand);border:2px solid rgba(255,255,255,.18);font-family:var(--serif);font-size:2.5rem;color:#fff;box-shadow:0 0 0 calc(var(--lv) * 16px) rgba(156,195,180,.28);transition:box-shadow 80ms linear}
+.who{margin-top:14px;font-family:var(--serif);font-size:1.625rem;line-height:1.15}
+.role{margin-top:4px;font-size:.875rem;color:rgba(250,250,247,.72);max-width:26ch}
+.wave{display:flex;align-items:center;justify-content:center;gap:3px;height:44px;width:100%;max-width:18rem;margin-top:18px}
+.wave i{display:block;flex:1 1 0;max-width:4px;min-height:3px;height:8%;border-radius:2px;background:#9CC3B4;transition:height 70ms linear}
+.wave.mine{height:24px;margin:0;max-width:none}
+.wave.mine i{background:rgba(250,250,247,.62)}
+.callapp #status{margin-top:12px;color:rgba(250,250,247,.72);font-size:.875rem;min-height:1.4em}
+.you{display:flex;align-items:center;gap:12px;margin:12px 16px 0;padding:10px 12px;border-radius:10px;background:rgba(255,255,255,.06)}
+.you span{font-size:.8125rem;font-weight:600;color:rgba(250,250,247,.72);flex:none}
+.callapp .two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px;margin:12px 16px 0}
+.callapp .two .p{display:flex;align-items:center;gap:10px;border:1px solid rgba(255,255,255,.14);border-radius:10px;padding:8px 10px;min-width:0}
+.callapp .two .p.on{border-color:#9CC3B4;background:rgba(156,195,180,.12)}
+.callapp .two .p i{flex:none;display:grid;place-items:center;width:30px;height:30px;border-radius:50%;background:rgba(255,255,255,.12);font-style:normal;font-weight:700;font-size:.875rem}
+.callapp .two .p.on i{background:#9CC3B4;color:#13282B}
+.callapp .two .p b{display:block;font-size:.9375rem;line-height:1.2}
+.callapp .two .p span span{display:block;font-size:.75rem;color:rgba(250,250,247,.66);line-height:1.25}
+.ctrl{padding:16px}
+.callapp #call{background:#9CC3B4;color:#13282B;border-radius:999px}
+.callapp #call:hover{background:#B5D3C7}
+.callapp #hang{margin-top:0;background:#B42318;color:#fff;border:0;border-radius:999px}
+.callapp #hang:hover{background:#912018}
+.callapp #torep{margin-top:8px;width:100%;color:#FAFAF7;border-color:rgba(250,250,247,.5);border-radius:999px}
+.callapp #torep:hover{background:rgba(255,255,255,.08)}
+#torep[hidden]{display:none}
+.callapp #lines{max-height:16rem;overflow-y:auto;overscroll-behavior:contain;margin:0 16px;padding-right:8px}
+.callapp #lines:empty{display:none}
+.callapp #lines li{border-color:rgba(255,255,255,.12);color:#FAFAF7;font-size:1.0625rem}
+.callapp #lines li b,.callapp #lines li.voice b{color:#9CC3B4}
+.callapp #trace{margin:12px 16px 0;color:rgba(250,250,247,.72)}
+.callapp .chan{margin:16px 0 0;padding:14px 16px;border-top:1px solid rgba(255,255,255,.1);font-size:.8125rem;color:rgba(250,250,247,.66)}
+
+.look{padding-block:40px 48px;border-bottom:1px solid var(--rule);background:#fff;font-family:var(--cf-b)}
+.look-in{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);gap:56px;align-items:center}
+.clogo{display:block;max-height:56px;max-width:min(100%,18rem);width:auto;margin-bottom:24px}
+.cname{font-family:var(--cf-h);font-size:1.5rem;font-weight:700;color:var(--cc);margin:0 0 20px}
+.look h1{font-family:var(--cf-h);font-size:clamp(2rem,4.2vw,3rem);line-height:1.08;letter-spacing:-0.01em;max-width:16ch}
+.look .lead{margin-top:14px;font-size:1.1875rem;max-width:34ch}
+.callnow{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;width:100%;max-width:28rem;min-height:84px;margin-top:28px;padding:14px 24px;border:0;border-radius:16px;background:color-mix(in srgb,var(--cc) 86%,#000);color:#fff;cursor:pointer;font-family:var(--cf-h)}
+.callnow b{font-size:1.5rem;line-height:1.1}
+.callnow span{font-size:.9375rem;opacity:.9;font-family:var(--cf-b)}
+.callnow:hover{background:color-mix(in srgb,var(--cc) 72%,#000)}
+.callnow:disabled{opacity:.5;cursor:default}
+.first{margin-top:24px;max-width:28rem;padding:16px 18px;border-left:3px solid var(--cc);background:color-mix(in srgb,var(--cc) 7%,#fff);border-radius:0 12px 12px 0}
+.hear{display:inline-flex;align-items:center;gap:10px;padding:0;border:0;background:transparent;color:var(--ink);font:600 1rem var(--sans);cursor:pointer}
+.hear i{display:grid;place-items:center;width:36px;height:36px;border-radius:50%;background:var(--cc);color:#fff}
+.hear i svg{width:14px;height:14px}
+.hear.on i{background:var(--ink)}
+.fw{margin:10px 0 0;font-family:var(--serif);font-size:1.0625rem;line-height:1.45;color:var(--ink-2)}
+.site{margin:0;border:1px solid var(--rule);border-radius:12px;overflow:hidden;background:#fff}
+.site .bar{display:flex;align-items:center;gap:6px;padding:8px 12px;background:var(--paper-3);border-bottom:1px solid var(--rule)}
+.site .bar i{width:9px;height:9px;border-radius:50%;background:var(--rule)}
+.site .bar span{margin-left:8px;flex:1;min-width:0;padding:3px 10px;border-radius:999px;background:#fff;font-size:.8125rem;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.site .view{position:relative;aspect-ratio:8/5;background:#fff}
+.site .view img{display:block;width:100%;height:100%;object-fit:cover;object-position:top}
+.widget{position:absolute;right:14px;bottom:14px;display:flex;align-items:center;gap:10px;padding:10px 16px 10px 12px;border-radius:999px;background:color-mix(in srgb,var(--cc) 86%,#000);color:#fff;font:600 .9375rem/1.15 var(--cf-b);box-shadow:0 6px 18px rgba(0,0,0,.25)}
+.widget small{display:block;font-weight:400;font-size:.75rem;opacity:.85}
+.widget .dot{width:10px;height:10px;border-radius:50%;background:#7CE0A3;flex:none}
+.site figcaption{padding:10px 14px;font-size:.8125rem;color:var(--muted);border-top:1px solid var(--rule)}
+@media (max-width:60rem){.look-in{grid-template-columns:minmax(0,1fr);gap:32px}.look{padding-block:28px 36px}}
+@media (max-width:40rem){.widget{right:8px;bottom:8px;padding:7px 12px 7px 9px;font-size:.8125rem}.widget small{display:none}}
+`;
+  const asks = [
+    { topic: "Booking", ask: "Hi, I'd like to book a check-up. What have you got next week?" },
+    { topic: "Hours", ask: "What time are you open until on Friday?" },
+    { topic: "Price", ask: "How much is a scale and polish?" },
+    { topic: "Pain", ask: "I've a toothache since last night. Can someone see me today?" },
+    { topic: "The practice", ask: "I'm from the practice. Here is what would help us most." },
+  ];
+  const rep = c.rep && s ? c.rep.name : "";
+  // his note e-f575d2: "It should be clear that this is a representative of their team."
+  const recRole = `AI receptionist, on behalf of the ${c.clinic} team`;
+  const repRole = `Sales rep, on behalf of the ${s?.company ?? "Epic Clinic"} team`;
+  const brandCss = c.brand ? `:root{--brand:${c.brand.color}}` : `:root{--brand:var(--ink-2)}`;
+  const daysLine = t.on && t.endsAt ? `Your free trial: ${t.days} days, until ${dayMonth(t.endsAt)}. No card, nothing to install.` : "The free days of this trial are over. Keep her with Epic Clinic below.";
+  // (his note e-52fa61): the page loads in the clinic's own look inside our frame, a big "call her now" button,
+  // and her first words to hear
+  const look = t.look ?? {};
+  const bf = c.brand?.font;
+  const fams = [bf?.heading, bf?.body].filter((f, i, a): f is string => !!f && GOOGLE_FONTS.has(f) && a.indexOf(f) === i);
+  const gLink = fams.length
+    ? `<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?${fams.map((f) => `family=${f.replace(/ /g, "+")}:wght@400;700`).join("&")}&display=swap">`
+    : "";
+  const q = (f?: string) => (f ? `"${f.replace(/["\\<>;{}]/g, "")}",` : "");
+  const lookCss = `:root{--cc:${c.brand?.color ?? "var(--ink-2)"};--cf-h:${q(bf?.heading)}var(--serif);--cf-b:${q(bf?.body)}var(--sans)}`;
+  const siteHost = hostOf(c.brand?.from ?? site);
+  const play = `<svg viewBox="0 0 14 14" aria-hidden="true"><path d="M3 1.5v11l9-5.5z" fill="currentColor"/></svg>`;
+  const lookHtml = `<section class="look" data-testid="clinic-look" aria-labelledby="h"><div class="container look-in">
+<div>
+${look.logo ? `<img class="clogo" src="${esc(look.logo)}" alt="${esc(c.clinic)}" data-testid="clinic-logo">` : `<p class="cname" data-testid="clinic-logo">${esc(c.clinic)}</p>`}
+<h1 id="h" data-testid="trial-clinic">${esc(who)}, ${esc(c.clinic)}'s own receptionist.</h1>
+<p class="lead">We already built her for you. She already knows your hours, your prices and your team.</p>
+<button class="callnow" id="callnow" type="button" data-testid="call-now"${t.on ? "" : " disabled"}><b>Call ${esc(who)} now</b><span>She already knows ${esc(c.clinic)}</span></button>
+${
+  t.first
+    ? `<div class="first" data-testid="first-words">${t.first.mp3 ? `<button class="hear" id="hear" type="button" data-testid="hear-first"><i>${play}</i>Hear her first words</button><audio id="first-audio" preload="auto" src="${esc(t.first.mp3)}"></audio>` : `<b class="hear">Her first words</b>`}
+<p class="fw">“${esc(t.first.words)}”</p></div>`
+    : ""
+}
+</div>
+<figure class="site" data-testid="clinic-site">
+<div class="bar"><i></i><i></i><i></i><span>${esc(siteHost)}</span></div>
+<div class="view">${look.shot ? `<img src="${esc(look.shot)}" alt="${esc(c.clinic)}'s website" data-testid="clinic-shot">` : ""}<div class="widget" aria-hidden="true"><span class="dot"></span><span>Call ${esc(who)}<small>${esc(c.clinic)} reception</small></span></div></div>
+<figcaption>${esc(who)} on ${esc(siteHost)}, where your patients would find her.</figcaption>
+</figure>
+</div></section>`;
+  return `<!doctype html>
+<html lang="en-IE"><head>${brandHead(`${who} · ${c.clinic}'s receptionist`, css + brandCss + lookCss)}${gLink}</head><body>
+${brandNav(s?.company ?? "Epic Clinic")}
+${rep ? `<div class="cbar" data-testid="clinic-bar"><div class="container">${c.brand?.logo ? `<img src="${esc(c.brand.logo)}" alt="${esc(c.clinic)}">` : `<b>${esc(c.clinic)}</b>`}<span>A proof of concept made only for ${esc(c.clinic)}</span></div></div>` : ""}
+<main>
+${lookHtml}
+<section class="hero" aria-labelledby="h2"><div class="container split">
+<div>
+<h2 id="h2">Your call with ${esc(who)}.</h2>
+<p class="lead">We made her for ${esc(c.clinic)} from ${esc(hostOf(site))}. She knows your hours and prices. ${rep ? `Try her for 30 seconds as a patient would. Ask about the offer and she passes you to ${esc(rep)}, our sales rep, in his own voice.` : "Ring her the way a patient would, then tell her what would help the practice most."}</p>
+<p class="days" data-testid="trial-days">${esc(daysLine)}</p>
+<div class="callapp" data-testid="call-frame">
+<div class="ctop" data-testid="call-brand">${c.brand?.logo ? `<img src="${esc(c.brand.logo)}" alt="${esc(c.clinic)}">` : `<span class="mono" aria-hidden="true">${esc(c.clinic.slice(0, 1))}</span>`}<span class="t"><b>${esc(c.clinic)}</b><span>Reception team</span></span><span class="clock" id="clock" aria-label="Call time">00:00</span></div>
+<div class="stage">
+<div class="ava" id="ava" aria-hidden="true">${esc(who.slice(0, 1))}</div>
+<p class="who" id="who-name" data-testid="speaker-name">${esc(who)}</p>
+<p class="role" id="who-role" data-testid="speaker-role">${esc(recRole)}</p>
+<div class="wave" id="wave-agent" data-testid="level-agent" aria-hidden="true">${"<i></i>".repeat(36)}</div>
+<p id="status" role="status">${t.on ? "Getting the line ready…" : "The free days are over."}</p>
+</div>
+${
+  rep
+    ? `<div class="two">
+<div class="p on" id="p-rec" data-testid="agent-receptionist" data-name="${esc(who)}" data-role="${esc(recRole)}"><i aria-hidden="true">${esc(who.slice(0, 1))}</i><span><b>${esc(who)}</b><span>Your receptionist</span></span></div>
+<div class="p" id="p-rep" data-testid="agent-rep" data-name="${esc(rep)}" data-role="${esc(repRole)}"><i aria-hidden="true">${esc(rep.slice(0, 1))}</i><span><b>${esc(rep)}</b><span>Our sales rep</span></span></div>
+</div>`
+    : ""
+}
+<div class="you"><span>You</span><div class="wave mine" id="wave-you" data-testid="level-you" aria-hidden="true">${"<i></i>".repeat(48)}</div></div>
+<div class="ctrl">
+<button id="call" class="btn" data-testid="call-start" disabled>Call ${esc(who)}</button>
+<button id="hang" class="btn" data-testid="call-hangup">Hang up</button>
+${rep ? `<button id="torep" class="btn btn-quiet" type="button" data-ask="Can you pass me to ${esc(rep)}, the sales rep?" data-testid="ask-rep">Talk to ${esc(rep)} about the offer</button>` : ""}
+</div>
+<ul id="lines" class="pane" aria-live="polite"></ul>
+<p id="trace" class="small" hidden><a data-testid="call-trace" href="#">Your call and what is still to do</a>: this page is yours alone, keep it.</p>
+<p class="chan" data-testid="channels">${rep ? "One agent on your phone line, WhatsApp, WhatsApp voice and the web. Here you try the web." : `${esc(who)} answers for the ${esc(c.clinic)} team. Here you try the web.`}</p>
+</div>
+</div>
+<section id="questions" class="qs" data-testid="likely-questions" aria-labelledby="qh">
+<h2 id="qh">Try her with what your patients ask</h2>
+<p class="small">Tap one to ask it on the call, or say it in your own words.</p>
+<ul class="asks">${asks.map((q) => `<li><button type="button" data-ask="${esc(q.ask)}"><span class="t">${esc(q.topic)}</span><span class="q">${esc(q.ask)}</span></button></li>`).join("")}</ul>
+</section>
+</div></section>
+<section id="clinic" class="band mist" aria-labelledby="ch"><div class="container">
+<h2 id="ch">What she learned from your website.</h2>
+<p class="small" style="margin-top:8px">Read from <a href="${esc(site)}" rel="noopener">${esc(hostOf(site))}</a>${c.trial?.read ? ` on ${esc(dayMonth(`${c.trial.read}T12:00:00Z`))}` : ""}. Anything wrong or missing? Tell her on the call and we fix it.</p>
+<div class="practice">
+<div><h3>Opening hours</h3>${days.length ? `<ul class="rows">${days.map((d) => `<li><span>${dayEn(d)}</span><span>${c.hours[d].map((r) => r.replace("-", "–")).join(", ")}</span></li>`).join("")}</ul>` : `<p class="small">Not on your website, so she takes a message instead.</p>`}</div>
+<div><h3>Treatments</h3><ul class="rows">${c.services.map((x) => `<li><span>${esc(x.name)}</span><span>${esc(x.price)}</span></li>`).join("")}</ul></div>
+</div>
+</div></section>
+${
+  s
+    ? `<section id="offer" class="band" aria-labelledby="oh"><div class="container price-in">
+${euro ? `<div class="figure"><p class="amount">€${esc(euro)}</p><p class="per">a month to keep her</p></div>` : ""}
+<div><h2 id="oh">Keep ${esc(who)} with ${esc(s.company)}.</h2>
+<ul class="rows">
+<li><span>Answers</span><span>Phone, WhatsApp and email</span></li>
+<li><span>Setting up</span><span>One 45 minute call with us</span></li>
+<li><span>Leaving</span><span>Cancel any month</span></li>
+</ul>
+<p style="margin-top:24px"><a class="btn" data-testid="trial-keep" href="${esc(publicLinks(c.slug, "").publicPay ?? "activar")}">Keep ${esc(who)}</a></p></div>
+</div></section>`
+    : ""
+}
+</main>
+${brandFoot({ company: s?.company, contact: s?.contact, legal: s?.legal, note: `You need a microphone. ${who} is an AI assistant and says so. Calls are never recorded: no audio is kept, only the text of the call. ${who} never rings anyone: she only answers. Her diary is not linked to yours yet, so a booking on this trial is a try only.` })}
+${callScript(c.slug, "/calls", [...findCustomerTool(c).map((t) => t.name), "free_slots", "book_appointment", "book_follow_up", "file_ticket", "qualify_lead", ...(rep ? ["note_for_team"] : [])], who, "", { ui: CALL_UI_EN, trial: t.on, rep })}
+<script>
+(() => {
+  const big = document.getElementById("callnow"), call = document.getElementById("call"), frame = document.querySelector("[data-testid=call-frame]");
+  // the big button starts the same call as the call frame's own button, once its line is ready
+  big && big.addEventListener("click", () => {
+    frame && frame.scrollIntoView({ behavior: "smooth", block: "center" });
+    const t0 = Date.now();
+    const go = () => { if (!call.disabled) call.click(); else if (Date.now() - t0 < 20000) setTimeout(go, 250); };
+    go();
+  });
+  const hear = document.getElementById("hear"), a = document.getElementById("first-audio");
+  hear && a && hear.addEventListener("click", () => { if (a.paused) { a.currentTime = 0; a.play(); hear.classList.add("on"); } else { a.pause(); hear.classList.remove("on"); } });
+  a && a.addEventListener("ended", () => hear && hear.classList.remove("on"));
+})();
+</script></body></html>`;
+}
+/** fonts a clinic's site uses that Google Fonts serves by name (others fall back to the page's own). */
+const GOOGLE_FONTS = new Set(["Open Sans", "Lato", "EB Garamond", "Poppins", "Cormorant Infant", "Gentium Basic", "Raleway", "Yantramanav", "Source Sans Pro"]);
 
 /** the call page's words (Spanish by default; the Catalan intake page passes its own). */
 export const CALL_UI_ES = {
@@ -1407,12 +2039,13 @@ const DAYS_CA_OF: Record<string, string> = { lunes: "Dilluns", martes: "Dimarts"
 
 /** the page's call script: one button, a signed link from \`start\`, the agent's client tools answered by the console.
  * A tool answer carrying `link` (the Catalan intake's written agent) shows it in the page's #made box. */
-export function callScript(slug: string, start: string, tools: string[], voice: string, code = "", o: { base?: string; ui?: CallUi } = {}): string {
+export function callScript(slug: string, start: string, tools: string[], voice: string, code = "", o: { base?: string; ui?: CallUi; trial?: boolean; rep?: string } = {}): string {
   const ui = o.ui ?? CALL_UI_ES;
   return `<script type="module">
 const SLUG = ${JSON.stringify(slug)};
 const CODE = ${JSON.stringify(code)} || new URLSearchParams(location.search).get("c") || "";
 const INVITE = new URLSearchParams(location.search).get("i") || "";
+const TRIAL = ${o.trial ? 'new URLSearchParams(location.search).get("k") || ""' : '""'};
 const UI = ${JSON.stringify(ui)};
 const base = ${JSON.stringify(o.base ?? "/api/public/clinic/")} + SLUG;
 const $ = (id) => document.getElementById(id);
@@ -1421,11 +2054,35 @@ const btn = $("call"), hang = $("hang"), status = $("status"), list = $("lines")
 let conv = null, callId = null, traceUrl = null, lines = [], ended = false;
 const say = (t) => (status.textContent = t);
 const post = (p, b) => fetch(base + p, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(b ?? {}) }).then(async (r) => { const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j?.error?.message || "Error " + r.status); return j; });
-const add = (who, text) => { lines.push({ who, text }); const li = document.createElement("li"); li.className = who; li.innerHTML = "<b></b>"; li.firstChild.textContent = who === "voice" ? ${JSON.stringify(voice)} : UI.you; li.append(text); list.append(li); li.scrollIntoView({ block: "nearest" }); };
+// the two-agent demo: who speaks now (the receptionist, or the rep after a hand-over)
+const NAMES = [${JSON.stringify(voice)}, ${JSON.stringify(o.rep ?? "")}];
+let speaker = 0;
+const turn = (n) => { speaker = n; const a = $("p-rec"), b = $("p-rep"), r = $("torep"); if (a && b) { a.classList.toggle("on", n === 0); b.classList.toggle("on", n === 1); const on = n ? b : a; if ($("who-name")) { $("who-name").textContent = on.dataset.name; $("who-role").textContent = on.dataset.role; $("ava").textContent = on.dataset.name.slice(0, 1); } } if (r) r.hidden = n === 1; };
+// the call app look (his note e-f575d2): a voice-note level meter for the agent and for you, and the call's clock
+const bars = (id) => { const w = $(id); return w ? [...w.children] : []; };
+const wa = bars("wave-agent"), wy = bars("wave-you"), ava = $("ava"), clock = $("clock");
+const ha = wa.map(() => 0), hy = wy.map(() => 0);
+const lvl = (v) => Math.min(1, Math.sqrt(Math.max(0, v || 0)) * 1.5);
+const paint = (b, h) => b.forEach((x, i) => (x.style.height = Math.round(8 + h[i] * 92) + "%"));
+let meterT = null, clockT = null, t0 = 0;
+function meters(on) {
+  clearInterval(meterT); clearInterval(clockT); meterT = clockT = null;
+  if (!on) { ha.fill(0); hy.fill(0); paint(wa, ha); paint(wy, hy); if (ava) ava.style.setProperty("--lv", 0); return; }
+  t0 = Date.now();
+  if (clock) clockT = setInterval(() => { const s = Math.floor((Date.now() - t0) / 1000); clock.textContent = String(Math.floor(s / 60)).padStart(2, "0") + ":" + String(s % 60).padStart(2, "0"); }, 500);
+  if (!wa.length && !wy.length) return;
+  meterT = setInterval(() => {
+    if (!conv) return;
+    let a = 0, y = 0; try { a = lvl(conv.getOutputVolume()); y = lvl(conv.getInputVolume()); } catch {}
+    ha.shift(); ha.push(a); hy.shift(); hy.push(y); paint(wa, ha); paint(wy, hy);
+    if (ava) ava.style.setProperty("--lv", a.toFixed(2));
+  }, 70);
+}
+const add = (who, text) => { lines.push({ who, text: who === "voice" && speaker ? NAMES[1] + ": " + text : text }); const li = document.createElement("li"); li.className = who; li.innerHTML = "<b></b>"; li.firstChild.textContent = who === "voice" ? NAMES[speaker] : UI.you; li.append(text); list.append(li); if (list.classList.contains("pane")) list.scrollTop = list.scrollHeight; else li.scrollIntoView({ block: "nearest" }); };
 const made = (l) => { const m = $("made"); if (!m || !l) return; const a = m.querySelector("a"); a.href = l; m.hidden = false; };
 const tool = (name) => async (args) => { try { const j = await post("/calls/" + callId + "/tool", { name, args }); made(j.link); return j.result; } catch (e) { return UI.failed + e.message; } };
 function finish(reason) {
-  if (ended) return; ended = true;
+  if (ended) return; ended = true; meters(false);
   if (callId) navigator.sendBeacon(base + "/calls/" + callId + "/end", JSON.stringify({ reason, transcript: lines }));
   hang.style.display = "none"; btn.style.display = "block"; btn.disabled = false; btn.textContent = UI.again;
   if (traceUrl) { const t = $("trace"); t.querySelector("a").href = traceUrl; t.hidden = false; }
@@ -1434,19 +2091,20 @@ function finish(reason) {
 let Conversation = null;
 import(${JSON.stringify(ELEVEN_CLIENT_URL)}).then((m) => { Conversation = m.Conversation; btn.disabled = false; say(UI.ready); }).catch(() => say(UI.noLoad));
 btn.onclick = async () => {
-  btn.disabled = true; ended = false; lines = []; list.textContent = ""; say(UI.connecting);
+  btn.disabled = true; ended = false; lines = []; list.textContent = ""; turn(0); say(UI.connecting);
   try {
     await navigator.mediaDevices.getUserMedia({ audio: true }).then((s) => s.getTracks().forEach((t) => t.stop()));
-    const s = await post(START, Object.assign({}, CODE ? { code: CODE } : {}, INVITE ? { invite: INVITE } : {}));
+    const s = await post(START, Object.assign({}, CODE ? { code: CODE } : {}, INVITE ? { invite: INVITE } : {}, TRIAL ? { trial: TRIAL } : {}));
     callId = s.call; traceUrl = s.trace || null; $("trace").hidden = true;
     conv = await Conversation.startSession({
       signedUrl: s.signedUrl,
       connectionType: "websocket",
       clientTools: Object.fromEntries(${JSON.stringify(tools)}.map((n) => [n, tool(n)])),
-      onConnect: () => { btn.style.display = "none"; hang.style.display = "block"; say(UI.live); },
+      onConnect: () => { btn.style.display = "none"; hang.style.display = "block"; say(UI.live); meters(true); },
       onMessage: (m) => { const t = (m.message || "").replace(/\\[[a-z ]{2,20}\\]\\s*/g, "").trim(); if (t.replace(/[.\\s…]/g, "") && !(m.role === "user" && lines.length && lines[lines.length - 1].who === "caller" && lines[lines.length - 1].text === t)) add(m.role === "user" ? "caller" : "voice", t); if (m.role !== "user" && queued) { const q = queued; queued = ""; setTimeout(() => ask(q), 400); } },
       onDisconnect: (d) => finish(d && d.reason === "agent" ? "bye" : d && d.reason === "user" ? "hangup" : "line_dropped"),
       onError: (m) => say(UI.error + m),
+      onAgentToolResponse: (r) => { if (NAMES[1] && r && r.tool_name === "transfer_to_agent" && !r.is_error) turn(speaker ? 0 : 1); },
     });
   } catch (e) { say(e.message && /Permission|NotAllowed/i.test(e.name + e.message) ? UI.mic : e.message); btn.disabled = false; }
 };
@@ -1499,6 +2157,14 @@ ${callScript(c.slug, `/setup/calls?k=${encodeURIComponent(k)}`, ["add_objective"
  *   /carta/<CODE>                        the posted letter's call page (clinicLetters.ts)
  */
 export const clinicPublicBase = () => (process.env.CONSOLE_CLINIC_DEMO_URL ?? sites().clinicDemoUrl ?? "").replace(/\/+$/, "");
+/** a trial clinic's magic link on the public address (the console's own path when no public address is set):
+ * <public>/clinics/<slug>?k=<key>, no "trial" in the address the clinic sees; the old <public>/clinics/<slug>/trial?k=
+ * redirects there (the hosted layer's router). */
+export function publicTrial(slug: string, trialLink: string): string {
+  const base = clinicPublicBase();
+  const q = trialLink.includes("?") ? trialLink.slice(trialLink.indexOf("?")) : "";
+  return base ? `${base}/clinics/${slug}${q}` : trialLink;
+}
 export function publicLinks(slug: string, setupLink: string): { publicSetup?: string; publicPay?: string } {
   const base = clinicPublicBase();
   if (!base) return {};

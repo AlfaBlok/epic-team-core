@@ -4,7 +4,6 @@ import { NavLink, useLocation } from "react-router-dom";
 import { api, type Milestone } from "@/api";
 import type { CampaignCard } from "@/api/campaign-types";
 import type { ScorecardNode, ScorecardRow, ScorecardRowState } from "@/api/pursuit-types";
-import { BriefingSlot } from "@/components/briefing";
 import { AnswerBox, STATE_FILL, TabStrip, WheelsTable, keyResultsOf, lightOf } from "@/components/goalSets";
 import { INBOX_PATH } from "@/components/inboxLine";
 import { campaignMilestones, campaignsByMilestone, useCampaigns } from "@/lib/campaign";
@@ -20,7 +19,8 @@ import { SidebarObjective, topObjectives, useGoalSets, useSetInbox } from "@/com
 import { SCORECARDS_PATH, scorecardHref } from "@/lib/scorecards";
 import { SET_NAME } from "@/lib/scorecards";
 import { useSkin } from "@/lib/skin";
-import { DirectoryBody, sidebarEntries, socialHref } from "@/voice/PhoneDirectory";
+import { BriefingsList } from "@/components/briefingsPage";
+import { DESK_ENTRY, DirectoryBody, sidebarEntries, socialHref } from "@/voice/PhoneDirectory";
 
 /**
  * the objectives the config repo gives this app (docs/pursuits.json `apps` holds the skin's id), in the owner's order. An app
@@ -176,13 +176,20 @@ export function SidebarCampaigns({ onNavigate }: { onNavigate?: () => void }) {
 }
 
 /**
- * the social skin's phone directory lines: exactly the entries SidebarCampaigns draws (the same useCampaignHome list and
- * the same pages), one manager each, nothing else.
+ * the social skin's phone directory lines : the Team desk manager, then exactly the entries SidebarCampaigns draws
+ * (the same useCampaignHome list and the same pages), one manager each, nothing else.
  */
-export function SocialDirectory({ onPick }: { onPick?: () => void }) {
+export function SocialDirectory({ canCall }: { canCall: boolean }) {
   const { nodes, read, configured } = useCampaignHome();
-  if (!read) return <p className="text-xs text-muted-foreground">Reading your objectives…</p>;
-  return <DirectoryBody entries={sidebarEntries(nodes, socialHref(configured))} onPick={onPick} />;
+  if (!read) return <p className="text-sm text-muted-foreground">Reading your objectives…</p>;
+  return <DirectoryBody entries={[DESK_ENTRY, ...sidebarEntries(nodes, socialHref(configured))]} canCall={canCall} />;
+}
+
+/** the social skin's Briefings section : the same entries its sidebar draws. */
+export function SocialBriefingNodes() {
+  const { nodes, read, configured } = useCampaignHome();
+  if (!read) return <p className="text-sm text-muted-foreground">Reading your objectives…</p>;
+  return <BriefingsList nodes={nodes} kind={configured ? "objective" : "campaign"} />;
 }
 
 /** the one-line answer: each campaign's number, then what waits on him. */
@@ -209,7 +216,7 @@ export function CampaignsHome() {
       <AnswerBox light={lightOf(krs)} title={pinned ? "Your objectives" : "Every objective"} testId="campaigns-answer" answer={loading ? "Reading your objectives…" : nodes.length ? campaignAnswer(nodes, cardOf, waits) : "No objective runs yet."} />
       {error && <div className="text-sm text-destructive">Could not read the campaigns: {error.message}</div>}
       <TabStrip tabs={HOME_TABS} tab="table" links={{ inbox: { label: "Inbox", to: `/${INBOX_PATH}`, count: waits } }} label="Home pages" />
-      {!loading && <BriefingSlot nodes={nodes} kind="campaign" />}
+      {/* his briefing walk and every briefing live in the Briefings section of the menu now  */}
       {nodes.length > 0 && (
         configured ? (
           <WheelsTable nodes={nodes} countFor={countFor} hrefOf={(n) => scorecardHref(n.id)} />

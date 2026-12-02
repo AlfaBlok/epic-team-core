@@ -1,11 +1,11 @@
 import { createContext, useContext, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { splitDecisions } from "@/lib/cardKind";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
-import { Activity, BarChart3, Building2, Presentation, Bot, Home, Inbox as InboxIcon, LogOut, Mail, Menu, MessageCircle, Moon, Plug, Plus, Radar, Files, Mic, Settings, Sun, ListChecks, Crosshair, Pin, Armchair, Server, KeyRound, Sparkles, Coins, Globe, Phone, Search as SearchIcon } from "lucide-react";
+import { Activity, BarChart3, BookUser, Building2, Newspaper, Presentation, Bot, Home, Inbox as InboxIcon, LogOut, Mail, Menu, MessageCircle, Moon, Plug, Plus, Radar, Files, Mic, Settings, Sun, ListChecks, Crosshair, Pin, Armchair, Server, KeyRound, Sparkles, Coins, Globe, Search as SearchIcon, Cpu, Users } from "lucide-react";
 import { PRIORITY_PATH, PriorityLongPress, PriorityModeChip } from "@/components/priorityShortcut";
 import { OtherWorldsPill } from "@/components/otherWorlds";
 import { api, apiMode, type CountsView, type Milestone, type MilestoneStatusView, type PendingItem, type ReviewItem, type WorldCounts } from "@/api";
-import { useQuery, useSharedQuery } from "@/lib/data";
+import { invalidate, useQuery, useSharedQuery } from "@/lib/data";
 import { blockedItems, milestoneInbox, reviewCards, useBlocked, useReviewCards, useStatusBatch } from "@/lib/inbox";
 import { useGoalShown } from "@/lib/goalFilter";
 import { useSnoozes } from "@/lib/snooze";
@@ -28,10 +28,9 @@ import { lazyPage } from "@/lib/lazyPage";
 import { keptPart, loadCampaignHome, loadGoalSets, loadMobileMenu, prefetchSidebarScripts, useScriptIn } from "@/lib/sidebarScripts";
 import { milestoneName } from "@/lib/format";
 import { useShows, useSkin, useWords, type ScreenId } from "@/lib/skin";
-import { PhoneDirectory } from "@/voice/PhoneDirectory";
 import { BRAND_MARKS, BrandMark, brandOf, siblingOf } from "@/components/brand";
 import { COMPANY_PATH } from "@/lib/company";
-import { GAP_FINDER_PATH, MARKETING_PATH, NEW_CAMPAIGN_PATH, OUTCOMES_PATH, PAGES_PATH, VOICE_NOTES_PATH, X_STATS_PATH } from "@/lib/routePaths";
+import { BRIEFINGS_PATH, DIRECTORY_PATH, ENGINE_SHARE_PATH, GAP_FINDER_PATH, NEW_CAMPAIGN_PATH, OUTCOMES_PATH, PAGES_PATH, VOICE_NOTES_PATH, X_STATS_PATH } from "@/lib/routePaths";
 import { SETTINGS_PATH, useOperatorPages, useToolPages } from "@/lib/settingsPath";
 import { useCompanyView } from "@/lib/companyView";
 import { useGapFinder } from "@/lib/gapFinder";
@@ -47,7 +46,7 @@ import { useClosedNote } from "@/lib/afterClose";
 import { TopBarVoice } from "@/voice/TopBarVoice";
 import { knownWorld } from "@/lib/useSocial";
 import { deskVoiceBase } from "@/voice/deskBase";
-import { homeWorld, socialProduct } from "@/lib/identity";
+import { homeWorld } from "@/lib/identity";
 import { FoldChevron } from "@/components/foldChevron";
 
 // The New milestone dialog loads its script the first time it opens, not with the first screen.
@@ -207,6 +206,20 @@ const SIDEBAR_PILL_IDS = { ask: "sidebar-needs-you", review: "sidebar-review" };
 export const OTHER_GOALS = "Other goals";
 export const MORE_GOALS = "More goals";
 
+/** his objectives' place while their read is slow or failed: a quiet line and a retry, never another list in their place. */
+function ObjectivesPending({ failed }: { failed: boolean }) {
+  return (
+    <div className="flex min-w-0 items-center gap-2 px-2.5 py-2 text-sm text-muted-foreground" data-testid="sidebar-objectives-pending">
+      <span className="min-w-0 flex-1 truncate">{failed ? "Objectives did not load" : "Loading objectives…"}</span>
+      {failed && (
+        <button type="button" className="shrink-0 rounded-md px-2 py-1 text-xs underline-offset-2 hover:bg-accent/60 hover:underline" onClick={() => invalidate("inbox")} data-testid="sidebar-objectives-retry">
+          Retry
+        </button>
+      )}
+    </div>
+  );
+}
+
 export function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
   const { data: allMilestones } = useSharedQuery("sb:milestones", () => api.listMilestones());
   // the social skin shows one project (repo) at a time: its milestones, its asks, its review cards.
@@ -282,6 +295,10 @@ export function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
   // inside a fold. The social skin never lists the home world's objectives (the owner, 28 Nov: they showed there).
   const { pathname } = useLocation();
   const hasObjectives = !campaigns && shows("goalSets") && topObjectives(sets.data?.nodes).length > 0;
+  // his objectives not read yet (slow or failed): never the old milestones in their place (the owner, 1 Dec, call_8d4702cf
+  // and his "huge regression" screenshot: old milestones under Other goals, none of his objectives). The goal links
+  // below show only once the read says this workspace has no objective at all.
+  const objectivesPending = !campaigns && shows("goalSets") && !sets.data;
   const addGoal = (
     <button
       type="button"
@@ -304,6 +321,8 @@ export function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
   // left the menu (their pages still open by address), One-offs became an objective, the Company map sits under the objectives.
   const tools: ToolEntry[] = [
     ...socialTools,
+    // every product website's views per day (the owner's voice note: "I need to have a way to navigate to this"); EpicTeam's console only.
+    ...(!campaigns && shows("goalSets") ? [{ to: "/website-views", label: "Website views", icon: BarChart3, testId: "nav-website-views" }] : []),
     ...consoleTools(shows, !!gapFinder?.on, pinnedPages.data?.pinned),
     ...toolPages.filter((p) => TOOL_KEEP.has(p.testId)).map((p) => ({ to: p.to, label: p.label, icon: TOOL_ICONS[p.testId] ?? Files, testId: `nav-tool-${p.testId.slice(3)}` })),
   ];
@@ -340,6 +359,8 @@ export function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
               have key results"): no Other goals fold. A goal no objective holds is not in the sidebar; each old one became
               a full objective with key results or was retired (docs/pursuits.json retired), its page kept at its link. */}
         </>
+      ) : objectivesPending ? (
+        <ObjectivesPending failed={!!sets.error} />
       ) : (
         <div className="grid min-w-0 grid-cols-1 gap-0.5" data-testid="sidebar-milestones">
           <div className="px-2.5 pb-1 pt-2 text-xs font-medium text-muted-foreground" data-testid="sidebar-focus-heading">
@@ -420,13 +441,6 @@ export function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
             <Pills chat={counts?.chat} ids={{ chat: "chat-unread" }} />
           </NavLink>
         )}
-        {/* the social product's briefer call, in its own menu (the owner, 25 Nov: it belongs in the social product). */}
-        {campaigns && shows("chat") && (
-          <NavLink to={`/${MARKETING_PATH}`} className={itemClass} onClick={onNavigate} data-testid="nav-briefer">
-            <Phone className="h-4 w-4" />
-            {socialProduct()} partner
-          </NavLink>
-        )}
         {/* Runs high (the owner, 22 Nov: "Runs I would make much higher. That's the one I actually use the most"). */}
         {shows("runs") && (
           <NavLink to="/runs" className={itemClass} onClick={onNavigate} data-testid="nav-runs">
@@ -453,6 +467,20 @@ export function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
         {shows("setup") && <SetupLink onNavigate={onNavigate} />}
         {/* Messages (DMs), in a world with a social repo; its pill counts the chats that need the owner. Both skins. */}
         {shows("messages") && <MessagesNav onNavigate={onNavigate} />}
+        {/* His note e-b2cd17, 29 Nov: "the phone directory to have an entry there ... We need briefings to have an
+            entry there"): both apps. Never named "Call…": the calls check reads a "Call" link as a call button. */}
+        {shows("chat") && (
+          <NavLink to={`/${DIRECTORY_PATH}`} className={itemClass} onClick={onNavigate} data-testid="nav-directory">
+            <BookUser className="h-4 w-4" />
+            Phone directory
+          </NavLink>
+        )}
+        {shows("chat") && (
+          <NavLink to={`/${BRIEFINGS_PATH}`} className={itemClass} onClick={onNavigate} data-testid="nav-briefings">
+            <Newspaper className="h-4 w-4" />
+            Briefings
+          </NavLink>
+        )}
       </nav>
 
       {menu}
@@ -586,7 +614,7 @@ export function consoleTools(shows: (s: ScreenId) => boolean, gapFinderOn: boole
     .filter((p) => !isVoiceNotesPin(p) && p.slug !== "company")
     .map((p) => ({ to: p.slug ? `/${p.slug}` : p.url, label: p.name ?? p.title ?? p.url, icon: Pin, testId: "nav-pinned-page", external: true, title: p.title }));
   if (!pages.length) return pins;
-  return [...by("nav-pages-list"), ...by("nav-x-stats"), ...pins, ...by("nav-outcomes"), ...by("nav-voice-notes"), ...by("nav-gap-finder")];
+  return [...by("nav-pages-list"), ...by("nav-x-stats"), ...pins, ...by("nav-outcomes"), ...by("nav-voice-notes"), ...by("nav-engine-share"), ...by("nav-crm"), ...by("nav-gap-finder")];
 }
 
 /** one folded group of the console's sidebar (Tools, Settings): a header with its count, its pages when open. */
@@ -1057,8 +1085,6 @@ export function Layout() {
           <Button variant="ghost" size="icon" className="md:hidden" aria-label="Open menu" onClick={() => setMobileOpen(true)}>
             <Menu className="h-5 w-5" />
           </Button>
-          {/* his phone directory, top left (the owner's note): everyone he can call, one tap each. */}
-          <PhoneDirectory />
           {/* the product's mark and name, as in the sidebar. */}
           {/* the mark is the way Home on a phone: the bar itself keeps only Inbox, Chat and the mic (vn_87528e51). */}
           {/* below 480 px (every phone, the widest is 430) the mark stands alone: with the back arrow, the menu and the
@@ -1159,6 +1185,10 @@ export function morePages(shows: (s: ScreenId) => boolean, socialSkin: boolean, 
     { to: `/${PAGES_PATH}`, label: "Pages", icon: Files, testId: "nav-pages-list" },
     { to: `/${VOICE_NOTES_PATH}`, label: "Voice notes", icon: Mic, testId: "nav-voice-notes" },
     { to: `/${X_STATS_PATH}`, label: "Post stats", icon: BarChart3, testId: "nav-x-stats" },
+    // his call call_edd801b7: "how many are using like 80% of the kernel? ... a URL that I want to visit"
+    { to: `/${ENGINE_SHARE_PATH}`, label: "Engine share", icon: Cpu, testId: "nav-engine-share" },
+    // his call b35c73bd: "the UX needs to be able to explore those tables": companies, people, events, leads.
+    { to: "/crm", label: "Companies and leads", icon: Users, testId: "nav-crm" },
     ...gap,
   ];
 }

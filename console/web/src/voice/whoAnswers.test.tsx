@@ -5,7 +5,8 @@ import { useCallDock, type VoiceState } from "./CallPanel";
 import type { Media, VoiceApi } from "./engine";
 import { whoAnswers } from "./whoAnswers";
 import { CallProvider } from "./CallProvider";
-import { deskPartner } from "@/pages/Chat";
+import { deskManager } from "@/pages/Chat";
+import { callKind } from "./whoAnswers";
 
 // the owner 27 Nov: "I'm pressing this button when I'm on my chat, and it says
 // Partner. So here, I would expect to be talking to the team desk. But somehow, I was put through to the strategist of one
@@ -17,34 +18,35 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("who answers each Call, by where he presses it", () => {
+describe("who answers each Call: two people in each app (vn_812a5e3d, root L-102)", () => {
   it("the map", () => {
     const map = [
-      ["Team desk chat · Partner", deskPartner(true)],
-      ["Team desk chat · Call", whoAnswers.teamDeskCall()],
-      ["social desk chat · Partner", deskPartner(false)],
+      ["global inbox · Call", whoAnswers.teamDesk()],
+      ["Team desk chat · Call", deskManager()],
       ["an objective's page · Call", whoAnswers.objective("pursuit_1", "Acme: Get 5 testers")],
       ["a campaign's chat · Call", whoAnswers.campaign("ms_1", "Spring launch")],
-    ].map(([where, w]) => [where, (w as { base: string }).base, (w as { name: string }).name]);
+    ].map(([where, w]) => [where, (w as { base: string }).base, (w as { name: string }).name, callKind((w as { base: string }).base)]);
     expect(map).toEqual([
-      ["Team desk chat · Partner", "/api/voice/coach", "Team desk partner"],
-      ["Team desk chat · Call", "/api/voice", "Team desk line"],
-      ["social desk chat · Partner", "/api/voice/marketing", "SocialApp partner"],
-      ["an objective's page · Call", "/api/objectives/pursuit_1/voice", "Get 5 testers manager"],
-      ["a campaign's chat · Call", "/api/milestones/ms_1/voice", "Spring launch manager"],
+      ["global inbox · Call", "/api/voice/coach", "Team desk manager", "desk"],
+      ["Team desk chat · Call", "/api/voice/coach", "Team desk manager", "desk"],
+      ["an objective's page · Call", "/api/objectives/pursuit_1/voice", "Get 5 testers manager", "objective"],
+      ["a campaign's chat · Call", "/api/milestones/ms_1/voice", "Spring launch manager", "objective"],
     ]);
   });
 
-  it("Partner on a workspace's desk reaches the Team desk partner over every objective, never the social product's partner", async () => {
-    const src = (await import("../pages/Chat.tsx?raw")).default as string;
-    const world = src.slice(src.indexOf("function WorldDesk"), src.indexOf("function TeamDeskChat"));
-    expect(world).toContain("partner={deskPartner(true)}");
-    expect(world).not.toContain("deskPartner(false)");
+  it("every other call route is a third kind (the check fails on one)", () => {
+    for (const b of ["/api/voice/marketing", "/api/voice/strategy", "/api/voice/briefing", "/api/tenants/t/onboarding/voice"]) expect(callKind(b)).toBe("other");
+    expect(callKind("/api/tenants/t/desk/voice")).toBe("desk");
   });
 
-  it("Partner in his Team desk chat never reaches the product launch strategist (one objective's call)", () => {
-    expect(deskPartner(true).base).not.toBe("/api/voice/strategy");
-    expect(deskPartner(true).name).toBe("Team desk partner");
+  it("both desks (his Team desk and a workspace's desk, the social app's Chat) carry one Call, the Team desk manager", async () => {
+    const src = (await import("../pages/Chat.tsx?raw")).default as string;
+    for (const [from, to] of [["function WorldDesk", "export function GettingGoingChat"], ["function TeamDeskChat", "export function DeskPage"]]) {
+      const desk = src.slice(src.indexOf(from), src.indexOf(to));
+      expect(desk).toContain("partner={deskManager()}");
+      expect(desk).not.toContain("caller=");
+    }
+    expect(src).not.toMatch(/mate\.button|Partner"/);
   });
 });
 
@@ -68,7 +70,7 @@ function fakes() {
   return { voice, media: () => m, state, dc };
 }
 
-function Dock({ f, w = whoAnswers.teamDeskPartner() }: { f: ReturnType<typeof fakes>; w?: ReturnType<typeof whoAnswers.teamDeskPartner> }) {
+function Dock({ f, w = whoAnswers.teamDesk() }: { f: ReturnType<typeof fakes>; w?: ReturnType<typeof whoAnswers.teamDesk> }) {
   const d = useCallDock({ api: f.voice, media: f.media, state: f.state, callee: w.callee, name: w.shown, label: "Partner", wide: true, base: w.base });
   return (
     <>
@@ -87,8 +89,6 @@ describe("the call bar shows the full objective or campaign name", () => {
     expect(whoAnswers.objective("pursuit_9", long).shown).toBe(`manager of ${long}`);
     expect(whoAnswers.campaign("ms_9", "  Acme:  Spring\n launch ").shown).toBe("manager of Acme: Spring launch");
     expect(whoAnswers.objective("pursuit_9", "").shown).toBe("manager of pursuit_9");
-    expect(whoAnswers.socialDeskCall("/api/tenants/t/desk/voice").shown).toBe("SocialApp desk line");
-    expect(whoAnswers.socialDeskPartner().shown).toBe("SocialApp partner");
   });
   it("on the call bar, whole and wrapping, never truncated", async () => {
     const f = fakes();
@@ -111,12 +111,12 @@ describe("the call screen says who answers", () => {
     const f = fakes();
     render(<Dock f={f} />);
     const b = await screen.findByTestId("call-start-compact");
-    expect(b.getAttribute("aria-label")).toBe("Call the Team desk partner");
+    expect(b.getAttribute("aria-label")).toBe("Call the Team desk manager");
     await act(async () => void fireEvent.click(b));
-    expect(screen.getByTestId("call-who").textContent).toMatch(/Team desk partner/);
+    expect(screen.getByTestId("call-who").textContent).toMatch(/Team desk manager/);
     await act(async () => void f.dc.onopen());
     await waitFor(() => expect(screen.getByTestId("call-hangup")).toBeTruthy());
-    await waitFor(() => expect(screen.getByTestId("call-who").textContent).toBe("with the Team desk partner"));
+    await waitFor(() => expect(screen.getByTestId("call-who").textContent).toBe("with the Team desk manager"));
     await act(async () => void fireEvent.click(screen.getByTestId("call-hangup")));
   });
 });

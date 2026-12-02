@@ -12,6 +12,14 @@ import { levelName, type LevelCard } from "./levelCall.js";
  *   campaign  ──▶ "<its spine's Status>. Our proposal: <its spine's Next action>."
  */
 
+/**
+ * A prepared call says only who answers and asks what is on his mind; where we stand and our proposal are held back
+ * until he asks or wants it to lead (his call_edd801b7, 29 Nov: "you're going too fast ... I'm calling you ... you're
+ * jumping into a speech", which overtakes the 28 Nov status-first opening). An opening is `<greeting>${"HELD"}<held back>`:
+ * voice.ts withGreeting says the first part and puts the second in the instructions beside it.
+ */
+export const HELD = " ||held|| ";
+export const ON_YOUR_MIND = "What's on your mind?";
 const flat = (s: string) => s.replace(/\s+/g, " ").trim();
 /** words a voice can say: no links, codes, markdown or brackets; quotes made safe for the greeting's own quotes. */
 export function sayable(s: string): string {
@@ -111,13 +119,13 @@ export function objectiveOpening(c: LevelCard, o: { onboarding?: string; open?: 
   const who = o.person ? `${sayable(o.person)} here, the manager of ${full}` : `the manager of ${full} here`;
   const r = readyFor(o.onboarding);
   const n = managerAgenda(c, o).length;
-  const stand = r ? `Ready for you today: ${READY_WORDS[r]}.` : `In one line: ${cut(c.krs, 60)}.`;
-  return `Hi ${ownerName()}, ${who}. ${stand} I'll lead you through ${n} big things, one at a time. Shall I start with ${r ? FIRST_WORDS[r] : "the first"}?`;
+  const ready = r ? ` Ready for you today: ${READY_WORDS[r]}. Start there, or what's on your mind?` : ` ${ON_YOUR_MIND}`;
+  return `Hi ${ownerName()}, ${who}.${ready}${HELD}In one line: ${cut(c.krs, 60)}. You lead him through ${n} big things, one at a time, starting with ${r ? FIRST_WORDS[r] : "the first"}.`;
 }
 /** the objective call's prepared rule: it leads through its agenda, and never re-asks what his answers settle. */
 export const objectiveRule = (c: LevelCard, o: { onboarding?: string; open?: string[]; asks?: string[] } = {}) =>
   [
-    `This call is prepared and you lead it (his words, 28 Nov: "hay como cinco grandes cosas que tienes que hablar conmigo y que me lleves"). Your greeting said who you are, what is ready for him and that you lead him through the big things. Your agenda for this call, in this order:`,
+    `This call is prepared and you lead it once he has said what is on his mind (his words, 28 Nov: "hay como cinco grandes cosas que tienes que hablar conmigo y que me lleves"; 29 Nov: "I'm calling you ... you're jumping into a speech"). Your greeting said who you are and what is ready for him, and asked what is on his mind. Your agenda for this call, in this order:`,
     ...managerAgenda(c, o).map((a, i) => `${i + 1}. ${a}`),
     `Take one item at a time: in one or two sentences say where it stands and what is ready, give your view and one proposal with its reason (for the first one: ${end(objectiveProposal(c, o))}), and settle it with him: his decision is passed with relay_to_desk as he says it. Then say which item is next and go on. He never has to guess what you have or steer you. When he raises something else, follow him, then bring him back to the next item. Before the call ends, say in one line which items are settled and which are left.`,
     "A question waiting on him in his inbox is asked here like any item: read it in plain words with our recommendation, take his answer and pass it with relay_to_desk, naming the question.",
@@ -131,22 +139,27 @@ export function campaignOpening(title: string, state: string[], card?: LevelCard
   const next = line("Next action");
   const stand = status ? cut(status, 170) : card ? cut(card.krs, 60) : "nothing written on its spine yet";
   const prop = next ? cut(next, 200) : card ? objectiveProposal(card, o) : "we agree this week's one step";
-  return `Hi ${ownerName()}, the ${levelName(title)} here. Where we stand: ${stand}. Our proposal: ${end(prop)} Shall we start there?`;
+  return `Hi ${ownerName()}, the ${levelName(title)} here. ${ON_YOUR_MIND}${HELD}Where we stand: ${stand}. Our proposal: ${end(prop)}`;
 }
 
-/** the board's first words (his Team desk partner, over every objective): how many are green, the reddest two, our order. */
+/** the board's first words (his Team desk manager, over every objective): how many are green, the reddest two, our order. */
 export function boardOpening(cards: Pick<LevelCard, "name" | "light">[], role: string, person?: string): string {
   const who = person ? `${sayable(person)} here, your ${role}` : `your ${role} here`;
-  if (!cards.length) return `Hi ${ownerName()}, ${who}, on the board of your objectives and key results. Our proposal: we go through them one by one, reddest first. Shall we start?`;
+  const hi = `Hi ${ownerName()}, ${who}. ${ON_YOUR_MIND}`;
+  if (!cards.length) return `${hi}${HELD}Our proposal: we go through his objectives in his order, top five first.`;
   const green = cards.filter((c) => c.light === "green").length;
-  const red = cards.filter((c) => c.light === "red").slice(0, 2).map((c) => cut(c.name.replace(/^[^:]{1,30}:\s*/, ""), 50));
-  const reds = red.length ? `; the reddest are ${red.join(" and ")}` : "";
-  return `Hi ${ownerName()}, ${who}, on the board of your ${cards.length} objectives and key results: ${green} green${reds}. Our proposal: we go through them one by one, reddest first, and agree each one's step for this week. Shall we start${red[0] ? ` with ${red[0]}` : ""}?`;
+  // his order is his priority (call_f096e9a9: "we can have 15, so long as we know which are the top five"): the top five by
+  // full name (several share a goal: "Get to MVP"), never a pick of the reddest across the whole list.
+  const top = cards.slice(0, 5).map((c) => cut(c.name, 60));
+  const red = cards.slice(0, 5).filter((c) => c.light === "red").map((c) => cut(c.name, 60));
+  const list = top.length > 1 ? `${top.slice(0, -1).join(", ")} and ${top[top.length - 1]}` : top[0];
+  const reds = red.length ? `; red among them: ${red.join(" and ")}` : "";
+  return `${hi}${HELD}He has ${cards.length} objectives, ${green} green. His top ${top.length}, in his order: ${list}${reds}. Our proposal: we go through them in his order, top five first, and agree each one's step for this week, starting with ${top[0]}.`;
 }
 
 /** the rule every prepared call adds: lead, never re-ask what his recorded answers settle. */
 export const PREPARED_RULE = [
-  "This call is prepared: your greeting already said where we stand and our proposal. Lead from it: when he agrees, go straight into the proposal; when he wants something else, follow him.",
+  "This call is prepared: your greeting only said who you are and asked what is on his mind, because he called you and speaks first. Where we stand and our proposal are written beside your greeting: say them, in one or two sentences, only when he asks where we stand, asks you to lead or has nothing of his own; when he wants something else, follow him.",
   "His recorded answers settle their points (his newest words in force, the brief, what earlier calls decided, all below): never ask any of them again; build on them and say which one you build on.",
-  "If the greeting was not said in his language, say the status and our proposal first, in one or two sentences, before anything else.",
+  "If the greeting was not said in his language, say it again in his language in one short sentence.",
 ].join("\n");

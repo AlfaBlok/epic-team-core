@@ -11,7 +11,7 @@ import { computeLaunch } from "../../../server/src/social/launchCompute";
 import { milestoneRunStats, personaRunStats, runsForMilestone, wakesDidSomething } from "@/lib/derive";
 import { sampleSocialData } from "@/lib/social";
 import { computeKpis } from "../../../server/src/social/kpisCompute";
-import { computeSiteKpis } from "../../../server/src/siteKpisCompute";
+import { computeSiteKpis, computeSiteSources, postMatcher, SOURCES_NOTE } from "../../../server/src/siteKpisCompute";
 import { CAMPAIGN_PRODUCT_PARTS, campaignProductFile, campaignTarget, computeMotion, parseProduct } from "../../../server/src/social/motionCompute";
 import { sampleCampaignProduct, sampleProduct, sampleMotionSpines, withFeatures, sampleFeatureList } from "@/lib/motionSample";
 import { expandFeatures } from "../../../server/src/social/productFeatures";
@@ -1443,6 +1443,19 @@ const mockMail = () => ({
       const views = [3, 2, 1, 0].flatMap((n) => [{ day: day(n), page: "/testers/", n: 4 - n }, { day: day(n), page: "github:Acme/epicspine-skill", n: n % 2 }]);
       return ok({ tenantId, shown: true, today, series: computeSiteKpis({ signups, views, today, counterSince: day(3) }) });
     },
+    /** the sample's visits per source on the home site, the sample posts named by the link that carried them. */
+    async getSiteSources(tenantId: string) {
+      const today = new Date().toISOString().slice(0, 10);
+      const day = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString().slice(0, 10);
+      const posts = sampleSocialData(tenantId).data.posts;
+      const tagged = posts.filter((p) => p.id).slice(0, 2);
+      const rows = [
+        ...tagged.map((p, i) => ({ day: day(1 + i), page: "/testers/", source: p.id!, referrer: i ? "" : "reddit.com", n: 3 - i })),
+        { day: day(2), page: "/testers/", source: "x.com", referrer: "x.com", n: 2 },
+        { day: day(1), page: "/", source: "direct", referrer: "", n: 4 },
+      ];
+      return ok({ tenantId, shown: true, today, sites: computeSiteSources(rows, postMatcher([{ repo: "sample", posts }])), note: SOURCES_NOTE });
+    },
 
     /** the mock reads no platform: no live numbers, the ledger's show. */
     async getSocialMetrics(tenantId: string, repo?: string) {
@@ -1513,6 +1526,16 @@ const mockMail = () => ({
     /** a sample campaign epic (the mock writes nothing; Keep and Undo answer like the server). */
     async getCampaignTotems() {
       return ok(mockTotems());
+    },
+    /** a sample onboarding: the first voice note read, two chapters answered, the next question asked. */
+    async getCampaignOnboarding() {
+      return ok(mockCampaignOnboarding());
+    },
+    async answerCampaignOnboarding(_t: string, _m: string, input: { chapter: string; answer: string }) {
+      const o = mockCampaignOnboarding();
+      const questions = o.questions.map((q) => (q.id === input.chapter ? { ...q, answer: input.answer, from: "answer" as const, at: new Date().toISOString() } : q));
+      const next = questions.find((q) => !q.answer) ?? null;
+      return ok({ ...o, questions, next, answered: questions.filter((q) => q.answer).length });
     },
     /** a campaign's Key results, Context and Pages tabs: the objective it serves. */
     async getCampaignWheel() {
@@ -1870,6 +1893,9 @@ const mockMail = () => ({
     },
     async briefingAnswer() {
       return { ok: true as const, filed: ["docs/his-words.json"] };
+    },
+    async listBriefingAsks() {
+      return { asks: {} };
     },
     async editRedLine() {
       throw new Error("the mock console does not change red lines");
@@ -2546,4 +2572,31 @@ function unwrittenPlan() {
   const titles = ["Goal and numbers", "Who", "Messages", "Channels", "Offer", "This week's test", "Budget", "How we measure and change"];
   const keys = ["goal", "who", "messages", "channels", "offer", "test", "budget", "measure"] as const;
   return { source: "none" as const, path: "docs/spines/root.md", repo: "demo", line: null, missing: titles, sections: keys.map((key, i) => ({ key, title: titles[i], written: false, lead: null, boxes: [], table: null, quotes: [] })) };
+}
+
+/** the mock's onboarding of a campaign. */
+function mockCampaignOnboarding() {
+  const q = (id: string, label: string, ask: string, answer = "") => ({ id, label, ask, answer, from: answer ? ("voice note" as const) : null, at: answer ? "2026-11-24T20:45:00Z" : null });
+  const questions = [
+    q("context", "Context", "What are you trying to accomplish, and why now?", "Launch Notes on X before the end of the month."),
+    q("table", "Key results", "What number would tell you this worked, and where is it today?", "100 followers, we have 6."),
+    q("product", "Product", "What is the thing, in one line: what does it cost, and how does someone start?"),
+  ];
+  return {
+    file: "docs/campaigns/epic-4/onboarding.json",
+    record: {
+      by: "Goal specialist",
+      madeAt: "2026-11-24T20:45:00Z",
+      voiceNote: { source: "WhatsApp voice note", at: "2026-11-24T20:37:00Z", transcript: "We want to launch Notes on X." },
+      objective: { name: "Notes: Launch Notes on X", words: "We want to launch Notes on X." },
+      keyResults: [
+        { label: "Notes has 100 followers on X", target: "100", now: "6", words: "100 followers, we have 6" },
+        { label: "Notes posts three times a day", target: "3 a day", now: "not said", words: "three posts a day" },
+        { label: "Notes is in the top ten of the MCP list", target: "top 10", now: "not said", words: "MCP list rank" },
+      ],
+    },
+    questions,
+    next: questions.find((x) => !x.answer) ?? null,
+    answered: questions.filter((x) => x.answer).length,
+  };
 }

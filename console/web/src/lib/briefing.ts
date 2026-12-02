@@ -6,5 +6,5 @@
 export const BRIEFING_PARAM = "briefing";
 /** "brief me" (and "briefing", "give me my briefing", "start the briefing") typed alone. */
 export const isBriefMe = (text: string) => /^\s*(?:please\s+)?(?:brief\s+me|briefing|(?:give|start)\s+(?:me\s+)?(?:my\s+|the\s+|a\s+)?briefing)(?:\s+please)?\s*[.!?]*\s*$/i.test(text);
-/** where the briefing opens: Home holds the objectives screen in both skins. */
-export const briefingHref = () => `/?${BRIEFING_PARAM}=1`;
+/** where the briefing opens: the Briefings section of the menu, in both skins . */
+export const briefingHref = () => `/briefings?${BRIEFING_PARAM}=1`;

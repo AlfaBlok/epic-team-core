@@ -774,39 +774,16 @@ describe("krNumber (vn_1e5a86e8: the number big, its words small)", () => {
   });
 });
 
-describe("his objective groups in the sidebar (his voice note 25 Nov: groups that collapse and expand, central first)", () => {
-  it("shows each group in his order with its objectives, folds one with a tap and keeps it folded in this browser", async () => {
+describe("his objectives in the sidebar: one plain list in his order (the owner, 1 Dec, call_8d4702cf: no groupings)", () => {
+  it("shows every objective in his order with no group headings, even when the file still gives them groups", async () => {
     vi.spyOn(api, "listScorecards").mockResolvedValue({ ...BODY, nodes: BODY.nodes.map((n) => (n.id === "launch" ? { ...n, group: "personal" as const } : n.id === "vault" ? { ...n, group: "central" as const } : n)) });
-    const view = render(
-      <MemoryRouter initialEntries={["/"]}>
-        <SidebarGoalSets />
-      </MemoryRouter>,
-    );
-    const groups = await screen.findAllByTestId("sidebar-group");
-    expect(groups.map((g) => g.dataset.group)).toEqual(["central", "personal"]);
-    expect(within(groups[0]).getAllByTestId("sidebar-set").map((x) => x.dataset.set)).toEqual(["vault"]);
-    fireEvent.click(within(groups[1]).getByTestId("sidebar-group-toggle"));
-    expect(within(groups[1]).queryByTestId("sidebar-set")).toBeNull();
-    expect(within(groups[1]).getByTestId("sidebar-group-toggle").getAttribute("aria-expanded")).toBe("false");
-    expect(localStorage.getItem("sidebar.group.personal.folded")).toBe("1");
-    view.unmount();
     render(
       <MemoryRouter initialEntries={["/"]}>
         <SidebarGoalSets />
       </MemoryRouter>,
     );
-    const again = await screen.findAllByTestId("sidebar-group");
-    expect(within(again[1]).queryByTestId("sidebar-set")).toBeNull();
-    expect(within(again[0]).getAllByTestId("sidebar-set")).toHaveLength(1);
-  });
-
-  it("keeps one list with no headings while no objective has a group", async () => {
-    render(
-      <MemoryRouter initialEntries={["/"]}>
-        <SidebarGoalSets />
-      </MemoryRouter>,
-    );
-    await screen.findAllByTestId("sidebar-set");
+    const shown = (await screen.findAllByTestId("sidebar-set")).map((x) => x.dataset.set);
+    expect(shown).toEqual(BODY.nodes.filter((n) => !n.foldedInto && !n.parked).map((n) => n.id));
     expect(screen.queryByTestId("sidebar-group")).toBeNull();
   });
 });

@@ -90,6 +90,12 @@ const OPEN: [string, RegExp][] = [
   // the clinic's set-up call (clinicSetup.ts): its private page and call start, the link's key the credential.
   ["GET", /^\/api\/public\/clinic\/[a-z0-9-]{2,41}\/puesta-en-marcha$/],
   ["POST", /^\/api\/public\/clinic\/[a-z0-9-]{2,41}\/setup\/calls$/],
+  // a trial clinic's magic link: its own receptionist page, the link's key the credential; its calls ride the
+  // calls route above with the same key.
+  ["GET", /^\/api\/public\/clinic\/[a-z0-9-]{2,41}\/trial$/],
+  // a tracked link from an email (crm/routes.ts): the click is filed as an event, then the browser goes on to the
+  // address stored when the link was made (never one from the request, so no open redirect).
+  ["GET", /^\/l\/[A-Za-z0-9_-]{8,40}$/],
   ["GET", /^\/api\/public\/feedback\/[\w-]{10,40}$/],
   ["POST", /^\/api\/public\/feedback\/[\w-]{10,40}\/notes(\/fbn_[a-f0-9]{8}\/(parts\/\d{1,2}|finish|discard))?$/],
   // a steps page's Done switches (steps/steps.ts): the kit script and style, and the page's ticks by its token
@@ -138,6 +144,12 @@ export const CALL_POSTS = "beat|usage|end|ask|tool|relay|lookup";
 export const NAMED_SEGMENTS = ["active", "hosts", "stats", "carry", "retire"] as const;
 const ROW_ID = `(?!(?:${NAMED_SEGMENTS.join("|")})(?:/|$))[^/]+`;
 export const TENANT_SAFE: [string, RegExp][] = [
+  // the CRM (crm/routes.ts): every handler reads and writes only the caller's own workspace (credentialWorld).
+  ["GET", /^\/api\/crm\/(companies|people|events|opportunities|analytics|pipeline|activities)$/],
+  ["GET", new RegExp(`^/api/crm/(companies|deals)/${ID}$`)],
+  ["POST", /^\/api\/crm\/(events|links|classify|deals|activities)$/],
+  ["POST", new RegExp(`^/api/crm/deals/${ID}/(move|status|value)$`)],
+  ["POST", new RegExp(`^/api/crm/activities/${ID}/done$`)],
   ["GET|POST", /^\/api\/(milestones|personas|assignments|runs|needs-owner)$/],
   ["GET|PATCH|PUT|DELETE", new RegExp(`^/api/(milestones|personas|assignments)/${ROW_ID}$`)],
   ["GET|PATCH", new RegExp(`^/api/(runs|needs-owner)/${ROW_ID}$`)],
@@ -177,17 +189,12 @@ export const TENANT_SAFE: [string, RegExp][] = [
   ["POST", new RegExp(`^/api/tenants/${ID}/desk/pass$`)],
   // Play on a desk reply (voice/speak.ts): stateless, reads and writes nothing, the words come from the page.
   ["POST", /^\/api\/voice\/speak$/],
+  // the world desk's Call; a new workspace's onboarding is a mode of it (its relay writes the first objective in
+  // that world only, app.ts worldVoice), so warm, active/end and relay are here, where the onboarding routes were.
   ["GET", new RegExp(`^/api/tenants/${ID}/desk/voice/(state|calls)$`)],
-  ["POST", new RegExp(`^/api/tenants/${ID}/desk/voice/calls$`)],
-  ["POST", new RegExp(`^/api/tenants/${ID}/desk/voice/calls/${ID}/(beat|usage|end|ask|lookup)$`)],
+  ["POST", new RegExp(`^/api/tenants/${ID}/desk/voice/(calls|calls/warm|active/end)$`)],
+  ["POST", new RegExp(`^/api/tenants/${ID}/desk/voice/calls/${ID}/(beat|usage|end|ask|lookup|relay)$`)],
   ["GET", new RegExp(`^/api/tenants/${ID}/desk/voice/calls/${ID}/(status|ask/${ID})$`)],
-  // a new workspace's onboarding call (voice/routes.ts mountOnboardingVoice): one Voice per path world, which must
-  // be the caller's (the request-scoped store's getTenant, another world a 404); every call route is its owner's own
-  // (ownerOnly), its relay writes the objective in that world only (app.ts).
-  ["GET", new RegExp(`^/api/tenants/${ID}/onboarding/voice/(state|calls)$`)],
-  ["POST", new RegExp(`^/api/tenants/${ID}/onboarding/voice/(calls|calls/warm|active/end)$`)],
-  ["POST", new RegExp(`^/api/tenants/${ID}/onboarding/voice/calls/${ID}/(beat|usage|end|relay)$`)],
-  ["GET", new RegExp(`^/api/tenants/${ID}/onboarding/voice/calls/${ID}/status$`)],
   // the social briefer's Call (/marketing, voice/routes.ts mountOwnCall "/voice/marketing"): the owner opens it on the
   // social product's customer site through the door. Every call route is ownerOnly (the owner's session, from the
   // page) and answers only the home world (another world gets a 404). Off this list the state read was 403, so his
@@ -196,7 +203,7 @@ export const TENANT_SAFE: [string, RegExp][] = [
   ["POST", /^\/api\/voice\/marketing\/(calls|calls\/warm|active\/end)$/],
   ["POST", new RegExp(`^/api/voice/marketing/calls/${ID}/(${CALL_POSTS})$`)],
   ["GET", new RegExp(`^/api/voice/marketing/calls/${ID}/(status|ask/${ID})$`)],
-  // the Team desk partner's Call (voice/routes.ts mountCoachVoice "/voice/coach"), the briefer's rule (28 Nov,
+  // the Team desk manager's Call (voice/routes.ts mountCoachVoice "/voice/coach"), the briefer's rule (28 Nov,
   // vn_cc825282 "If I call the Epic Social guy, I call him from Epic Social"): off these lists his the social product login met
   // 403 world_scope, so the social product had no Partner and no phone directory.
   ["GET", /^\/api\/voice\/coach\/(state|calls)$/],
@@ -301,6 +308,10 @@ export const TENANT_SAFE: [string, RegExp][] = [
   // the campaign's Key results, Context and Pages tabs: the key results, where-we-are and pages of the wheel it
   // serves (the same campaignWheels), read only.
   ["GET", new RegExp(`^/api/tenants/${ID}/campaigns/${ID}/wheel$`)],
+  // the Goal specialist's onboarding of the campaign (its chapters folder in the campaign's own repo, the same
+  // campaignMilestone): read it, read the first voice note into it, answer one chapter's question.
+  ["GET", new RegExp(`^/api/tenants/${ID}/campaigns/${ID}/onboarding$`)],
+  ["POST", new RegExp(`^/api/tenants/${ID}/campaigns/${ID}/onboarding/(voice-note|answer)$`)],
   // the owner writes the Plan's eight sections (the campaign's own spine, through the same campaignMilestone).
   ["POST", new RegExp(`^/api/tenants/${ID}/campaigns/${ID}/plan/sections$`)],
   ["POST", new RegExp(`^/api/tenants/${ID}/campaigns/${ID}/(slide|slide/keep|slide/undo|observation|product-note)$`)], // product-note, a Product tab slide note
@@ -506,7 +517,7 @@ export const DOOR_SAFE: [string, RegExp][] = [
   ["POST", /^\/api\/voice\/marketing\/(calls|calls\/warm|active\/end)$/],
   ["POST", new RegExp(`^/api/voice/marketing/calls/${ID}/(${CALL_POSTS})$`)],
   ["GET", new RegExp(`^/api/voice/marketing/calls/${ID}/(status|ask/${ID})$`)],
-  // the Team desk partner's Call (voice/routes.ts mountCoachVoice "/voice/coach"), the briefer's rule (28 Nov,
+  // the Team desk manager's Call (voice/routes.ts mountCoachVoice "/voice/coach"), the briefer's rule (28 Nov,
   // vn_cc825282 "If I call the Epic Social guy, I call him from Epic Social"): off these lists his the social product login met
   // 403 world_scope, so the social product had no Partner and no phone directory.
   ["GET", /^\/api\/voice\/coach\/(state|calls)$/],
@@ -562,6 +573,8 @@ export const DOOR_HOME: [string, RegExp][] = [
   ["GET", /^\/api\/(pursuits|scorecards|totems|pages|goals|wheels)$/],
   ["GET", new RegExp(`^/api/scorecards/${ID}/where-we-are$`)],
   ["GET", new RegExp(`^/api/pursuits/${ID}/(plan|desk|kit)$`)],
+  // the Engine share page in Tools: how many of the owner's products run on 80% of the shared engine, read only
+  ["GET", /^\/api\/engine\/share$/],
   ["GET", new RegExp(`^/api/totems/${ID}/(?!prompt$)${ID}$`)],
   ["GET", new RegExp(`^/api/(wheels|trackers)/${ID}$`)],
   ["GET", new RegExp(`^/api/homes/${ID}/${ID}$`)],
@@ -643,6 +656,8 @@ const OWNER_ONLY: [string, RegExp][] = [
  */
 const OWNER_WORLD_READS: [string, RegExp][] = [
   ["GET", /^\/api\/(scorecards|pursuits)$/],
+  // the Engine share page: the owner's products on the shared engine, read only
+  ["GET", /^\/api\/engine\/share$/],
   // an objective's Social kit tab on the social site: its kit.json, previews and fonts, read only
   ["GET", new RegExp(`^/api/pursuits/${ID}/kit(/(previews|fonts)/[\\w.-]+)?$`)],
   // an objective's Plan tab, read from the campaign spine it names.
@@ -692,7 +707,7 @@ const OWN_DATA_WORLD_CALLS: [string, RegExp][] = [
   ["POST", /^\/api\/voice\/marketing\/(calls|calls\/warm|active\/end)$/],
   ["POST", new RegExp(`^/api/voice/marketing/calls/${ID}/(${CALL_POSTS})$`)],
   ["GET", new RegExp(`^/api/voice/marketing/calls/${ID}/(status|ask/${ID})$`)],
-  // the Team desk partner's Call (voice/routes.ts mountCoachVoice "/voice/coach"), the briefer's rule (28 Nov,
+  // the Team desk manager's Call (voice/routes.ts mountCoachVoice "/voice/coach"), the briefer's rule (28 Nov,
   // vn_cc825282 "If I call the Epic Social guy, I call him from Epic Social"): off these lists his the social product login met
   // 403 world_scope, so the social product had no Partner and no phone directory.
   ["GET", /^\/api\/voice\/coach\/(state|calls)$/],
@@ -704,6 +719,11 @@ const OWN_DATA_WORLD_CALLS: [string, RegExp][] = [
   ["POST", new RegExp(`^/api/objectives/${ID}/voice/(calls|calls/warm|active/end)$`)],
   ["POST", new RegExp(`^/api/objectives/${ID}/voice/calls/${ID}/(${CALL_POSTS})$`)],
   ["GET", new RegExp(`^/api/objectives/${ID}/voice/calls/${ID}/(status|ask/${ID})$`)],
+  // an objective's briefing switch and his special asks for its briefing, from the Briefings section of either app
+  // (app.ts asHomeWorldAt runs them as the home world, like the calls above).
+  ["POST", new RegExp(`^/api/pursuits/${ID}/briefing$`)],
+  ["POST", /^\/api\/briefing\/answer$/],
+  ["GET", /^\/api\/briefing\/asks$/],
 ];
 let dataRepoRead: { at: number; repo?: string } | undefined;
 /** the home world's data repo (owner/name, lower case), read from the home checkout's pointer; undefined without one. */
@@ -747,6 +767,17 @@ const isOwnersOwnWorld = (db: DB, identity: Identity): boolean => {
 const matches = (rules: [string, RegExp][], method: string, path: string) =>
   rules.some(([m, re]) => m.split("|").includes(method) && re.test(path));
 
+/**
+ * the calls an agent job of the home
+ * world makes through the agent gateway (a world box on 127.0.0.1:8760) beside the world-safe ones: the WhatsApp skill's
+ * send routes (hosted notify/whatsappSkill.ts). Each is still gated by the holder's run (x-run-id: only the persona that
+ * holds whatsapp-notify sends) and every limit of the notifier; another world's token never reaches them (gateway.ts).
+ */
+const HOME_AGENT_CALLS: [string, RegExp][] = [
+  ["GET", /^\/api\/notify\/whatsapp\/(holder|skill\/pending)$/],
+  ["POST", /^\/api\/notify\/whatsapp\/skill\/(flush|test|alert|reply|scorecard)$/],
+];
+export const isHomeAgentCall = (method: string, path: string) => matches(HOME_AGENT_CALLS, method === "HEAD" ? "GET" : method, path);
 export const isOpen = (method: string, path: string) => matches(OPEN, method === "HEAD" ? "GET" : method, path);
 export const isTenantSafe = (method: string, path: string) => matches(TENANT_SAFE, method === "HEAD" ? "GET" : method, path);
 export const isDoorSafe = (method: string, path: string) => matches(DOOR_SAFE, method === "HEAD" ? "GET" : method, path);

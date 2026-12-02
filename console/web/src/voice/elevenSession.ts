@@ -30,6 +30,8 @@ export interface ElevenHooks {
   onError(message: string): void;
   /** each microphone stream the ElevenLabs client opens (at start and on a restart), so the page can watch its track. */
   onMic?(stream: MediaStream): void;
+  /** the line's speech score for his microphone (0..1), when the agent sends it. */
+  onVad?(score: number): void;
 }
 
 export interface ElevenLine {
@@ -44,6 +46,8 @@ export interface ElevenLine {
   context(text: string): void;
   /** his microphone's volume as the line hears it now (0..1, small for speech). */
   level?(): number;
+  /** the agent's loudness on his speaker (0 keeps a repeat check-in silent, 1 is normal). */
+  volume?(v: number): void;
 }
 
 /**
@@ -67,7 +71,8 @@ export async function catchMic<T>(seen: ((s: MediaStream) => void) | undefined, 
 }
 
 /** a manager's voice on a switched call is asked for with its name as a tag (<Sophia>…</Sophia>): never shown as words. */
-export const withoutVoiceTags = (t: string) => t.replace(/<\/?[A-Z][A-Za-z]{1,20}>/g, "").replace(/\s{2,}/g, " ").trim();
+// also the expressive voice's stage directions ("[thoughtful]", "[amable]", Eleven v4): acted, never said or shown
+export const withoutVoiceTags = (t: string) => t.replace(/<\/?(?:[A-Z][A-Za-z]{1,20}|default)>/g, "").replace(/\[[\p{Ll} ]{2,30}\]/gu, "").replace(/\s{2,}/g, " ").trim();
 
 export async function startEleven(h: ElevenHooks): Promise<ElevenLine> {
   let convId: string | undefined;
@@ -87,6 +92,7 @@ export async function startEleven(h: ElevenHooks): Promise<ElevenLine> {
       if (text?.replace(/[.\s…]/g, "")) h.onLine(m.role === "user" ? "owner" : "voice", text);
     },
     onModeChange: ({ mode }) => h.onMode(mode === "speaking"),
+    onVadScore: ({ vadScore }) => h.onVad?.(vadScore),
     onDisconnect: (d) => h.onEnded(d.reason === "agent" ? "bye" : d.reason === "user" ? "hangup" : "line_dropped"),
     onError: (message) => h.onError(message),
   }));
@@ -101,6 +107,13 @@ export async function startEleven(h: ElevenHooks): Promise<ElevenLine> {
         return (conv as { getInputVolume?: () => number }).getInputVolume?.() ?? 0;
       } catch {
         return 0;
+      }
+    },
+    volume: (v) => {
+      try {
+        conv.setVolume({ volume: v });
+      } catch {
+        /* the line is closing */
       }
     },
     context: (text) => {

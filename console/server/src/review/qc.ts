@@ -306,7 +306,53 @@ export const MATCH_SCHEMA = {
   required: ["why", "ticket"],
   properties: { why: { type: "string" }, ticket: { type: "string" } },
 } as const;
-export const JUDGE_SCHEMAS = { qc: QC_JUDGE_SCHEMA, groups: DELIVERY_GROUPS_SCHEMA, live: DELIVERY_LIVE_SCHEMA, dryrun: ASK_DRY_RUN_SCHEMA, match: MATCH_SCHEMA } as const;
+/** the objective miner: each objective or key result change one entry of his asks for, with his exact words */
+export const OBJECTIVE_CHANGES_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["changes"],
+  properties: {
+    changes: {
+      type: "array",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["kind", "objective", "keyResult", "to", "target", "quote", "settled", "why"],
+        properties: {
+          kind: {
+            type: "string",
+            enum: ["new_objective", "rename_objective", "rename_key_result", "add_key_result", "remove_key_result", "set_target", "move_key_result", "park_objective", "unpark_objective"],
+          },
+          objective: { type: "string" },
+          keyResult: { type: "string" },
+          to: { type: "string" },
+          target: { type: "string" },
+          quote: { type: "string" },
+          settled: { type: "boolean" },
+          why: { type: "string" },
+        },
+      },
+    },
+  },
+} as const;
+/** does the owner's special ask for an objective's briefing change its picture, and how (the briefing picture's view,
+ * the hosted objective picture); the briefing script asks it once per ask. */
+export const BRIEFING_PICTURE_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["redraw", "why", "title", "show", "order", "progress", "tickets", "testers"],
+  properties: {
+    redraw: { type: "boolean" },
+    why: { type: "string" },
+    title: { type: "string" },
+    show: { type: "string", enum: ["all", "not_green", "red"] },
+    order: { type: "string", enum: ["colour", "listed"] },
+    progress: { type: "boolean" },
+    tickets: { type: "boolean" },
+    testers: { type: "string", enum: ["show", "hide", "first"] },
+  },
+} as const;
+export const JUDGE_SCHEMAS = { qc: QC_JUDGE_SCHEMA, groups: DELIVERY_GROUPS_SCHEMA, live: DELIVERY_LIVE_SCHEMA, dryrun: ASK_DRY_RUN_SCHEMA, match: MATCH_SCHEMA, objchanges: OBJECTIVE_CHANGES_SCHEMA, briefpicture: BRIEFING_PICTURE_SCHEMA } as const;
 export type JudgeSchemaName = keyof typeof JUDGE_SCHEMAS;
 
 export const QC_IMAGES_MAX = 8;
@@ -348,7 +394,7 @@ export function anthropicQcJudge(key: () => Promise<string | undefined>, f: type
   };
 }
 
-/** POST /api/review-qc/judge {prompt, images:[{label, data, mediaType}], schema?: "qc"|"groups"|"live"|"dryrun"} → the model's answer
+/** POST /api/review-qc/judge {prompt, images:[{label, data, mediaType}], schema?: "qc"|"groups"|"live"|"dryrun"|"match"|"objchanges"|"briefpicture"} → the model's answer
  * (the card check calls it; a delivery check with `groups` and `live`; the ask dry run with `dryrun`, E996-S43; new or
  * existing with `match`). */
 export function mountQcJudge(api: Hono, judge: QcJudge) {

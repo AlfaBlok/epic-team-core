@@ -7,7 +7,10 @@ import type { MilestoneRef } from "./milestone.js";
 import type { SpinesJson } from "./spines.js";
 import type { Tree } from "./tree.js";
 import type { OwnerInfo } from "../tenancy/owner.js";
-import type { TreeJob, TreeReply } from "./treeWorkerRun.js";
+import type { MatchJob, RunJob, ScanJob, TreeJob, TreeReply } from "./treeWorkerRun.js";
+import { runOffJob } from "./offJobs.js";
+import type { FileMatch } from "../desk/requests.js";
+import type { ScanPlan, scanPlan } from "../inbox/refsScan.js";
 
 /**
  * milestone trees built off the event loop. `buildTree` is synchronous and reads every spine and ticket file
@@ -24,7 +27,13 @@ import type { TreeJob, TreeReply } from "./treeWorkerRun.js";
 export interface TreeOff {
   available(): boolean;
   buildOff(reposRoot: string, m: MilestoneRef & { title?: string }, spines: SpinesJson | undefined, owner: OwnerInfo): Promise<{ value: Tree; deps: Deps }>;
-  stats(): { builds: number; failures: number; starts: number; deaths: number; queued: number };
+  /** inbox/refsScan.ts scanPlan on the worker (the spine files read there). */
+  scanOff(plan: ScanPlan, repoDir: string, repoName: string): Promise<ReturnType<typeof scanPlan>>;
+  /** desk/requests.ts matchFile on the worker (the file read there; his words sent once per change). */
+  matchOff(file: string, repo: string, rel: string, wantedKey: string, bySh: Map<string, Set<string>>): Promise<FileMatch>;
+  /** a named job of adapters/offJobs.ts on the worker (the scorecards, held posts past their time). */
+  runOff<T>(kind: string, args: unknown): Promise<T>;
+  stats(): { builds: number; scans: number; matches: number; runs: number; failures: number; starts: number; deaths: number; queued: number };
   close(): void;
 }
 
@@ -42,10 +51,15 @@ export function createTreeOff(file: URL | undefined = treeWorkerFile(), log: (m:
   let nextSid = 1;
   let failedStarts = 0;
   let closed = false;
-  const st = { builds: 0, failures: 0, starts: 0, deaths: 0 };
+  const st = { builds: 0, scans: 0, matches: 0, runs: 0, failures: 0, starts: 0, deaths: 0 };
   /** spines.py outputs by object: the id the worker keeps it under (reset when a new worker starts). */
   let sids = new WeakMap<object, number>();
   const pending = new Map<number, { job: TreeJob; spines: SpinesJson | undefined; resolve: (v: { value: Tree; deps: Deps }) => void; reject: (e: Error) => void }>();
+  const scanning = new Map<number, { resolve: (v: ReturnType<typeof scanPlan>) => void; reject: (e: Error) => void }>();
+  const running = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
+  const matching = new Map<number, { job: MatchJob; bySh: Map<string, Set<string>>; resolve: (v: FileMatch) => void; reject: (e: Error) => void }>();
+  /** the words key the running worker holds (reset when a new worker starts) */
+  let wordsSent: string | undefined;
 
   const start = (): Worker | undefined => {
     if (worker || !file || closed || failedStarts >= 3) return worker;
@@ -53,9 +67,51 @@ export function createTreeOff(file: URL | undefined = treeWorkerFile(), log: (m:
       const w = new Worker(file, { workerData: { identity: identity(), sites: sites() } });
       st.starts++;
       sids = new WeakMap();
+      wordsSent = undefined;
       w.unref();
       w.on("message", (r: TreeReply) => {
         failedStarts = 0;
+        const rn = running.get(r.id);
+        if (rn) {
+          running.delete(r.id);
+          if ("done" in r) {
+            st.runs++;
+            rn.resolve(r.done);
+          } else {
+            st.failures++;
+            rn.reject(new Error("error" in r ? r.error.split("\n")[0] : "tree worker: bad run reply"));
+          }
+          return;
+        }
+        const mt = matching.get(r.id);
+        if (mt) {
+          if ("needWords" in r) {
+            // the worker holds other words (a newer scan's, or it restarted): send them again with the file
+            w.postMessage({ id: r.id, match: { ...mt.job.match, bySh: mt.bySh } } satisfies MatchJob);
+            return;
+          }
+          matching.delete(r.id);
+          if ("match" in r) {
+            st.matches++;
+            mt.resolve(r.match);
+          } else {
+            st.failures++;
+            mt.reject(new Error("error" in r ? r.error.split("\n")[0] : "tree worker: bad match reply"));
+          }
+          return;
+        }
+        const sc = scanning.get(r.id);
+        if (sc) {
+          scanning.delete(r.id);
+          if ("scan" in r) {
+            st.scans++;
+            sc.resolve(r.scan);
+          } else {
+            st.failures++;
+            sc.reject(new Error("error" in r ? r.error.split("\n")[0] : "tree worker: bad scan reply"));
+          }
+          return;
+        }
         const p = pending.get(r.id);
         if (!p) return;
         if ("need" in r) {
@@ -71,14 +127,26 @@ export function createTreeOff(file: URL | undefined = treeWorkerFile(), log: (m:
           p.reject(e);
         } else {
           st.builds++;
-          p.resolve({ value: r.tree as Tree, deps: r.deps });
+          if ("tree" in r) p.resolve({ value: r.tree as Tree, deps: r.deps });
         }
       });
       const gone = (why: string) => {
         if (worker !== w) return;
         worker = undefined;
         st.deaths++;
-        log(`tree worker: ${why}; ${pending.size} build(s) in flight failed, it restarts on the next build`);
+        log(`tree worker: ${why}; ${pending.size} build(s) and ${scanning.size + matching.size + running.size} job(s) in flight failed, it restarts on the next build`);
+        for (const [id, rn] of running) {
+          running.delete(id);
+          rn.reject(new Error(`tree worker: ${why}`));
+        }
+        for (const [id, mt] of matching) {
+          matching.delete(id);
+          mt.reject(new Error(`tree worker: ${why}`));
+        }
+        for (const [id, sc] of scanning) {
+          scanning.delete(id);
+          sc.reject(new Error(`tree worker: ${why}`));
+        }
         for (const [id, p] of pending) {
           pending.delete(id);
           p.reject(new Error(`tree worker: ${why}`));
@@ -125,7 +193,52 @@ export function createTreeOff(file: URL | undefined = treeWorkerFile(), log: (m:
         }
       });
     },
-    stats: () => ({ ...st, queued: pending.size }),
+    scanOff(plan, repoDir, repoName) {
+      const w = start();
+      if (!w) return Promise.reject(new Error("tree worker: not running"));
+      const id = nextId++;
+      return new Promise((resolve, reject) => {
+        scanning.set(id, { resolve, reject });
+        try {
+          w.postMessage({ id, scan: { plan, repoDir, repoName } } satisfies ScanJob);
+        } catch (e) {
+          scanning.delete(id);
+          reject(e as Error);
+        }
+      });
+    },
+    matchOff(file, repo, rel, wantedKey, bySh) {
+      const w = start();
+      if (!w) return Promise.reject(new Error("tree worker: not running"));
+      const id = nextId++;
+      const job: MatchJob = { id, match: { file, repo, rel, wantedKey } };
+      const msg: MatchJob = wordsSent === wantedKey ? job : { id, match: { ...job.match, bySh } };
+      wordsSent = wantedKey;
+      return new Promise((resolve, reject) => {
+        matching.set(id, { job, bySh, resolve, reject });
+        try {
+          w.postMessage(msg);
+        } catch (e) {
+          matching.delete(id);
+          reject(e as Error);
+        }
+      });
+    },
+    runOff<T>(kind: string, args: unknown): Promise<T> {
+      const w = start();
+      if (!w) return Promise.reject(new Error("tree worker: not running"));
+      const id = nextId++;
+      return new Promise<T>((resolve, reject) => {
+        running.set(id, { resolve: resolve as (v: unknown) => void, reject });
+        try {
+          w.postMessage({ id, run: { kind, args } } satisfies RunJob);
+        } catch (e) {
+          running.delete(id);
+          reject(e as Error);
+        }
+      });
+    },
+    stats: () => ({ ...st, queued: pending.size + scanning.size + matching.size + running.size }),
     close() {
       closed = true;
       void worker?.terminate();
@@ -139,4 +252,19 @@ let shared: TreeOff | undefined;
 export function treeOff(): TreeOff {
   shared ??= createTreeOff();
   return shared;
+}
+
+/**
+ * run a named job (adapters/offJobs.ts) on the tree worker; with no worker, or when the worker fails or dies,
+ * the same function runs here on the main thread, so the caller gets the same answer either way.
+ */
+export async function runOffOrHere<T>(kind: string, args: unknown, off: TreeOff = treeOff(), log: (m: string) => void = (m) => console.warn(m)): Promise<T> {
+  if (off.available()) {
+    try {
+      return await off.runOff<T>(kind, args);
+    } catch (e) {
+      log(`tree worker: ${kind} failed (${(e as Error).message}); ran it on the main thread`);
+    }
+  }
+  return runOffJob(kind, args) as T;
 }

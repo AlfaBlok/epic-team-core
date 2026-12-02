@@ -2,6 +2,7 @@ import type { DB } from "../db.js";
 import type { T3Client, T3ThreadState } from "../t3/client.js";
 import { errorText } from "../t3/client.js";
 import { type HostId, mainHost, workerHost } from "../identity.js";
+import { sqlOff } from "../sqlOff.js";
 
 /**
  * stop the provider session of a home thread once its wake has ended. T3 keeps a thread's Claude process alive
@@ -53,13 +54,11 @@ interface Candidate {
 }
 
 const ms = (s?: string | null) => (s ? Date.parse(s) : NaN);
-const safeAll = <T>(db: DB, sql: string, ...args: unknown[]): T[] => {
-  try {
-    return db.prepare(sql).all(...args) as T[];
-  } catch {
-    return []; // a table this db lacks (tests, an older schema)
-  }
-};
+/** a read on the off-thread reader (these scans held the console's thread every minute). */
+const safeAll = <T>(db: DB, sql: string, ...args: unknown[]): Promise<T[]> =>
+  sqlOff(db)
+    .all<T>(sql, ...args)
+    .catch(() => [] as T[]); // a table this db lacks (tests, an older schema)
 
 export function createIdleStopper(d: IdleStopDeps) {
   const now = d.now ?? Date.now;
@@ -72,34 +71,45 @@ export function createIdleStopper(d: IdleStopDeps) {
   const recent: IdleStop[] = [];
 
   /** Threads of other kinds that may share an id with a link row (never touched). */
-  const foreign = () =>
+  const foreign = async () =>
     new Set(
-      [
-        ...safeAll<{ t: string }>(d.db, "SELECT thread_id AS t FROM desk_session WHERE thread_id IS NOT NULL"),
-        ...safeAll<{ t: string }>(d.db, "SELECT thread_id AS t FROM ticket_session WHERE thread_id IS NOT NULL"),
-        ...safeAll<{ t: string }>(d.db, "SELECT thread_id AS t FROM cycle_handover WHERE thread_id IS NOT NULL"),
-      ].map((r) => r.t),
+      (
+        await Promise.all([
+          safeAll<{ t: string }>(d.db, "SELECT thread_id AS t FROM desk_session WHERE thread_id IS NOT NULL"),
+          safeAll<{ t: string }>(d.db, "SELECT thread_id AS t FROM ticket_session WHERE thread_id IS NOT NULL"),
+          safeAll<{ t: string }>(d.db, "SELECT thread_id AS t FROM cycle_handover WHERE thread_id IS NOT NULL"),
+        ])
+      )
+        .flat()
+        .map((r) => r.t),
     );
 
   /** Home threads with their newest console run (open or ended). */
-  const candidates = (): Candidate[] =>
-    safeAll<{ thread_id: string; host: string; project_id: string | null; id: string; ended_at: string | null; launch_host: string | null }>(
+  const candidates = async (): Promise<Candidate[]> =>
+    (
+      await safeAll<{ thread_id: string; host: string; project_id: string | null; id: string; ended_at: string | null; launch_host: string | null }>(
       d.db,
       `SELECT l.thread_id, l.host, l.project_id, r.id, r.ended_at, r.launch_host
          FROM cycle_assignment_link l
          JOIN runs r ON r.id = (SELECT r2.id FROM runs r2 WHERE r2.thread_id = l.thread_id ORDER BY r2.started_at DESC LIMIT 1)
         WHERE l.thread_id IS NOT NULL AND l.thread_id NOT LIKE 'thread:delegated-task:%'`,
+      )
     ).map((r) => ({ threadId: r.thread_id, linkHost: r.host, projectId: r.project_id, runId: r.id, endedAt: r.ended_at, launchHost: r.launch_host }));
 
-  /** An open console run on the thread, or an open child run (a delegated worker) of any run on it. */
-  const openWork = (threadId: string): boolean =>
-    safeAll(
-      d.db,
-      `SELECT 1 FROM runs WHERE (thread_id = ? AND ended_at IS NULL)
-          OR (ended_at IS NULL AND parent_run_id IN (SELECT id FROM runs WHERE thread_id = ?)) LIMIT 1`,
-      threadId,
-      threadId,
-    ).length > 0;
+  /**
+   * Threads with an open console run on them, or an open child run (a delegated worker) of any run on them. One read
+   * per pass (was one scan of all runs per home thread, ~20 ms each on production's 20k runs).
+   */
+  const openWork = async (): Promise<Set<string>> =>
+    new Set(
+      (
+        await safeAll<{ t: string }>(
+          d.db,
+          `SELECT thread_id AS t FROM runs WHERE ended_at IS NULL AND thread_id IS NOT NULL
+           UNION SELECT p.thread_id FROM runs c JOIN runs p ON p.id = c.parent_run_id WHERE c.ended_at IS NULL AND p.thread_id IS NOT NULL`,
+        )
+      ).map((r) => r.t),
+    );
 
   const lastTurnEnd = (st: T3ThreadState): number =>
     Math.max(0, ...(st.runs ?? []).map((r) => ms(r.completedAt ?? undefined)).filter((n) => Number.isFinite(n)));
@@ -107,15 +117,15 @@ export function createIdleStopper(d: IdleStopDeps) {
   /** One sweep. Returns the threads settled now. Never throws. */
   async function tick(): Promise<IdleStop[]> {
     const t = now();
-    const skip = foreign();
+    const [skip, busy, all] = await Promise.all([foreign(), openWork(), candidates()]);
     const stopped: IdleStop[] = [];
     let reads = 0;
-    for (const c of candidates()) {
+    for (const c of all) {
       if (reads >= maxReads) break;
       if (skip.has(c.threadId) || done.get(c.threadId) === c.runId) continue;
       const ended = ms(c.endedAt);
       if (!Number.isFinite(ended) || t - ended < afterEndMs || t - ended > IDLE_STOP_LOOKBACK_MS) continue;
-      if (openWork(c.threadId)) continue;
+      if (busy.has(c.threadId)) continue;
       const host: Host = (c.launchHost ?? c.linkHost) === workerHost() ? workerHost() : mainHost();
       const client = d.clientFor(host);
       if (!client?.settleThread) continue;
@@ -137,6 +147,8 @@ export function createIdleStopper(d: IdleStopDeps) {
           const kids = await client.listChildThreads(c.projectId, c.threadId);
           if (kids.some((k) => LIVE_CHILD.has(k.status))) continue;
         }
+        // the pass read open work once at its start: a run that began on this thread since then still keeps it awake
+        if ((await openWork()).has(c.threadId)) continue;
         await client.settleThread(c.threadId);
         done.set(c.threadId, c.runId);
         const s: IdleStop = { threadId: c.threadId, host, runId: c.runId, at: new Date(t).toISOString() };

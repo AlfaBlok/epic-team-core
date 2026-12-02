@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { openDb } from "../src/db.js";
-import { elevenCalls, READY_LINK_MS } from "../src/voice/elevenAgent.js";
+import { ELEVEN_AGENT_NAME, elevenCalls, READY_LINK_MS } from "../src/voice/elevenAgent.js";
 import { createVoice, VOICE_TOOLS } from "../src/voice/voice.js";
 
 /**
@@ -17,7 +17,7 @@ function fake() {
   const f = vi.fn(async (url: string, init: RequestInit) => {
     const u = new URL(url);
     const ok = (j: unknown) => new Response(JSON.stringify(j), { status: 200 });
-    if (u.pathname === "/v1/convai/agents") return ok({ agents: [{ agent_id: "agent_1", name: "EpicTeam Team desk call" }] });
+    if (u.pathname === "/v1/convai/agents") return ok({ agents: [{ agent_id: "agent_1", name: ELEVEN_AGENT_NAME }] });
     if (init.method === "PATCH" || /\/agents\/agent_1$/.test(u.pathname)) return ok({});
     if (u.pathname === "/v1/convai/conversation/get-signed-url") {
       const s = `wss://el/conv?sig=${++n}`;

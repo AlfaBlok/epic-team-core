@@ -7,6 +7,7 @@ import { depsChanged, depsChangedAsync, trackDeps } from "../src/adapters/fileDe
 import { createTreeOff, treeWorkerFile } from "../src/adapters/treeOff.js";
 import { createTreeMemo } from "../src/adapters/treeMemo.js";
 import type { SpinesJson } from "../src/adapters/spines.js";
+import { scanTree, scanTreeOff } from "../src/inbox/refs.js";
 
 // milestone trees are built in a worker thread so the console's event loop stays free; the worker must
 // give exactly the tree and file deps the inline build gives, and the memo must fall back to the inline build.
@@ -71,6 +72,28 @@ const off = createTreeOff(dev, () => {});
 afterAll(() => off.close());
 
 describe("tree worker", () => {
+  it("scans the spine files for references off the main thread with the inline answer", async () => {
+    write("tree/docs/spines/root.md", ROOT.replace("| T-2 | Needs a decision |", "| T-2 | Needs a decision, waits on ops/PLAN-10-A7 |").replace("| T-1 | Ship the first thing |", "| T-1 | Ship it, waits on ops/PLAN-10-A9 |") + "\n- [waits on PLAN-10-A3 row T-4] the chain head waits\n- [waits on PLAN-10-A4 row Z-9] no such row\n");
+    write("tree/docs/spines/child.md", CHILD.replace("Status: active\n\n## Issue", "Status: active\nWaiting on: ops/PLAN-10-A5\n\n## Issue"));
+    const s = spines();
+    const tree = buildTree(reposRoot, M, s, OWNER);
+    const dir = path.join(reposRoot, "tree");
+    const inline = scanTree(buildTree(reposRoot, M, s, OWNER), dir, "tree");
+    expect(inline.waits.length).toBeGreaterThanOrEqual(4);
+    const viaWorker = await scanTreeOff(tree, dir, "tree", off);
+    expect(viaWorker.waits).toEqual(inline.waits);
+    expect([...viaWorker.rows]).toEqual([...inline.rows]);
+    expect(off.stats().scans).toBe(1);
+    // one scan per tree object, answered as independent copies
+    viaWorker.waits[0].code = "changed";
+    const again = await scanTreeOff(tree, dir, "tree", off);
+    expect(again.waits).toEqual(inline.waits);
+    expect(off.stats().scans).toBe(1);
+    // a worker that is not there: the scan runs inline, same answer
+    const down = createTreeOff(undefined, () => {});
+    expect(await scanTreeOff(buildTree(reposRoot, M, s, OWNER), dir, "tree", down)).toEqual(inline);
+  });
+
   it("builds the same tree and the same file deps as the inline build", async () => {
     const s = spines();
     const inline = trackDeps(() => buildTree(reposRoot, M, s, OWNER));

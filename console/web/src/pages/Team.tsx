@@ -3,7 +3,7 @@ import { Slot, SlotStack, useSlotReady } from "@/components/slot";
 import { RedLineBand } from "@/components/ownerPriority";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { InboxLine } from "@/components/inboxLine";
-import { ArrowDown, ArrowUp, Clock, ExternalLink, MessageSquare, MessagesSquare, Phone, Pin, PinOff, Plus, Workflow } from "lucide-react";
+import { ArrowDown, ArrowUp, Clock, ExternalLink, MessageSquare, MessagesSquare, Pin, PinOff, Plus, Workflow } from "lucide-react";
 import { useMemo, useState, type ReactNode } from "react";
 import { ACTIVE_THREAD_STATUSES, api } from "@/api";
 import { useQuery, useWaitingList } from "@/lib/data";
@@ -19,6 +19,7 @@ import { Button } from "@/components/ui/button";
 import { CardButton } from "@/components/ui/cardButton";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
+import { DeskCall } from "@/voice/DeskCall";
 import { Empty, ErrorBox, Loading, OutcomeBadge, PageHeader, PHONE_TAP, RelTime } from "@/components/common";
 import { WaitingOnYou } from "@/components/waiting";
 import { ClosedGoalsFold, InboxDecisions, InboxDoneForReview, InboxSnoozedReviews, InboxUrgent } from "@/components/review";
@@ -84,8 +85,11 @@ export function TeamPage({
   dashboard = true,
   redLines = true,
   only,
+  noDeskCall = false,
 }: {
   section?: "inbox" | "settings";
+  /** Home above already holds the Team desk Call (call first): the inbox under it shows none of its own. */
+  noDeskCall?: boolean;
   between?: ReactNode;
   dashboard?: boolean;
   /** the Dashboard page shows the panels without the red lines (they are Settings: he edits them there). */
@@ -196,11 +200,6 @@ export function TeamPage({
         <CardButton asChild variant="outline" className="h-7 px-2 text-xs">
           <Link to={chat} data-testid="card-chat" aria-label={`Chat with ${name}`} title={`This ${w.milestone}'s chat with its repo desk`}>
             <MessageSquare className="h-3.5 w-3.5" /> Chat
-          </Link>
-        </CardButton>
-        <CardButton asChild variant="outline" className="h-7 border-emerald-600/40 px-2 text-xs text-emerald-800 hover:bg-emerald-500/10 dark:text-emerald-300">
-          <Link to={`${chat}&call=1`} data-testid="card-call" aria-label={`Call ${name}`} title={`Call this ${w.milestone}'s voice: it knows the tree and this ${w.milestone}'s book`}>
-            <Phone className="h-3.5 w-3.5" /> Call
           </Link>
         </CardButton>
       </div>
@@ -382,6 +381,8 @@ export function TeamPage({
           actions={!inboxPage && campaigns && only !== "goals" ? actions : undefined}
         />
       )}
+      {/* the Team desk manager's Call, one of the two Calls in each app */}
+      {inboxPage && !settings && only !== "goals" && !noDeskCall && <DeskCall />}
       {/* drawn from the app's saved copy, the Inbox says so and from when, until fresh data lands */}
       {(campaigns ? only !== "goals" : !settings) && <SavedCopyLine />}
       {campaigns ? (

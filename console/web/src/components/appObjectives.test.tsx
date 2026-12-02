@@ -34,6 +34,9 @@ describe("consoleObjectives and sidebarObjectives", () => {
     expect(consoleObjectives(nodes).map((n) => n.id)).toEqual(["house", "shared", "tools"]);
     expect(sidebarObjectives(nodes).map((n) => n.id)).toEqual(["house", "shared", "tools"]);
   });
+  it("leaves out a parked objective, as the social app does", () => {
+    expect(consoleObjectives([node("live"), node("whatgpt", { parked: true })]).map((n) => n.id)).toEqual(["live"]);
+  });
   it("still gives the social app all three of its own", () => {
     expect(appObjectives(nodes, "social").map((n) => n.id)).toEqual(["shared", "market-a", "launch-c"]);
   });

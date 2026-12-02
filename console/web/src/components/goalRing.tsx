@@ -4,7 +4,7 @@
 import type { KeyboardEvent, MouseEvent } from "react";
 import { useNavigate } from "react-router-dom";
 import { api } from "@/api";
-import { OBJECTIVE_GROUPS, type ScorecardNode, type ScorecardRow, type ScorecardRowState, type ScorecardsBody } from "@/api/pursuit-types";
+import { type ScorecardNode, type ScorecardRow, type ScorecardRowState, type ScorecardsBody } from "@/api/pursuit-types";
 import { CountPill, PILL_TITLES } from "@/components/homeSection";
 import { useSharedQuery } from "@/lib/data";
 
@@ -114,17 +114,27 @@ export const topObjectives = (nodes: ScorecardNode[] | undefined) => (nodes ?? [
  * `apps` names apps and not "console"). An app is a configuration: an objective another app holds alone is listed there,
  * not here. An objective with no `apps` is the console's, as before.
  */
-export const consoleObjectives = (nodes: ScorecardNode[] | undefined) => topObjectives(nodes).filter((n) => !n.apps?.length || n.apps.includes("console"));
+export const consoleObjectives = (nodes: ScorecardNode[] | undefined) =>
+  // a parked one waits on the order page, never on the sidebar or the list (a parked one used to show there).
+  topObjectives(nodes).filter((n) => !n.parked && (!n.apps?.length || n.apps.includes("console")));
 
 /**
- * the console skin's sidebar entries, top to bottom: his groups in their order (central first), each in his order, then
- * the ones in no group. One list for the sidebar and the phone directory (the owner asked why a directory did not match
- * its own objectives), so the two never differ.
+ * the objectives one app lists, the same set as its sidebar (the owner: "You're still mixing marketing and
+ * non-marketing"): the console skin its own (consoleObjectives), another skin the ones the config repo gives it by `apps`;
+ * a world whose config names none for that skin (a customer's) keeps every live one it reads.
+ */
+export const skinObjectives = (nodes: ScorecardNode[] | undefined, skin: string) => {
+  if (skin === "console") return consoleObjectives(nodes);
+  const live = topObjectives(nodes).filter((n) => !n.parked);
+  const mine = live.filter((n) => (n.apps ?? []).includes(skin));
+  return mine.length ? mine : live;
+};
+
+/**
+ * the console skin's sidebar entries, top to bottom: one plain list in his order, no groups (the owner, 1 Dec,
+ * call_8d4702cf: "a simple ordered list"). One list for the sidebar and the phone directory, so the two never differ.
  */
 export function sidebarObjectives(nodes: ScorecardNode[] | undefined): ScorecardNode[] {
-  const top = consoleObjectives(nodes);
-  if (!top.some((n) => n.group)) return top;
-  const known = (g: unknown) => OBJECTIVE_GROUPS.some((x) => x.id === g);
-  return [...OBJECTIVE_GROUPS.flatMap((g) => top.filter((n) => n.group === g.id)), ...top.filter((n) => !known(n.group))];
+  return consoleObjectives(nodes);
 }
 

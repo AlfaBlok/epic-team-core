@@ -9,13 +9,15 @@ import { repoFileWriter } from "./clinicFollowUp.js";
  * aggregate").
  *
  *   a posted letter's code ──▶ the call page ?c=<code> ──▶ a call with the rep ──▶ qualify_lead (who answered, what
- *        they ask, what they need, their answer) ──▶ one lead row in the objective's Dental clinics table
- *        (docs/trackers/voice-clinic/dental-clinics.csv), the row whose Code is the letter's
+ *        they ask, what they need, their answer) ──▶ the call's note in the console (clinic_bookings, kind lead)
+ *                                                  └──▶ the letter's row in the Dental clinics table gets `Called` only
  *
- * A call with a code always lands: when the rep never called qualify_lead, the call's end writes what the caller asked
- * from the transcript and "no lo dijo" for who answered. A call without a code lands only when the rep qualified a
- * clinic, as a new row with status `inbound` (never one of the letters' rows). The table holds the business and the role
- * of who answered, never a person's phone or email: those stay in the console's call record.
+ * A call never fills a record from what the caller says (the owner, vn_9fe9b8c4 1 Dec: "we just collect the message
+ * ... we don't update any records"): no new row, no Status moved, no cell written from their words. A call with a code
+ * that a row carries points that row at the call (`Called` = day and call id); every other call is its note and no
+ * more. When the rep never called qualify_lead, the call's end notes what the caller asked from the transcript.
+ *
+ * Never a made-up row in the real list (the owner 29 Nov: "Are these made up or real?"): a call never makes a row.
  */
 
 export const LEAD_COLUMNS = [
@@ -35,8 +37,6 @@ export const LEAD_COLUMNS = [
   "Needs",
   "Answer",
 ];
-/** statuses a lead row never loses to a call (the test clinic stays a test, a clinic that said no stays no). */
-const KEEP = new Set(["test", "no"]);
 export const LEAD_FILE = "docs/trackers/voice-clinic/dental-clinics.csv";
 
 export interface Lead {
@@ -53,6 +53,8 @@ export interface Lead {
   answer: string;
   /** AAAA-MM-DD of the call. */
   day: string;
+  /** the call was made on a made-up demo clinic's page (clinic.madeUp). */
+  demo?: boolean;
 }
 
 /** one cell: one line, no markup, at most `n` characters (a caller's words are data, never markup). */
@@ -121,37 +123,24 @@ export function parseCsv(text: string): string[][] {
 const csvField = (s: string) => (/[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s);
 export const toCsv = (rows: string[][]) => rows.map((r) => r.map(csvField).join(",")).join("\n") + "\n";
 
-/** the table with this call's lead in it: the row of its code, else the row of its clinic's name, else a new row. */
-export function withLead(text: string | undefined, lead: Lead): { text: string; row: string; made: boolean } {
-  const all = text ? parseCsv(text) : [];
-  const head = all[0]?.length ? all[0] : [...LEAD_COLUMNS];
-  for (const c of LEAD_COLUMNS) if (!head.includes(c)) head.push(c);
-  const rows = all.slice(1).map((r) => head.map((_, i) => r[i] ?? ""));
+/**
+ * The table with this call pointed at: only the row its posted letter's code names gets the call's day and id in
+ * `Called`, and nothing else. A call never makes a row, never moves a Status, never fills a cell from what the caller
+ * said (the owner, vn_9fe9b8c4: "we just collect the message ... we don't update any records"): who answered, their
+ * questions, needs and answer are the call's own note in the console (clinic_bookings, kind lead), where staff read it.
+ * `row` is undefined (and the text unchanged) when no row carries the code.
+ */
+export function withLead(text: string | undefined, lead: Lead): { text: string | undefined; row?: string } {
+  if (!text || !lead.code) return { text };
+  const all = parseCsv(text);
+  const head = all[0] ?? [];
   const at = (c: string) => head.indexOf(c);
-  const eq = (a: string, b: string) => plain(a) === plain(b) && plain(a) !== "";
-  let i = lead.code ? rows.findIndex((r) => eq(r[at("Code")], lead.code!)) : -1;
-  if (i < 0 && !lead.code && lead.clinic) i = rows.findIndex((r) => eq(r[at("Name")], lead.clinic!));
-  let made = false;
-  if (i < 0) {
-    const r = head.map(() => "");
-    r[at("Name")] = leadCell(lead.clinic, 120) || `Sin nombre (${lead.call})`;
-    r[at("Status")] = "inbound";
-    r[at("Code")] = leadCell(lead.code, 20);
-    r[at("City")] = leadCell(lead.city, 80);
-    r[at("Source")] = lead.code ? `llamada ${lead.call}, código sin fila` : `llamada ${lead.call}`;
-    rows.push(r);
-    i = rows.length - 1;
-    made = true;
-  }
-  const r = rows[i];
-  if (!KEEP.has(plain(r[at("Status")])) && plain(r[at("Status")]) !== "inbound") r[at("Status")] = "lead";
-  if (!r[at("City")] && lead.city) r[at("City")] = leadCell(lead.city, 80);
-  r[at("Called")] = `${lead.day} ${lead.call}`;
-  r[at("Who answered")] = leadCell(lead.who, 80) || "no lo dijo";
-  r[at("Questions")] = leadCell(lead.asks, 600);
-  r[at("Needs")] = leadCell(lead.needs, 600);
-  r[at("Answer")] = leadCell(lead.answer, 120);
-  return { text: toCsv([head, ...rows]), row: r[at("Name")], made };
+  if (at("Code") < 0 || at("Called") < 0) return { text };
+  const rows = all.slice(1).map((r) => head.map((_, i) => r[i] ?? ""));
+  const i = rows.findIndex((r) => plain(r[at("Code")]) !== "" && plain(r[at("Code")]) === plain(lead.code!));
+  if (i < 0) return { text };
+  rows[i][at("Called")] = `${lead.day} ${lead.call}`;
+  return { text: toCsv([head, ...rows]), row: rows[i][at("Name")] };
 }
 
 export interface LeadsDeps {
@@ -167,6 +156,16 @@ export function createLeads(d: LeadsDeps) {
   const write = d.write ?? repoFileWriter();
   const log = d.log ?? ((m: string) => console.warn(m));
   const rel = d.rel ?? LEAD_FILE;
+  /** the table as it stands, or undefined. */
+  const text = (): string | undefined => {
+    const repo = d.repoDir();
+    if (!repo) return undefined;
+    try {
+      return fs.readFileSync(path.join(repo, rel), "utf8");
+    } catch {
+      return undefined;
+    }
+  };
   return {
     /** the table's rows (the console's view and the tests). */
     rows(): Record<string, string>[] {
@@ -183,6 +182,8 @@ export function createLeads(d: LeadsDeps) {
     land(lead: Lead): Promise<{ state: string; row?: string }> {
       const repo = d.repoDir();
       if (!repo) return Promise.resolve({ state: "no_table" });
+      // only a call opened from a posted letter points at a row; any other call is its note in the console and no more
+      if (!lead.code || !withLead(text(), lead).row) return Promise.resolve({ state: "note_only" });
       let row: string | undefined;
       return write(
         repo,
@@ -190,9 +191,10 @@ export function createLeads(d: LeadsDeps) {
         (cur) => {
           const w = withLead(cur, lead);
           row = w.row;
+          if (w.text === undefined || !w.row) throw new Error(`no row with code ${leadCell(lead.code, 20)}`);
           return w.text;
         },
-        `Clinic lead from call ${lead.call}${lead.code ? ` (code ${leadCell(lead.code, 20)})` : ""} in the Dental clinics table (via console)`,
+        `Clinic call ${lead.call} pointed at the row of code ${leadCell(lead.code, 20)} in the Dental clinics table (via console)`,
       )
         .then((w) => {
           if (w.state === "failed") log(`clinic lead ${lead.call}: ${w.detail}`);

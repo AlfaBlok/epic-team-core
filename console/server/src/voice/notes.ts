@@ -128,6 +128,8 @@ export function ensureVoiceNoteRecTables(db: DB): void {
   if (!cols.has("gen_tries")) db.exec("ALTER TABLE voice_notes ADD COLUMN gen_tries INTEGER NOT NULL DEFAULT 0");
   // when the owner was told a note (or a part) could not be turned into words by either transcriber (once a note).
   if (!cols.has("unheard_at")) db.exec("ALTER TABLE voice_notes ADD COLUMN unheard_at TEXT");
+  // when the owner was told a recording he started never reached the console (once a note).
+  if (!cols.has("lost_at")) db.exec("ALTER TABLE voice_notes ADD COLUMN lost_at TEXT");
   db.exec("CREATE UNIQUE INDEX IF NOT EXISTS voice_notes_client ON voice_notes (tenant_id, client_id) WHERE client_id IS NOT NULL");
 }
 
@@ -374,7 +376,8 @@ export function createVoiceNotes(d: NotesDeps) {
       ...(r.accepted_at ? { acceptedAt: r.accepted_at } : {}),
       ...(r.send_ms ? { sendMs: JSON.parse(r.send_ms) as Record<string, number> } : {}),
       ...(r.delivered_at ? { deliveredAt: r.delivered_at } : {}),
-      ...(r.state === "posted" && !r.delivered_at && r.deliver_tries > 0 ? { delivery: "retrying" as const } : {}),
+      // shown "not delivered yet, retrying" only once named missing, never on a read that could not tell
+      ...(r.state === "posted" && !r.delivered_at && r.deliver_error ? { delivery: "retrying" as const } : {}),
       ...(r.deliver_error ? { deliverError: r.deliver_error } : {}),
     };
   };
@@ -786,10 +789,16 @@ export function createVoiceNotes(d: NotesDeps) {
         // at DELIVER_TRIES the Delivery Manager hears it is stuck (once); the re-sends go on
         const gaveUp = !took && tries === DELIVER_TRIES;
         if (gaveUp) out.failed++;
+        // (30 Nov vn_51693891, vn_39b9b06e: the desk had answered each, his Chat said "not delivered" and the
+        // Delivery Manager got a desk note): a read that cannot tell (stale, T3 busy or slow, a queue it cannot list) is no
+        // miss. The quiet re-send under the one request id goes on; the note is named missing (his Chat's mark, the
+        // Delivery Manager's line) only once a fresh read proved it absent, or after DELIVER_TRIES tries still unseen.
+        const proved = there === false;
+        const missing = !took && (proved || !!r.deliver_error || tries >= DELIVER_TRIES);
         // a re-send T3 took is delivered unless the chat still lacks it at the next check
-        db.prepare("UPDATE voice_notes SET deliver_tries = ?, deliver_error = ?, delivered_at = ? WHERE id = ?").run(tries, took ? null : error, took ? iso() : null, r.id);
+        db.prepare("UPDATE voice_notes SET deliver_tries = ?, deliver_error = ?, delivered_at = ? WHERE id = ?").run(tries, missing ? error : null, took ? iso() : null, r.id);
         if (took) out.delivered++;
-        if (tries === 1 || gaveUp)
+        if ((proved && !r.deliver_error) || gaveUp)
           try {
             d.onUndelivered?.({ id: r.id, world, ...(ms ? { milestoneId: ms } : {}), tries, ms: t - Date.parse(r.posted_at), gaveUp, postedAt: r.posted_at, words: r.transcript ?? "" });
           } catch (e) {
@@ -819,7 +828,7 @@ export function createVoiceNotes(d: NotesDeps) {
   function undelivered(): VoiceNote[] {
     return (
       db
-        .prepare("SELECT * FROM voice_notes WHERE tenant_id = @w AND milestone_id IS @m AND state = 'posted' AND delivered_at IS NULL AND deliver_tries > 0 AND posted_at >= @since ORDER BY posted_at")
+        .prepare("SELECT * FROM voice_notes WHERE tenant_id = @w AND milestone_id IS @m AND state = 'posted' AND delivered_at IS NULL AND deliver_error IS NOT NULL AND posted_at >= @since ORDER BY posted_at")
         .all({ ...sc, since: iso(now() - 24 * 3600_000) }) as any[]
     ).map(rowTo);
   }
@@ -1018,10 +1027,66 @@ export function mountVoiceNotesRec(api: Hono, prefix: string, pick: (c: Context)
 }
 
 /**
+ * (29 Nov: a 29-minute recording never arrived and nothing told him). A recording started on the console that
+ * was never Sent and whose parts stopped coming LOST_AFTER_MS ago is lost on its way: a part comes every 2 min while he
+ * speaks, so 45 min of silence means the phone holds it (offline, app closed) or it is gone. He is told once a note,
+ * within the hour, so he can open the app or say it again. Only his own notes (the home world), only the last day.
+ */
+export const LOST_AFTER_MS = 45 * 60_000;
+export const LOST_WINDOW_MS = 24 * 3600_000;
+export interface LostNote {
+  id: string;
+  startedAt: string;
+  /** the last part that arrived, or the start when none did. */
+  lastAt: string;
+  parts: number;
+  seconds: number;
+  page?: string;
+  test: boolean;
+}
+export function lostNotes(db: DB, world: string, nowMs = Date.now(), o: { untold?: boolean } = {}): LostNote[] {
+  ensureVoiceNoteRecTables(db);
+  const rows = db
+    .prepare(
+      `SELECT v.id, v.started_at, v.page, COUNT(s.n) parts, COALESCE(SUM(s.seconds), 0) secs, MAX(s.at) last_part
+       FROM voice_notes v LEFT JOIN voice_note_segments s ON s.note_id = v.id
+       WHERE v.tenant_id = @w AND v.state = 'recording' AND v.accepted_at IS NULL AND v.started_at >= @since ${o.untold ? "AND v.lost_at IS NULL" : ""}
+       GROUP BY v.id ORDER BY v.started_at`,
+    )
+    .all({ w: world, since: new Date(nowMs - LOST_WINDOW_MS).toISOString() }) as { id: string; started_at: string; page: string | null; parts: number; secs: number; last_part: string | null }[];
+  const cut = nowMs - LOST_AFTER_MS;
+  return rows
+    .map((r) => ({ id: r.id, startedAt: r.started_at, lastAt: r.last_part && r.last_part > r.started_at ? r.last_part : r.started_at, parts: r.parts, seconds: r.secs, ...(r.page ? { page: r.page } : {}), test: /^\s*TEST\b/.test(r.page ?? "") }))
+    .filter((r) => Date.parse(r.lastAt) <= cut);
+}
+const hhmm = (iso: string) => `${iso.slice(11, 16)} UTC`;
+/** his WhatsApp line about one lost recording: plain words, what arrived, what to do. */
+export function lostNoteText(l: LostNote, audioBase?: string): string {
+  const where = l.page ? ` (${l.page.replace(/^TEST\s*[·:-]?\s*/, "").slice(0, 80)})` : "";
+  const got = l.parts ? `${Math.round(l.seconds / 60) || 1} min of it arrived, nothing since ${hhmm(l.lastAt)}.` : "None of it arrived.";
+  return [
+    `${l.test ? "TEST · " : ""}A voice note you started at ${hhmm(l.startedAt)}${where} never reached us. ${got}`,
+    "If your phone shows it waiting to send, open the app with a connection and it sends by itself. If not, please say it again.",
+    ...(l.parts && audioBase ? [`What arrived: ${audioBase.replace(/\/$/, "")}/${l.id}/audio`] : []),
+  ].join("\n");
+}
+/** tells him each lost recording once (lost_at); a send that did not go is tried again on the next pass. */
+export async function tellLostNotes(db: DB, world: string, tell: (text: string, l: LostNote) => Promise<unknown>, nowMs = Date.now(), audioBase?: string): Promise<string[]> {
+  const told: string[] = [];
+  for (const l of lostNotes(db, world, nowMs, { untold: true })) {
+    if (db.prepare("UPDATE voice_notes SET lost_at = ? WHERE id = ? AND lost_at IS NULL").run(new Date(nowMs).toISOString(), l.id).changes !== 1) continue;
+    const r = (await tell(lostNoteText(l, audioBase), l).catch((e) => ({ ok: false, error: (e as Error).message }))) as { ok?: boolean; error?: string } | undefined;
+    if (r && r.ok === false && r.error !== "not_configured") db.prepare("UPDATE voice_notes SET lost_at = NULL WHERE id = ?").run(l.id);
+    else told.push(l.id);
+  }
+  return told;
+}
+
+/**
  * how fast his voice notes were Sent (tap stop to Sent, from the page) in the last day, every world: count,
  * median, slowest, how many over SEND_SLOW_MS, and accepted notes not posted after SEND_STUCK_MS. /api/health `voiceSend`.
  */
-export function voiceSendHealth(db: DB, nowMs = Date.now()) {
+export function voiceSendHealth(db: DB, nowMs = Date.now(), world?: string) {
   ensureVoiceNoteRecTables(db);
   const since = new Date(nowMs - 24 * 3600_000).toISOString();
   const rows = db.prepare("SELECT id, send_ms, accepted_at, posted_at FROM voice_notes WHERE started_at >= ? AND send_ms IS NOT NULL ORDER BY started_at").all(since) as { id: string; send_ms: string; accepted_at: string | null; posted_at: string | null }[];
@@ -1048,9 +1113,13 @@ export function voiceSendHealth(db: DB, nowMs = Date.now()) {
   const held = hasOutbox
     ? (db.prepare("SELECT client_request_id id FROM desk_outbox WHERE sent_at IS NULL AND failed_at IS NULL AND created_at < ? ORDER BY seq").all(late) as { id: string }[]).map((r) => r.id)
     : [];
+  // merged here (one in, one out): recordings he started that never reached us (lostNotes).
+  const lost = world ? lostNotes(db, world, nowMs).map((l) => l.id) : [];
   return {
-    state: stuck.length || slow.length || unheard.length || undelivered.length || held.length ? "alert" : sent.length ? "ok" : "idle",
+    state: stuck.length || slow.length || unheard.length || undelivered.length || held.length || lost.length ? "alert" : sent.length ? "ok" : "idle",
     unheard,
+    lost,
+    lostAfterMs: LOST_AFTER_MS,
     undelivered,
     held,
     undeliveredAfterMs: UNDELIVERED_ALERT_MS,

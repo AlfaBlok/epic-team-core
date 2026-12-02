@@ -17,6 +17,8 @@ export interface SecretPutInput {
   multiline?: boolean;
   /** the vault save already ran and was read back (`saveFirst`): only the app platform's env is set after it, never a store copy. */
   vaultSaved?: string;
+  /** set only the app platform's env, never a store copy: the vault holds the key. */
+  envOnly?: boolean;
 }
 
 /** ok = stored (and set in the app platform); err = the tool's stderr tail (it never carries values; scrubbed anyway). */

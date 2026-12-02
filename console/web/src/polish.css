@@ -177,6 +177,13 @@ main .border-amber-500\/40, main .border-amber-500\/60 { border-color: hsl(38 85
   main .mb-6 .flex.flex-wrap.gap-2 > button, main .mb-6 .flex.flex-wrap.gap-2 > a, main .mb-6 > div:last-child > button { height: 34px !important; font-size: 13px !important; padding: 0 10px !important; }
   [data-testid="lane-item"] .break-words { -webkit-line-clamp: 6; }
 }
+/* The Team desk chat is exactly one screen tall (Chat.tsx: the visible height less 6rem on a
+   phone, 5.75rem from md: the top bar, 52 px or 2.75rem, and main's top and bottom padding). The padding above (20 + 48 px on a
+   phone, 32 + 64 on a computer) made the page 24 px taller than the phone, so it slid up and down. On the chat page main keeps
+   the padding the height was sized for: 20 + 24 px under the 52 px phone bar, 24 + 24 under the 2.75rem bar; only the
+   history panel scrolls. */
+main:has(> [data-testid="chat-page"]) { padding-top: 24px !important; padding-bottom: calc(24px + env(safe-area-inset-bottom)) !important; }
+@media (max-width: 767px) { main:has(> [data-testid="chat-page"]) { padding-top: 20px !important; } }
 /* page header: title and actions stack until there is room for both */
 @media (max-width: 1099px) { main .mb-6.sm\:flex-row { flex-direction: column !important; align-items: stretch !important; } }
 
@@ -239,3 +246,6 @@ main .border-amber-500\/40, main .border-amber-500\/60 { border-color: hsl(38 85
   [data-row] { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
   [data-row] :is(input, textarea, [contenteditable="true"]) { -webkit-user-select: text; user-select: text; }
 }
+/* On a phone every field reads 16px, so tapping one never zooms the page in (iPhone Safari zooms into a field
+   under 16px and the page then pans sideways); the shared Input already does text-base md:text-sm, raw fields did not. */
+@media (max-width: 767px) { html :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]), textarea, select) { font-size: 16px !important; } }

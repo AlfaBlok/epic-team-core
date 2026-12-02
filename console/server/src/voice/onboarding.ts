@@ -5,18 +5,19 @@ import { GREETING_LEAD, LONGEST_CALL_MIN } from "./voice.js";
  * a button at the beginning" and "the phone call should be very much like, 'Hey, I'm here to assist you on your onboarding'
  * ... if you have, like, 10 minutes or so ... It's just the beginning of something long"):
  *
- *   new workspace's Home ──▶ one Call button ──▶ the onboarding helper ──▶ their one objective + its first key result
+ *   new workspace's Home ──▶ one Call button ──▶ its Team desk manager ──▶ their one objective + its first key result
  *                                                       │                         │
  *                                                       └── as long as they like  └── write_objective: on their Home
  *
- * One Voice per new workspace, on its own ElevenLabs agent; only the workspace's owner calls (voice/routes.ts ownerOnly).
+ * (the owner, 29 Nov: "I have the team desk manager, and I have the objective manager"): this is a mode of the
+ * workspace's Team desk manager call (app.ts worldVoice), on the same ElevenLabs agent, never a third person; only the
+ * workspace's owner calls (voice/routes.ts ownerOnly).
  * This file only writes what the call says and knows; app.ts writes the objective with the workspace's own Add job.
  */
 
 /** the onboarding call's per-call limit: an hour, "10 minutes or as long as they like"; the platform's grant bounds it too. */
 export const ONBOARDING_CALL_MIN = LONGEST_CALL_MIN;
 export const ONBOARDING_PAGE = "onboarding call";
-export const ONBOARDING_AGENT_NAME = "EpicTeam onboarding helper";
 
 const clip = (s: string, max: number) => {
   const t = s.replace(/\s+/g, " ").trim();
@@ -31,8 +32,8 @@ const first = (name: string) => clip(name, 60).split(" ")[0] || "there";
  */
 export const onboardingGreeting = (owner: string, o: { product?: string; again?: boolean } = {}) =>
   o.again
-    ? `Hi ${first(owner)}, it's your ${o.product ?? "EpicTeam"} onboarding helper again. Shall we pick up where we left off?`
-    : `Hi ${first(owner)}, I'm your ${o.product ?? "EpicTeam"} onboarding helper. Do you have ten minutes or so? We can take as long as you like.`;
+    ? `Hi ${first(owner)}, it's your Team desk manager again. Shall we pick up where we left off?`
+    : `Hi ${first(owner)}, I'm your Team desk manager at ${o.product ?? "EpicTeam"}. Let's set up your workspace: do you have ten minutes or so? We can take as long as you like.`;
 
 /**
  * Who is who on a customer's onboarding call, in place of his own team's roster (his call_065c7b6e, 27 Nov: "tiene que
@@ -41,8 +42,9 @@ export const onboardingGreeting = (owner: string, o: { product?: string; again?:
 export function onboardingRoster(product: string): string {
   return [
     "Who is who for this person (answer from this list whenever they ask who you are or who else there is, never another name):",
-    `- You: their ${product} onboarding helper, on this call. You help them set their first objective, and you are there whenever they call again.`,
-    `- Their Team desk: the chat on their ${product} Home, where they type or send a voice note any time.`,
+    `- You: their Team desk manager at ${product}, on this call. You set up their new workspace with them now (its first objective), and you are the same person they call from their Home and their chat later.`,
+    `- Their Team desk: the chat on their ${product} Home, where they type or send a voice note any time; you manage it.`,
+    "- Later, each objective gets its own manager they can call from inside that objective. Those are the only two people they call.",
     "- Their team: the AI agents that work on their objective over time, once their own server is connected.",
     "Never name anyone else's team, people or calls.",
   ].join("\n");
@@ -144,7 +146,7 @@ export function vaultWalk(product: string): string[] {
   ];
 }
 
-/** the onboarding helper's standing instructions, for one workspace's owner. */
+/** the Team desk manager's standing instructions while a workspace is new (its onboarding mode), for its owner. */
 export function onboardingInstructions(o: { owner: string; product: string; again?: boolean; vault?: boolean }): string {
   const who = first(o.owner);
   return [
@@ -155,7 +157,7 @@ export function onboardingInstructions(o: { owner: string; product: string; agai
     "- Lead once you have heard enough: say what you gathered and propose (\"From what you said, I'd set …\"), rather than asking them to work it out.",
     "- Never read ids, links or long numbers aloud.",
     "",
-    `You are the onboarding helper of ${o.product}, on a phone call with ${o.owner}, who just made a new ${o.product} workspace. This call is the start of a long relationship, not a tour: you help them set the one objective their team will move over time.`,
+    `You are the Team desk manager of ${o.owner}'s new ${o.product} workspace, on a phone call with them. Their workspace is new, so this call is its onboarding: the start of a long relationship, not a tour. You help them set the one objective their team will move over time. You are the same person they will call from their Home and their chat afterwards.`,
     `${GREETING_LEAD} "${onboardingGreeting(o.owner, { product: o.product, again: o.again })}" Never greet again.`,
     ...(o.again ? ["You have spoken with them before: the earlier conversation below says what was said. Pick up from there, never start over or ask again what they already told you."] : []),
     `What ${o.product} is, if they ask: a team of AI agents that works on their objectives over time. They stop typing one prompt at a time and set one objective; their team moves it, and they see each key result turn green.`,

@@ -200,6 +200,31 @@ describe("world scoping (whatever CONSOLE_AUTH the main port has)", () => {
       expect((await w.call(m, u, { token: w.tokA, body: m === "GET" ? undefined : {} })).status, `${m} ${u}`).toBe(404);
   });
 
+  it("the home world's jobs reach the WhatsApp skill's sends through the gateway; another world's never do", async () => {
+    const w = world("on");
+    const calls: [string, string][] = [
+      ["GET", "/api/notify/whatsapp/holder"],
+      ["GET", "/api/notify/whatsapp/skill/pending"],
+      ["POST", "/api/notify/whatsapp/skill/flush"],
+      ["POST", "/api/notify/whatsapp/skill/test"],
+      ["POST", "/api/notify/whatsapp/skill/alert"],
+      ["POST", "/api/notify/whatsapp/skill/reply"],
+    ];
+    const onGateway = (r: { text: string }) => r.text.includes("on the gateway");
+    for (const [m, u] of calls) {
+      const body = m === "GET" ? undefined : {};
+      // the home world's token passes the gateway (the core app serves no WhatsApp route, so its own 404 answers here)
+      expect(onGateway(await w.call(m, u, { token: w.tokA, body })), `home ${m} ${u}`).toBe(false);
+      // another world's token is stopped at the gateway
+      const b = await w.call(m, u, { token: w.tokB, body });
+      expect(b.status, `social ${m} ${u}`).toBe(404);
+      expect(onGateway(b), `social ${m} ${u}`).toBe(true);
+    }
+    // only the skill's sends: the notifier's own admin routes stay off the gateway for every world
+    for (const [m, u] of [["PUT", "/api/notify/whatsapp/holder"], ["POST", "/api/notify/whatsapp/check"], ["GET", "/api/notify/whatsapp/sends"]] as const)
+      expect(onGateway(await w.call(m, u, { token: w.tokA, body: m === "GET" ? undefined : {} })), `home ${m} ${u}`).toBe(true);
+  });
+
   it("the main port is unchanged: loopback without a token is home legacy trust and sees every world (auth off)", async () => {
     const w = world("off");
     const r = await w.main("GET", "/api/milestones");

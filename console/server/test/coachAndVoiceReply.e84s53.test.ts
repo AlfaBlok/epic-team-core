@@ -46,7 +46,7 @@ describe("the objectives coach", () => {
     expect(k).toMatch(/2\. Notes: Launch Notes: red/);
     const i = coachInstructions();
     expect(i).toMatch(/desk of his whole workspace/);
-    expect(i).toMatch(/three to five in focus/);
+    expect(i).toMatch(/his order is his priority/); // his top five, never a focus set that parks the rest
     expect(i).toMatch(/measure named in the key result/);
     expect(i).toMatch(/weekly check-in/i);
     expect(i).toMatch(/never call yourself the \S+ partner/);
@@ -57,7 +57,7 @@ describe("the objectives coach", () => {
     expect(() => relayIn({ desk: "team", words: " " })).toThrow();
     const r = relayIn({ desk: "team", words: "Notes launch is the objective,  testers a key result", note: "make testers a KR", objective: "Notes" });
     const t = teamRelayText("call_1", r);
-    expect(t).toMatch(/^📞 From the Team desk partner call \(call_1\)/);
+    expect(t).toMatch(/^📞 From the Team desk manager call \(call_1\)/);
     expect(t).toContain('"Notes launch is the objective, testers a key result"');
     expect(t).toMatch(/without his yes/);
   });
@@ -91,7 +91,7 @@ describe("the objectives coach", () => {
     });
     const s = await v.start();
     expect(made[0].name).toBe(COACH_AGENT_NAME);
-    expect(s.instructions).toContain("Team desk partner");
+    expect(s.instructions).toContain("Team desk manager");
     expect(s.instructions).toContain("Notes: Get 5 testers");
     expect(s.instructions).not.toContain("file_objective_words");
     expect(v.tool(s.call.id, "read_objective", { number: 1 })).toMatchObject({ place: "objective 1 of 1" });

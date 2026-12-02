@@ -1199,7 +1199,10 @@ export function createSpineWriter(opts: SpineWriterOptions = {}): SpineWriter {
           push = { ok: false, out: "", err: `rebase onto origin/${MAIN} failed (the spine changed on origin): ${rebase.err}` };
         }
       }
-      if (!push.ok) {
+      // staging refuses every push by design; there the local commit is the landing (as the queued path above does)
+      const staged = !push.ok && STAGING_REFUSAL.test(`${push.stderr ?? ""} ${push.err}`);
+      if (staged) log(`spine write: ${repoDir}: no push on staging; the press stays in staging's own checkout`);
+      if (!push.ok && !staged) {
         // drop our own commit so main never stays ahead of (or diverged from) origin; Retry starts clean.
         const undone = await undoOwnCommit(g, pre);
         synced.delete(repoDir);

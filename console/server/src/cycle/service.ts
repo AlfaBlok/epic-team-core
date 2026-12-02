@@ -56,12 +56,13 @@ import {
 } from "./prompts.js";
 import { milestoneWorld } from "../tenancy/world.js";
 import { hooks, openForJobs, WORLD_WAKE_HOLD_CODE, type JobEnd, type JobRoute, type WakeCap, type WorldWakeHold } from "../plug/hooks.js";
-import { seatHeldElsewhere, threadRefusal, worldOfRun } from "./threadBinding.js";
+import { RUN_ENDED_OUTCOMES, seatHeldElsewhere, threadRefusal, worldOfRun } from "./threadBinding.js";
 import { headSha } from "../gitRefs.js";
 import { createLastCommits } from "./lastCommits.js";
 import { openGate, type StartGate } from "./startGate.js";
 import { checkoutName } from "../adapters/repoNames.js";
 import { type HostId, mainHost, ownerName, workerHost, hostReposRoot } from "../identity.js";
+import { sqlOff } from "../sqlOff.js";
 
 export interface CycleOptions {
   /** Kill switch (env CONSOLE_CYCLE_ENABLED). false: no T3 call is ever made and wakes are told to stop. */
@@ -132,6 +133,8 @@ export interface CycleOptions {
   roleBrief?: (m: Milestone, p: Persona, since?: string) => Promise<string | undefined>;
   /** the wake's Team services section (which central MCP services this persona may use; undefined = omit). */
   teamServices?: (p: Persona, runId: string) => Promise<string | undefined>;
+  /** the line an urgent note's wake carries so its answer reaches the owner's phone first (undefined = none). */
+  urgentAnswer?: (p: Persona, runId: string) => string | undefined;
   /**
    * the persona's team skills (each one's use_when for the `## Skills` lines) and the wake check: `ok: false` (a
    * declared skill not in the library or not installed on the persona's host) fails the wake with its reason, no T3 call.
@@ -296,8 +299,26 @@ export const HOME_THREAD_MAX_ITEMS = 4_000;
  * turns and could not start a turn for 8 h.
  */
 export const HOME_THREAD_MAX_TURNS = 300;
-/** a wake prompt stays under this many characters; a longer one is logged. */
+/** a wake prompt stays under this many characters; a longer one is logged with its biggest sections. */
 export const WAKE_PROMPT_MAX = 100_000;
+/**
+ * T3 refuses a thread launch message over 120,000 characters ("Expected a value with a length of at most 120000"):
+ * a fresh wake whose prompt is longer launches with a short message that fetches it (the Alignment failed
+ * 7 wakes in a row on 29 Nov at about 125,000).
+ */
+export const FRESH_LAUNCH_MAX = 110_000;
+/** a fetched full prompt is kept this long for its fresh thread (and its retries). */
+export const FULL_PROMPT_TTL_MS = 2 * 3_600_000;
+/** the `## ` sections of a prompt, biggest first, as `<heading> <chars>`: which one grew. */
+export function biggestSections(prompt: string, n = 3): string {
+  return prompt
+    .split(/\n(?=## )/)
+    .map((x) => ({ head: x.startsWith("## ") ? x.split("\n", 1)[0].slice(3, 60) : "(opening)", len: x.length }))
+    .sort((x, y) => y.len - x.len)
+    .slice(0, n)
+    .map((x) => `${x.head} ${x.len}`)
+    .join(" · ");
+}
 export const ORPHAN_CHECK_MS = 5 * 60_000;
 export const ORPHAN_GRACE_MS = 10 * 60_000;
 export const ORPHAN_REWAKE_MS = 6 * 3_600_000;
@@ -346,7 +367,7 @@ export const BUSY_PREFIX = "thread busy";
 const CADENCE_PENDING = "Cadence wake: waiting for the persona to wake";
 /** a real cadence wake's first summary names why it woke (the persona's report replaces it; `wokeBecause` stays). */
 const wokeLine = (why?: string) => (why ? `Woke on cadence · woke: ${why}` : "Woke on cadence");
-const TERMINAL = new Set(["progressed", "blocked", "monitoring", "idle", "failed", "blank_report", "stopped"]);
+const TERMINAL = new Set<string>(RUN_ENDED_OUTCOMES);
 /** summary of a run whose wake send failed once and waits for its one retry. */
 export const SEND_RETRY_PREFIX = "Run now: send failed";
 /** a run with no thread this long after its start can be stopped (a launch in flight gets this long). */
@@ -1312,6 +1333,19 @@ export function createCycle(db: DB, store: Store, o: CycleOptions) {
   // ---------- run-end pull ----------
   const puller = o.git ? createRepoPuller({ git: o.git, onPulled: o.onRepoPulled }) : undefined;
   const repoDirOf = (m: Milestone | undefined) => (puller && m && o.repoDir ? o.repoDir(m) : undefined);
+  /**
+   * A wake that failed before it reached a thread (the worker host's start, the send) ended too: the failed-wakes watch
+   * must see it. Once 440 wakes failed at launch in 16 h and none reached the watch, so no card or alarm went out for the
+   * worlds whose every wake failed. Only the watch: no held-note flush (that would re-wake into the same failure) and no
+   * repo pull (nothing was pushed).
+   */
+  function failedAtLaunch(runId: string): void {
+    try {
+      o.onRunEnded?.(runId);
+    } catch (e) {
+      console.error(`failed at launch ${runId}: ${errorText(e)}`);
+    }
+  }
   /** A run ended (PATCH with endedAt, or the reconciler closed it): fast-forward its milestone's checkout. Never throws. */
   async function onRunEnded(runId: string): Promise<void> {
     const run = store.getRun(runId);
@@ -1777,7 +1811,7 @@ export function createCycle(db: DB, store: Store, o: CycleOptions) {
   }
   /** every assignment with a held note: start its wake when none runs (the timed-wake tick). */
   async function tickHeld(): Promise<string[]> {
-    const ids = (db.prepare("SELECT DISTINCT assignment_id FROM cycle_held_note WHERE delivered_run_id IS NULL").all() as Row[]).map((r) => r.assignment_id as string);
+    const ids = (await sqlOff(db).all<Row>("SELECT DISTINCT assignment_id FROM cycle_held_note WHERE delivered_run_id IS NULL")).map((r) => r.assignment_id as string);
     const out: string[] = [];
     for (const id of ids) {
       if (!store.getAssignment(id)) continue;
@@ -1950,10 +1984,14 @@ export function createCycle(db: DB, store: Store, o: CycleOptions) {
           endedAt: iso(),
           summary: `Run now failed: thread still ${busyKind(e)} after ${cap} re-wakes: ${sendFailureText(e, link?.threadId, host)}`,
         });
+        failedAtLaunch(run.id);
         throw new CycleError(502, "t3_error", sendFailureText(e, link?.threadId, host), { runId: run.id });
       }
       const why = sendFailureText(e, link?.threadId, host);
-      if (store.getRun(run.id)?.outcome === "running") store.updateRun(run.id, { outcome: "failed", endedAt: iso(), summary: `Run now failed: ${why}` });
+      if (store.getRun(run.id)?.outcome === "running") {
+        store.updateRun(run.id, { outcome: "failed", endedAt: iso(), summary: `Run now failed: ${why}` });
+        failedAtLaunch(run.id);
+      }
       if (e instanceof CycleError) throw e;
       throw new CycleError(502, "t3_error", why, { runId: run.id });
     } finally {
@@ -2235,7 +2273,10 @@ export function createCycle(db: DB, store: Store, o: CycleOptions) {
         /* assignment gone: plain text */
       }
       console.error(`run now ${id} (retry): ${why}`);
-      if (store.getRun(runId)?.outcome === "running") store.updateRun(runId, { outcome: "failed", endedAt: iso(), summary: `Run now failed after 1 retry: ${why}` });
+      if (store.getRun(runId)?.outcome === "running") {
+        store.updateRun(runId, { outcome: "failed", endedAt: iso(), summary: `Run now failed after 1 retry: ${why}` });
+        failedAtLaunch(runId);
+      }
     }
   }
 
@@ -2256,6 +2297,8 @@ export function createCycle(db: DB, store: Store, o: CycleOptions) {
   // wakes by clientRequestId, so a stub's retried POST /wake (its first one timed out client-side but started the
   // run) gets that wake's prompt again instead of "skipped: previous run still running".
   const wakeRequests = new Map<string, { at: number; done: Promise<{ prompt: string; run?: Run; skipped?: boolean }> }>();
+  // a fresh wake's prompt too long for its launch message, by `<assignment>\0<run id>-full`: its thread fetches it here.
+  const fullPrompts = new Map<string, { at: number; prompt: string; runId: string }>();
 
   async function wakeRequest(
     id: string,
@@ -2264,6 +2307,9 @@ export function createCycle(db: DB, store: Store, o: CycleOptions) {
     const now = Date.now();
     for (const [k, v] of wakeRequests) if (now - v.at > RUN_NOW_REQUEST_TTL_MS) wakeRequests.delete(k);
     const key = body.clientRequestId?.trim() ? `${id}\u0000${body.clientRequestId.trim()}` : undefined;
+    for (const [k, v] of fullPrompts) if (now - v.at > FULL_PROMPT_TTL_MS) fullPrompts.delete(k);
+    const full = key ? fullPrompts.get(key) : undefined;
+    if (full) return { prompt: full.prompt, run: store.getRun(full.runId), replayed: true };
     const seen = key ? wakeRequests.get(key) : undefined;
     if (seen) {
       const out = await seen.done;
@@ -2405,7 +2451,7 @@ export function createCycle(db: DB, store: Store, o: CycleOptions) {
     // another switched-on Delivery Manager on the same objective from another milestone: then the one on the objective's first epic is its manager
     const otherManagerOn = (x: typeof a) => store.listAssignments().some((y) => y.id !== x.id && y.enabled && y.objective === x.objective && y.milestoneId !== x.milestoneId && isDeliveryManager(store.getPersona(y.personaId)?.name));
     let prompt =
-      buildWakePrompt(p, m, a, run.instructions, run.instructionsBy, maxWorkers, children, skills.use, brief, deckUrl, !!jobBase) +
+      buildWakePrompt(p, m, a, run.instructions, run.instructionsBy, maxWorkers, children, skills.use, brief, deckUrl, !!jobBase, (() => { try { return o.urgentAnswer?.(p, run!.id); } catch { return undefined; } })()) +
       (part ? "\n\n" + part : "") +
       (a.objective ? "\n\n" + objectiveSection(a.objective, mine, isDeliveryManager(p.name), m.repo && otherManagerOn(a) ? `${m.repo}: ${m.path}` : undefined) : "") +
       (owned?.block ? "\n\n" + owned.block : "") +
@@ -2439,7 +2485,7 @@ export function createCycle(db: DB, store: Store, o: CycleOptions) {
     if (pre && /pull failed|unreadable/.test(pre))
       prompt += `\nNote: console ${pre}. Your checkout and repo tools may be stale: fix it if it is yours to fix (never reset others' work), else say so in your summary.\n`;
     prompt = hooks.worldPrompt(prompt, { tenant: milestoneWorld(db, m.id), personaId: p.id, consoleUrl: jobBase ?? baseFor(p.host === workerHost() ? workerHost() : mainHost()), job: !!jobBase }); // the home world unchanged
-    if (prompt.length > WAKE_PROMPT_MAX) console.warn(`wake ${id}: prompt ${prompt.length} characters, over ${WAKE_PROMPT_MAX}: shrink the section that grew`);
+    if (prompt.length > WAKE_PROMPT_MAX) console.warn(`wake ${id}: prompt ${prompt.length} characters, over ${WAKE_PROMPT_MAX}: shrink the section that grew (biggest: ${biggestSections(prompt)})`);
     if (p.freshThreadEachWake && !jobBase) return launchFresh(a, m, p, run, prompt); // a job is a fresh session already
     return { prompt, run };
   }
@@ -2470,6 +2516,18 @@ export function createCycle(db: DB, store: Store, o: CycleOptions) {
         if (from !== to) message = message.split(from).join(to);
         if (pw === undefined && o.hostGit) console.warn(`fresh wake ${a.id}: no pre-wake on ${at} (no project / git)`);
       }
+      let byFetch = false;
+      if (message.length > FRESH_LAUNCH_MAX) {
+        // over T3's launch limit: a short message that fetches the full prompt (same route and retry as a stub wake)
+        const crid = `${run.id}-full`;
+        fullPrompts.set(`${a.id}\u0000${crid}`, { at: Date.now(), prompt: message, runId: run.id });
+        message = hooks.worldPrompt(
+          wakeStub(baseFor(at), a.id, { note: run.instructions ?? undefined, noteBy: run.instructionsBy ?? undefined, clientRequestId: crid, first: firstFor(m) }),
+          { tenant: milestoneWorld(db, m.id), personaId: p.id, consoleUrl: baseFor(at) },
+        );
+        byFetch = true;
+        console.warn(`fresh wake ${a.id}: prompt ${prompt.length} characters, over the ${FRESH_LAUNCH_MAX} launch limit: launched with a fetch message (biggest: ${biggestSections(prompt)})`);
+      }
       const { threadId } = await client.launchThread({
         projectId: project.id,
         title: `${p.name} → ${m.title} · ${run.id}`,
@@ -2487,7 +2545,7 @@ export function createCycle(db: DB, store: Store, o: CycleOptions) {
         threadId,
         seat,
         outcome: "running",
-        summary: `${cur.summary} · fresh thread${where}${after}`,
+        summary: `${cur.summary} · fresh thread${where}${after}${byFetch ? " · prompt fetched (over the launch limit)" : ""}`,
         ...(at !== host ? { launchHost: at } : {}),
       })!;
       return {
@@ -2799,7 +2857,7 @@ export function createCycle(db: DB, store: Store, o: CycleOptions) {
   /** Retry every deferred wake whose next try is due. Returns the run ids attempted. */
   async function tickDeferred(now: Date = new Date()): Promise<string[]> {
     if (!o.enabled || !o.t3) return [];
-    const due = (db.prepare("SELECT id FROM runs WHERE outcome = 'deferred' AND parent_run_id IS NULL").all() as { id: string }[])
+    const due = (await sqlOff(db).all<{ id: string }>("SELECT id FROM runs WHERE outcome = 'deferred' AND parent_run_id IS NULL"))
       .map((r) => store.getRun(r.id)!)
       .filter((r) => r && Date.parse(r.deferred?.nextAt ?? r.startedAt) <= now.getTime());
     for (const r of due) await retryDeferred(r).catch((e) => console.error(`deferred wake ${r.id}:`, errorText(e)));
@@ -2822,7 +2880,7 @@ export function createCycle(db: DB, store: Store, o: CycleOptions) {
   async function drainPass(now: Date, opts: { force?: boolean }): Promise<string[]> {
     if (!o.enabled || !o.t3) return [];
     const ranks = o.milestoneRanks?.() ?? milestoneRanks(store.listMilestones());
-    const queued = (db.prepare("SELECT r.id FROM runs r JOIN cycle_worker_launch w ON w.run_id = r.id WHERE r.outcome = 'deferred'").all() as { id: string }[])
+    const queued = (await sqlOff(db).all<{ id: string }>("SELECT r.id FROM runs r JOIN cycle_worker_launch w ON w.run_id = r.id WHERE r.outcome = 'deferred'"))
       .map((r) => store.getRun(r.id)!)
       .filter((r): r is Run => !!r)
       .map((r) => {

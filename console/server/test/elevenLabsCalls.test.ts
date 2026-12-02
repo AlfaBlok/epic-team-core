@@ -111,3 +111,58 @@ describe("calls through ElevenLabs Agents", () => {
     expect(old.state().callsOff).toBe(true);
   });
 });
+
+// his vn_812a5e3d, vn_c3c3c2e5: his calls run on two agents only, each door's tools on the shared agent,
+// the expressive voice's stage directions never in a transcript, and no knowledge base on his presets, each objective call carrying its own chapters.
+import { shareTools, withoutAudioTags, ELEVEN_TTS_MODEL, ELEVEN_TTS_MODEL_ES } from "../src/voice/elevenAgent.js";
+import { objectiveChapters } from "../src/voice/callChapters.js";
+import { OBJECTIVE_AGENT_NAME } from "../src/voice/elevenAgent.js";
+describe("two live agents", () => {
+  it("doors sharing one agent name carry every door's tools, one copy each", () => {
+    const a = shareTools("TEST shared", () => [{ name: "x", description: "x", parameters: {} }, { name: "y", description: "y", parameters: {} }]);
+    const b = shareTools("TEST shared", () => [{ name: "y", description: "y2", parameters: {} }, { name: "z", description: "z", parameters: {} }]);
+    expect(a().map((t) => t.name)).toEqual(["x", "y", "z"]);
+    expect(b().map((t) => t.name)).toEqual(["x", "y", "z"]);
+  });
+  it("every call voice speaks Eleven v4 Turbo in English and Spanish", () => {
+    expect(ELEVEN_TTS_MODEL).toBe("eleven_v4_turbo");
+    expect(ELEVEN_TTS_MODEL_ES).toBe("eleven_v4_turbo");
+  });
+  it("stage directions are acted, never written", () => {
+    expect(withoutAudioTags("[thoughtful] Hey there. [helpful] Tell me more.")).toBe("Hey there. Tell me more.");
+    expect(withoutAudioTags("[amable] Hola, ¿qué tal?")).toBe("Hola, ¿qué tal?");
+    expect(withoutAudioTags("Check [E907-S3] now")).toBe("Check [E907-S3] now");
+  });
+  it("his two presets keep no knowledge base: an old document is taken off and deleted once", async () => {
+    const calls: { method: string; url: string; body?: any }[] = [];
+    const f = (async (url: string, init: RequestInit) => {
+      const body = init.body ? JSON.parse(String(init.body)) : undefined;
+      calls.push({ method: init.method ?? "GET", url, body });
+      const u = new URL(url);
+      const ok = (j: unknown) => new Response(JSON.stringify(j), { status: 200 });
+      if (u.pathname === "/v1/convai/agents") return ok({ agents: [{ agent_id: "agent_obj", name: OBJECTIVE_AGENT_NAME }] });
+      if (u.pathname === "/v1/convai/agents/agent_obj" && (init.method ?? "GET") === "GET") return ok({ conversation_config: { agent: { prompt: { tools: [], knowledge_base: [{ id: "doc_all_objectives" }] } } } });
+      if (u.pathname === "/v1/convai/conversation/get-signed-url") return ok({ signed_url: "wss://el/conv?sig=1" });
+      return ok({});
+    }) as unknown as typeof fetch;
+    const a = elevenCalls({ name: OBJECTIVE_AGENT_NAME, key: async () => "k", prompt: () => "p", firstMessage: () => "Hi", tools: () => [], f });
+    await a.link();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(calls.some((c) => c.method === "PATCH" && Array.isArray(c.body?.conversation_config?.agent?.prompt?.knowledge_base) && c.body.conversation_config.agent.prompt.knowledge_base.length === 0)).toBe(true);
+    expect(calls.some((c) => c.method === "DELETE" && c.url.includes("doc_all_objectives"))).toBe(true);
+    expect(calls.some((c) => c.method === "POST" && c.url.includes("knowledge-base"))).toBe(false);
+  });
+  it("an objective call carries only its own product's chapters", () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), "chapters-"));
+    fs.mkdirSync(path.join(home, "docs", "totems"), { recursive: true });
+    fs.writeFileSync(path.join(home, "docs", "totems", "acme.json"), JSON.stringify({ product: "acme", name: "Acme", objectives: ["acme-testers"], wheel: { tabs: [{ label: "Key results", holds: "The key results." }, { label: "Audience", holds: "Who it is for." }] } }));
+    fs.writeFileSync(path.join(home, "docs", "totems", "other.json"), JSON.stringify({ product: "other", name: "Other", objectives: ["x"], wheel: { tabs: [{ label: "Pipeline", holds: "Deals." }] } }));
+    const t = objectiveChapters(home, "acme-testers", "Acme: Get 5 testers");
+    expect(t).toContain("(2, Acme's");
+    expect(t).toContain("- Key results (carried): The key results.");
+    expect(t).toContain("- Audience: Who it is for.");
+    expect(t).not.toContain("Pipeline");
+    expect(objectiveChapters(home, "unknown", "Other: Do it")).toContain("Pipeline");
+    expect(objectiveChapters(home, "unknown", "Nobody: x")).toBe("");
+  });
+});

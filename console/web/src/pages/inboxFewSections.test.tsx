@@ -130,13 +130,14 @@ describe("the Inbox has a few clear sections, all folded when it opens", () => {
     expect(goals.querySelector("[data-testid=goal-talk]")).toBeNull();
   });
 
-  it("the team's ideas and digests are one list, counted green for his review; no count on the Inbox is grey", async () => {
+  // His note e-b2cd17: "in the inbox, we shouldn't have the briefing"): the digests live under Briefings now.
+  it("the team's ideas are one list, counted green for his review, no digest; no count on the Inbox is grey", async () => {
     inbox();
     const team = await screen.findByTestId("inbox-team-cards");
     expect(screen.getByTestId("inbox-team-cards-count").getAttribute("data-tone")).toBe("review");
-    expect(screen.getByTestId("inbox-team-cards-count").textContent).toBe("2");
+    expect(screen.getByTestId("inbox-team-cards-count").textContent).toBe("1");
     fireEvent.click(screen.getByTestId("inbox-team-cards-toggle"));
-    expect([...team.querySelectorAll("li[data-team-kind]")].map((li) => li.getAttribute("data-team-kind"))).toEqual(["idea", "digest"]);
+    expect([...team.querySelectorAll("li[data-team-kind]")].map((li) => li.getAttribute("data-team-kind"))).toEqual(["idea"]);
     // the top-level sections' counts: red or green, never grey (a list with nothing in it hides, Everything else has none)
     await waitFor(() => expect(screen.getByTestId("waiting-for-review-count")).toBeTruthy());
     const tops = [...document.querySelectorAll("[data-fold-section]")].filter((s) => !s.parentElement?.closest("[data-fold-section]"));

@@ -110,6 +110,8 @@ describe("T6-S10 /api/runs carries t3 per running run", () => {
     // before the first reconcile: nothing known
     expect((await get("/api/runs")).find((r: any) => r.id === child.id).t3).toBeUndefined();
     await vi.advanceTimersByTimeAsync(10_001); // first reconcile tick
+    // its SQL reads answer from the worker thread, so the tick ends a moment after the timer fired
+    for (let i = 0; i < 200 && !(await get("/api/runs")).find((r: any) => r.id === child.id).t3; i++) await new Promise((r) => setImmediate(r));
     const reads = t3.reads;
     const runs = await get("/api/runs");
     const by = (id: string) => runs.find((r: any) => r.id === id);

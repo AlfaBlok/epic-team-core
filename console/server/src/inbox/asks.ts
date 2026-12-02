@@ -658,7 +658,8 @@ export function parseAsks(markdown: string, specRel = "", repoDir?: string): Loc
     const marker = answered ? (tail ?? DONE_MARKER.exec(tag.replace(/@[^\s\]·|;,]+/, ""))) : null;
     const rest = tail ? m[3].slice(0, tail.index) : m[3];
     const since = (answered ? done?.[2] : /\bsince\s+(\d{4}-\d{2}-\d{2})/i.exec(tag)?.[1]) ?? null;
-    const row = /\brow\s+([^\s\]]+)/i.exec(tag)?.[1] ?? null;
+    // `row A, B` (an ask that unblocks two rows) names its first row; the comma is not part of the code.
+    const row = /\brow\s+([^\s\],;]+)/i.exec(tag)?.[1] ?? null;
     const people = peopleOfTag(tag);
     const segs = rest.split(SEGMENT);
     const ask: LocatedAsk = {
@@ -1035,7 +1036,11 @@ export function asksFor(repoDir: string, rel: string, spinesWaitingOn?: unknown)
       });
     // a skill that does not know `[feedback …]` yet skips the line (its tag is no form it reads): the twin keeps it.
     const known = new Set(viaSpines.map((a) => a.line));
-    const asks = [...viaSpines, ...parsed.filter((p) => p.feedback && !known.has(p.line))];
+    // an open coded ask the file holds but that output lacks still reaches the owner: a line spines.py cannot read
+    // (`row A, B`: its tag takes one row) or one added after its last run sat in no inbox until the line was rewritten.
+    const codes = new Set(viaSpines.flatMap((a) => (a.code ? [a.code] : [])));
+    const missed = parsed.filter((p) => p.state === "open" && !!p.code && !codes.has(p.code) && !known.has(p.line));
+    const asks = [...viaSpines, ...parsed.filter((p) => p.feedback && !known.has(p.line)), ...missed];
     let byFile = v2Cache.get(spinesWaitingOn as object);
     if (!byFile) v2Cache.set(spinesWaitingOn as object, (byFile = new Map()));
     byFile.set(abs, { key, asks });

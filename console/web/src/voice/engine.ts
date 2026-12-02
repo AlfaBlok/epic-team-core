@@ -240,17 +240,68 @@ export function startsGreeting(text: string, greeting: string): boolean {
  * He goes quiet or his microphone stops (his call_dab66f00, 27 Nov: "when the screen goes out of focus the microphone
  * stops, so I end up talking to myself"; the voice should speak up quickly): after the console's checkInS of his silence, once the voice
  * has finished, it checks in once; when the phone stops the microphone it says so at once. The console holds the same words
- * (voice.ts STILL_WITH_ME_RULE); the ElevenLabs agent checks in by its own turn timeout.
+ * (voice.ts STILL_WITH_ME_RULE). On ElevenLabs the page says the check-in too (elevenTick), once per silence: the agent's
+ * own turn timeout woke it every few seconds and it checked in twice in one 40 s silence, so
+ * anything else it starts saying in that same silence is kept silent and off the screen until he speaks.
  */
 export const STILL_WITH_ME_LINE = "Are you still with me?";
 export const MIC_LOST_LINE = "I can't hear you any more. Are you still with me?";
 /** the same two lines on a Spanish call. */
 export const STILL_WITH_ME_LINE_ES = "¿Sigues conmigo?";
 export const MIC_LOST_LINE_ES = "Ya no te oigo. ¿Sigues conmigo?";
+/**
+ * His call c3de5b06 (29 Nov): "you interrupt me to ask me if I'm there while I'm literally talking". ElevenLabs
+ * sends his words only when his turn ends, so a 20-second sentence looked like 20 seconds of silence and the page checked
+ * in over him. His silence is now measured on his microphone: its level at or above this (0..1, about -43 dB) is his voice,
+ * and the check-in waits for checkInS of quiet on the microphone too. The line's own speech score (vad_score) counts as well.
+ */
+export const SPEECH_LEVEL = 0.35;
+/**
+ * He spoke last, so the voice owes him a reply: the check-in waits this long instead of checkInS. A long turn of his takes
+ * the line a few seconds to close; at 5 s the check-in landed on his question and the voice said nothing (a TEST call of
+ * 29 Nov, after his call_edd801b7: "you never reply to it, even if I end up with a question mark").
+ */
+export const OWED_REPLY_MS = 15_000;
+/** the line's speech score (0..1) at or above which he is speaking. */
+export const SPEECH_VAD = 0.5;
+/** how often the page reads his microphone for speech. */
+export const SPEECH_SAMPLE_MS = 200;
+/**
+ * The call's language follows his word (his call c3de5b06: "let's talk in English, bro" ... "why do you switch to Spanish,
+ * bro?"). What he asks for ("in English", "en español") switches it at once; his first line in the other language does too.
+ * Then it stays for the whole call: the check-in, the clock's lines and the agent all speak it.
+ */
+export function askedLang(text: string): CallLang | undefined {
+  const t = text.toLowerCase();
+  // his call_f096e9a9: "let's switch back to English" was missed, so the check-in stayed Spanish ("¿Sigues conmigo?")
+  const verb = String.raw`(?:in|speak|talk|use|(?:switch|change|go|come|get)(?:\s+back)?\s+to|back\s+(?:in|to))`;
+  if (new RegExp(String.raw`\b${verb}\s+(?:in\s+)?english\b|\benglish(?:,)?\s+(?:please|now|again)\b|\ben ingl[eé]s\b|\bhabla(?:me|r)? (?:en )?ingl[eé]s\b`).test(t)) return "en";
+  if (new RegExp(String.raw`\b${verb}\s+(?:in\s+)?spanish\b|\bspanish(?:,)?\s+(?:please|now|again)\b|\ben (?:espa[ñn]ol|castellano)\b|\bhabla(?:me|r)? (?:en )?(?:espa[ñn]ol|castellano)\b`).test(t)) return "es";
+  return undefined;
+}
+const EN_WORDS = new Set("the and i you to is it that we so but just what my me this have do can are was not like don't i'm let's think want".split(" "));
+const ES_WORDS = new Set("el la los las que y yo tú es en un una no lo me te pero por para con como está qué sí eso esto quiero creo vale bueno".split(" "));
+/** the language of one of his lines, when it is plain (four words or more, and clearly more of one language's small words). */
+export function lineLang(text: string): CallLang | undefined {
+  const w = text.toLowerCase().replace(/[^\p{L}'’ ]+/gu, " ").replace(/’/g, "'").split(/\s+/).filter(Boolean);
+  if (w.length < 4) return undefined;
+  const en = w.filter((x) => EN_WORDS.has(x)).length;
+  const es = w.filter((x) => ES_WORDS.has(x)).length;
+  if (en >= 2 && en >= 2 * es) return "en";
+  if (es >= 2 && es >= 2 * en) return "es";
+  return undefined;
+}
+/** the note that tells the agent the call's language now, for the rest of the call. */
+export const langNote = (l: CallLang) =>
+  l === "en"
+    ? "He asked for English. From now on speak only English, every line, for the rest of this call, even where your instructions or notes are in Spanish. Never switch back unless he asks."
+    : "Ha pedido español. A partir de ahora habla solo en español, cada frase, hasta el final de la llamada, aunque las instrucciones o las notas estén en inglés. No vuelvas al inglés salvo que él lo pida.";
 export const MIC_LOST_NOTE = "His microphone just stopped (his phone turned the screen off or hid the page): he cannot be heard now.";
 export const MIC_BACK_NOTE = "His microphone is back: he can be heard again.";
 /**: the note that makes the voice say its idle warning (the words live in the session instructions). */
 export const QUIET_NUDGE = "The line has been quiet. Say your quiet warning now, word for word, nothing else.";
+/** ElevenLabs: what the page asked the agent to say counts as said once it has been quiet this long (a pause between its sentences is not the end). */
+export const EL_ALLOW_AFTER_MS = 1_500;
 /** After the idle warning, a voice still talking gets this long before the line closes anyway. */
 export const QUIET_GRACE_MS = 15_000;
 /** after hang_up the goodbye gets this long to play before the line closes anyway. */
@@ -259,8 +310,17 @@ export const BYE_MAX_MS = 8_000;
 /** listen mode (call_bfdb5e0f): the tool the voice calls when he wants to give feedback, and every word it says in it. */
 export const LISTEN_TOOL = "listen_for_feedback";
 /** the tools the console answers itself (POST …/calls/:cid/tool): the inbox walk. */
+/**
+ * the voice says it hands him back to the desk (his call_f096e9a9: "Handing you back to the desk now", "I'm the desk again")
+ * while someone else is on his screen. If no switch_to follows within BACK_SWITCH_WAIT_MS, the page makes that switch itself,
+ * so the name on his screen and the package in the call follow the switch back too.
+ */
+export const BACK_TO_DESK = /\b(?:back to the (?:team )?desk|hand(?:ing)? you back|i'?m the (?:team )?desk(?: manager)? again|(?:te )?devuelvo al (?:team )?desk|vuelvo al (?:team )?desk|soy (?:el )?(?:team )?desk otra vez)\b/i;
+export const BACK_SWITCH_WAIT_MS = 4_000;
 /** the briefer's lookups the console reads for it (POST …/calls/:cid/lookup): exact rows, read only. */
 export const LOOKUP_TOOLS = ["tester_mails", "posts_by_day", "posts_board", "replies_and_dms", "site_views"];
+/** his objectives changed on a call (POST …/calls/:cid/lookup): checked and read back, then written on his yes. */
+export const CHANGE_TOOLS = ["propose_objective_change", "confirm_objective_change"];
 export const CONSOLE_TOOLS = new Set(["next_card", "read_card", "press_card", "next_objective", "read_objective", "file_objective_words"]);
 /** his short yes to a read-back ("yes", "yeah, file it"): not part of the words filed. */
 const SHORT_YES = /^\s*(?:yes|yeah|yep|sure|ok(?:ay)?|s[ií]|vale|claro|do it|go ahead|file it|please)\b[\s\w,.!']{0,24}$/i;
@@ -345,6 +405,16 @@ export class CallEngine {
   private lang: CallLang = "en";
   /** the ElevenLabs agent is talking now (its mode). */
   private elevenSpeaking = false;
+  /** ElevenLabs: the page asked the agent to speak (the check-in, the clock, a tool's answer); cleared once it is quiet again. */
+  private elAllow = false;
+  /** ElevenLabs: when the agent last went quiet. */
+  private elQuietAt = 0;
+  /** ElevenLabs: a repeat in a silence it already checked in on is being kept silent. */
+  private elHush = false;
+  /** ElevenLabs: the agent has said something on this call (its greeting): before that his silence is not a silence yet. */
+  private elHeard = false;
+  /** ElevenLabs: tools still working (a desk question): no check-in while it waits on one. */
+  private elTools = 0;
   /** the time left, to be said out loud as soon as nobody is talking. */
   private timeLine?: string;
   private responding = false;
@@ -358,6 +428,17 @@ export class CallEngine {
   private lastOwnerAt = 0;
   /** the voice checked in on this silence ("Are you still with me?"); his voice starts a new one. */
   private checkedIn = false;
+  /** ElevenLabs: when his microphone last carried his voice (measured, before his words arrive): no check-in over him. */
+  private heardAt = 0;
+  /** his first line of the call has come (it may set the call's language). */
+  private ownerSpoke = false;
+  /** his plain lines in a row in the other language than the call's (two switch it: he speaks it now). */
+  private otherLines = 0;
+  /** when the voice last said it hands him back to the desk, and when switch_to last ran (BACK_TO_DESK). */
+  private backSaidAt = 0;
+  private switchedAt = 0;
+  private onDesk = false;
+  private switchTool?: (a: Record<string, unknown>) => Promise<string>;
   /** the microphone track watched for the phone stopping it, and the undo of its listeners. */
   private unwatchMic?: () => void;
   /** hang_up was called: the line closes when the goodbye has played. */
@@ -662,6 +743,7 @@ export class CallEngine {
         this.line("owner", ev.transcript ?? "");
         if (ev.usage && this.v.callId) void this.meter({ eventId: `tr-${ev.item_id}-${ev.content_index ?? 0}`, kind: "transcription", usage: ev.usage });
         const said = String(ev.transcript ?? "").trim();
+        if (said) this.followLang(said);
         if (this.listen && !pre) this.heard(said);
         else if (!this.listen && said && FEEDBACK_CUE.test(said) && this.greet?.done !== false) this.listenNow(said);
         else if (!this.listen && said && this.v.onCard && this.api.tool) this.yesProbe = { cardId: this.v.onCard.id, text: said, at: now };
@@ -1268,44 +1350,91 @@ export class CallEngine {
       ),
       // another partner onto this same call: the console loads its package into the call's context; his
       // screen names who is on the line now. No hang-up, no second call.
-      switch_to: async (a) => {
+      switch_to: (this.switchTool = async (a: Record<string, unknown>) => {
         if (!this.api.lookup) return "This line cannot switch. Stay as you are and tell him in one line.";
         try {
+          this.switchedAt = this.clock.now();
           const r = await this.api.lookup(id, "switch_to", a);
           const x = JSON.parse(r.result ?? "{}") as { name?: string; person?: string; face?: string; result?: string };
           if (x.name) {
             this.set({ speaker: x.name, speakerPerson: x.person, speakerFace: x.face });
             this.line("tool", `switched to ${x.person ? `${x.person}, ` : ""}the ${x.name}`);
           }
+          if (x.name) this.onDesk = /\bdesk\b|^(?:back|home)$/i.test(String(a.to ?? "").trim());
           return x.result ?? "Not switched. Tell him in one line.";
         } catch (e) {
           return `Not switched (${(e as Error).message.slice(0, 120)}). Stay as you are and tell him in one line.`;
         }
-      },
+      }),
+      // a change to his objectives, checked and read back first, written only on his yes (the console runs the writer)
+      ...Object.fromEntries(
+        CHANGE_TOOLS.map((n) => [
+          n,
+          async (a: Record<string, unknown>) => {
+            if (!this.api.lookup) return "This line cannot change his objectives. Tell him in one line.";
+            try {
+              // his own words on this call ride along, so a key result he worded across several turns still counts as his
+              const heard = this.v.lines.filter((l) => l.who === "owner").map((l) => l.text).join(" ").slice(-6000);
+              const r = await this.api.lookup(id, n, n === "propose_objective_change" ? { ...a, heard } : a);
+              this.line("tool", n === "confirm_objective_change" ? `changed his objectives: ${(r.result ?? "").slice(0, 80)}` : `checked a change to his objectives`);
+              return r.result ?? "No answer. Tell him it is not written.";
+            } catch (e) {
+              return `Not done (${(e as Error).message.slice(0, 120)}). Tell him in one line that it is not written; never say it is.`;
+            }
+          },
+        ]),
+      ),
       listen_for_feedback: async () => "Listen mode is not on this line yet: let him talk without interrupting, say only a short Mm-hm in pauses, and when he says done pass all his words to the desk in one ask_the_desk.",
       ...Object.fromEntries([...CONSOLE_TOOLS].map((n) => [n, (a: Record<string, unknown>) => walk(n, a)])),
     };
+    // a tool working holds the check-in; its answer is the agent's to say, even after a check-in
+    const counted = Object.fromEntries(Object.entries(tools).map(([k, fn]) => [k, async (a: Record<string, unknown>) => {
+      this.elTools++;
+      try {
+        return await fn(a);
+      } finally {
+        this.elTools--;
+        this.allowEleven();
+        this.lastActivity = this.clock.now();
+      }
+    }])) as typeof tools;
     this.el = await startEleven({
       signedUrl: s.signedUrl!,
       instructions: s.instructions,
       ...(s.voiceId ? { voiceId: s.voiceId } : {}),
       greeting: this.greeting,
-      tools,
+      tools: counted,
       onLive: () => {
         this.startedAt = this.lastActivity = this.clock.now();
         this.set({ phase: "live" });
         this.timers.push(this.clock.every(() => this.elevenTick(), 1000));
+        this.timers.push(this.clock.every(() => this.hearTick(), SPEECH_SAMPLE_MS));
         this.timers.push(this.clock.every(() => void this.beat(), BEAT_MS));
       },
       onLine: (who, text) => {
+        // a second check-in (or anything) the agent starts in a silence it already checked in on: kept silent, off the screen
+        if (who === "voice" && this.repeatInSilence()) return void this.hushEleven();
         this.lastActivity = this.clock.now();
-        if (who === "owner") this.lastOwnerAt = this.lastActivity;
+        if (who === "owner") {
+          this.lastOwnerAt = this.lastActivity;
+          this.checkedIn = false; // his voice starts a new silence
+          this.unhushEleven();
+          this.followLang(text);
+        }
+        if (who === "voice" && this.v.speaker && !this.onDesk && BACK_TO_DESK.test(text)) this.backSaidAt = this.lastActivity;
         this.line(who, text);
         this.set(who === "owner" ? { hearing: "" } : { speaking: "" });
       },
       onMode: (speaking) => {
+        if (speaking && this.repeatInSilence()) this.hushEleven();
+        if (!speaking && this.elevenSpeaking) {
+          this.elHeard = true;
+          this.elQuietAt = this.lastActivity = this.clock.now();
+          this.unhushEleven();
+        }
         this.elevenSpeaking = speaking;
-        this.set({ speaking: speaking ? "…" : "" });
+        // a muted repeat shows nothing either: no "speaking" mark on his screen
+        this.set({ speaking: speaking && !this.elHush ? "…" : "" });
       },
       onEnded: (reason) => {
         if (this.v.phase !== "live" && this.v.phase !== "connecting") return;
@@ -1316,6 +1445,9 @@ export class CallEngine {
       },
       onError: (message) => this.set({ warn: message.slice(0, 200) }),
       onMic: (stream) => this.watchMic(stream),
+      onVad: (score) => {
+        if (score >= SPEECH_VAD) this.heardAt = this.clock.now();
+      },
     });
     this.lock = (await this.media.wakeLock?.().catch(() => undefined)) ?? undefined;
     this.unsession = this.media.session?.({ hangup: () => void this.hangup("hangup"), toggleMute: () => this.setMuted(!this.v.muted) }) ?? undefined;
@@ -1332,6 +1464,15 @@ export class CallEngine {
   }
 
   /** the ElevenLabs line's clock: elapsed time and the 20-minute limit (the agent ends a quiet call itself). */
+  /** the voice said it went back to the desk and never called switch_to: the page switches, so his screen follows. */
+  private backDue() {
+    if (!this.backSaidAt || this.clock.now() - this.backSaidAt < BACK_SWITCH_WAIT_MS) return;
+    const said = this.backSaidAt;
+    this.backSaidAt = 0;
+    if (this.switchedAt >= said - 1_500 || !this.v.speaker || !this.switchTool) return;
+    void this.switchTool({ to: "desk" }).then((r) => this.el?.context(`You said you handed him back to the desk without calling switch_to; the page did it for you. ${r}`));
+  }
+
   private elevenTick() {
     if (this.v.phase !== "live" || !this.limits) return;
     const elapsedS = Math.floor((this.clock.now() - this.startedAt) / 1000);
@@ -1339,12 +1480,73 @@ export class CallEngine {
     if (elapsedS >= this.limits.callMaxMin * 60 - ROLLOVER_EARLY_S && this.talking()) return void this.rollover();
     if (elapsedS >= this.limits.callMaxMin * 60) return void this.hangup("call_limit");
     if (!this.talking()) this.timeLeftDue(elapsedS);
+    this.backDue();
     // said by the agent as soon as it is not talking and he has not just spoken
-    if (this.timeLine && !this.elevenSpeaking && this.clock.now() - this.lastOwnerAt >= HOLD_AFTER_HIM_MS && this.el?.say) {
+    if (this.timeLine && !this.elevenSpeaking && this.clock.now() - Math.max(this.lastOwnerAt, this.heardAt) >= HOLD_AFTER_HIM_MS && this.el?.say) {
       const l = this.timeLine;
       this.timeLine = undefined;
+      this.allowEleven();
       this.el.say(clockNote(l));
     }
+    const now = this.clock.now();
+    // what the page asked for is said: the next thing the agent starts on its own is its own again
+    if (this.elAllow && !this.elevenSpeaking && this.elQuietAt > 0 && now - this.elQuietAt >= EL_ALLOW_AFTER_MS) this.elAllow = false;
+    // he has gone quiet: the voice checks in once, then waits until he speaks
+    const checkInMs = (this.limits.checkInS ?? 0) * 1000;
+    // his silence is measured on his microphone too: while he speaks (his words not in yet) it is not a silence
+    // he spoke after the voice last finished: the reply is the voice's to give, so the check-in waits longer
+    const owed = Math.max(this.heardAt, this.lastOwnerAt) > this.elQuietAt;
+    if (checkInMs > 0 && this.elHeard && !this.checkedIn && !this.elevenSpeaking && !this.elTools && this.v.mic !== "lost" && this.el?.say && now - Math.max(this.lastActivity, this.heardAt) >= (owed ? Math.max(checkInMs, OWED_REPLY_MS) : checkInMs)) {
+      this.checkedIn = true;
+      this.allowEleven();
+      const l = this.lang === "es" ? STILL_WITH_ME_LINE_ES : STILL_WITH_ME_LINE;
+      this.el.say(`${CLOCK_MARK} He has gone quiet. Not from the caller: say exactly "${l}" and nothing else.`);
+    }
+  }
+
+  /** ElevenLabs: his microphone carries his voice now (the agent quiet): his silence starts again from now. */
+  private hearTick() {
+    if (this.v.phase !== "live" || this.v.muted || this.elevenSpeaking) return;
+    if (this.readLevel() >= SPEECH_LEVEL) this.heardAt = this.clock.now();
+  }
+
+  /** the call's language follows his word: asked for, or his first plain line in the other one; then it stays. */
+  private followLang(text: string) {
+    const first = !this.ownerSpoke;
+    this.ownerSpoke = true;
+    const asked = askedLang(text);
+    const plain = lineLang(text);
+    // two plain lines of his in a row in the other language: he speaks it now, so the check-in does too (call_f096e9a9)
+    this.otherLines = plain && plain !== this.lang ? this.otherLines + 1 : plain ? 0 : this.otherLines;
+    const want = asked ?? (first || this.otherLines >= 2 ? plain : undefined);
+    if (!want || want === this.lang) return;
+    this.otherLines = 0;
+    this.lang = want;
+    this.line("tool", `language: ${want === "en" ? "English" : "Spanish"} for the rest of the call`);
+    this.el?.context(langNote(want));
+  }
+
+  /** ElevenLabs: the agent starts talking in a silence it already checked in on, unasked (its turn timeout woke it). */
+  private repeatInSilence(): boolean {
+    return !!this.el && this.checkedIn && !this.elAllow && !this.elTools;
+  }
+
+  /** ElevenLabs: the page asks the agent to speak now: what it says next is heard. */
+  private allowEleven() {
+    this.elAllow = true;
+    this.elQuietAt = 0;
+  }
+
+  private hushEleven() {
+    if (this.elHush) return;
+    this.elHush = true;
+    this.el?.volume?.(0);
+  }
+
+  private unhushEleven() {
+    if (!this.elHush) return;
+    this.elHush = false;
+    this.el?.volume?.(1);
   }
 
   /** he spoke on this call within ROLLOVER_IF_SPOKE_MS: at the length cap the call goes on rather than ending. */
@@ -1404,9 +1606,13 @@ export class CallEngine {
     this.micLevel = undefined;
     this.unsession?.();
     this.pc = this.dc = this.mic = this.lock = this.unsession = undefined;
-    this.responding = this.userSpeaking = this.playing = this.spoke = this.elevenSpeaking = false;
+    this.responding = this.userSpeaking = this.playing = this.spoke = this.elevenSpeaking = this.elAllow = this.elHush = this.elHeard = false;
+    this.elTools = this.elQuietAt = 0;
     this.quietWarnAt = this.byeAt = this.timeLine = undefined;
-    this.lastOwnerAt = 0;
+    this.lastOwnerAt = this.heardAt = 0;
+    this.ownerSpoke = false;
+    this.otherLines = this.backSaidAt = this.switchedAt = 0;
+    this.onDesk = false;
     this.nudges = [];
     this.pendingCalls = [];
     this.asks.clear();
@@ -1552,6 +1758,7 @@ export class CallEngine {
     this.checkedIn = true; // the voice says it now, not a second check later
     const lostLine = this.lang === "es" ? MIC_LOST_LINE_ES : MIC_LOST_LINE;
     // ElevenLabs: said at once where the line can (a marked note, never shown as his line), else on its next turn.
+    this.allowEleven();
     if (this.el?.say) this.el.say(`${CLOCK_MARK} ${MIC_LOST_NOTE} Not from the caller: say exactly "${lostLine}" and nothing else.`);
     else if (this.el) this.el.context(`${MIC_LOST_NOTE} The next time you speak, say exactly "${lostLine}"`);
     else this.nudge(MIC_LOST_NOTE, sayExactly(lostLine), "none");

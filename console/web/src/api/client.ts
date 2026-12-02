@@ -1,7 +1,7 @@
 import type { ClosedGoal, ReviewGoal, ReviewItem, ClosedCard, ClosedCardRef, SentBackCard } from "./review-types";
 import type { Company, CompanyBuild, CompanyInput, CompanySaved, CompanyOps, CompanyPromo, WheelId, WheelNote, WorldInbox, Experiment, Goal } from "./company-types";
 import type { BuildingList } from "./building-types";
-import type { ObjectiveGroup, PersonaGapsBody, ProductView, ProductsBody, PursuitKitBody, PursuitsBody, ScorecardsBody, WhereWeAre, WheelPlan, ObjectiveBlueprint } from "./pursuit-types";
+import type { ObjectiveGroup, PersonaGapsBody, ProductView, ProductsBody, PursuitKitBody, PursuitsBody, ScorecardsBody, WhereWeAre, WheelPlan, ObjectiveBlueprint, EngineShare } from "./pursuit-types";
 import type { OneOffsBody } from "./oneoff-types";
 import type { CampaignTrackers, CampaignWheel, CampaignWheelPlan, Consumption, PersonaLog, StepLabel, TotemMaps, TotemView, WheelTrackers } from "./totem-types";
 import type { OutcomeFilter, OutcomesBody } from "./outcome-types";
@@ -25,6 +25,7 @@ import type {
   SocialMetrics,
   SocialKpisBody,
   SiteKpisBody,
+  SiteSourcesBody,
   LaunchBody,
   MotionBody,
   PostHistory,
@@ -125,7 +126,7 @@ import type {
   ChatAttachment,
   ChatHistory,
   MessagesView, OnePager, OnePagerKey, CampaignTotems, ProductNote, WorldCounts, Onboarding, Socials, SelfSetup } from "./types";
-import type { CampaignInput, CampaignList, CampaignPlan, CampaignRepo, CampaignResult, JobInput, JobResult, NamedCampaignInput, NamedCampaignResult, CampaignTemplate, MarketingPlan, MarketingPlanWrite, CampaignBriefings } from "./campaign-types";
+import type { CampaignInput, CampaignList, CampaignPlan, CampaignRepo, CampaignResult, JobInput, JobResult, NamedCampaignInput, NamedCampaignResult, CampaignTemplate, MarketingPlan, MarketingPlanWrite, CampaignBriefings, CampaignOnboarding } from "./campaign-types";
 import type { AskRelay, ConsoleMessage, OwnerActivity, OwnerResponse, LaptopFor, LaptopSession, LaptopView, RedLine, SaveKeyResult, SnoozeDays, SnoozeHours, StepTickInput, WaitingItem, InboxSearchResult, SpokenRead } from "./inbox-types";
 
 /** GET /api/push. */
@@ -496,7 +497,9 @@ export interface ApiClient {
   /** his words (typed, or a voice note's) change one red line; `note` is the voice note's vn_ id. */
   editRedLine(input: { name: string; words: string; note?: string }): Promise<{ ok: true; line: RedLine; sha?: string }>;
   /** his briefing: what he said on one objective (or campaign), filed on it: his words file and a Decisions line. */
-  briefingAnswer(input: { kind: "objective" | "campaign"; id: string; name?: string; words: string; note?: string }): Promise<{ ok: true; filed: string[]; sha?: string }>;
+  briefingAnswer(input: { kind: "objective" | "campaign"; id: string; name?: string; words: string; note?: string; ask?: boolean }): Promise<{ ok: true; filed: string[]; sha?: string }>;
+  /** each objective's special asks for its briefing , newest first. */
+  listBriefingAsks(): Promise<{ asks: Record<string, { words: string; said: string; note?: string; picture?: { redraw: boolean; why: string; title?: string } }[]> }>;
   /** delete one red line (after his confirm tap); `undoRedLine` brings it back to its place. */
   deleteRedLine(input: { name: string }): Promise<{ ok: true; sha?: string }>;
   undoRedLine(input: { name: string }): Promise<{ ok: true; sha?: string }>;
@@ -549,6 +552,8 @@ export interface ApiClient {
   getSocialKpis(tenantId: string, repo?: string): Promise<SocialKpisBody>;
   /** the Performance page's site numbers (page views, new users registered, code page views). */
   getSiteKpis(tenantId: string): Promise<SiteKpisBody>;
+  /** per site, the visits each post sent (its `?s=` id), then each referring site, then direct. */
+  getSiteSources(tenantId: string): Promise<SiteSourcesBody>;
   /** the launch block (channels live or not, daily calls today, the objective's key results). */
   getSocialLaunch(tenantId: string): Promise<LaunchBody>;
   /** the product deck (data/product.md), the metrics catalog, each campaign's target and who moves what. */
@@ -589,10 +594,16 @@ export interface ApiClient {
   getCampaignBriefings(tenantId: string, milestoneId: string): Promise<CampaignBriefings>;
   /** the owner writes the Plan's line and eight sections into the campaign spine (one commit). */
   saveCampaignPlan(tenantId: string, milestoneId: string, input: MarketingPlanWrite): Promise<MarketingPlan>;
+  /** the Goal specialist's onboarding of the campaign: the objective and three key results from the first voice note, one question per chapter. */
+  getCampaignOnboarding(tenantId: string, milestoneId: string): Promise<CampaignOnboarding>;
+  /** the customer's answer to one chapter's question. */
+  answerCampaignOnboarding(tenantId: string, milestoneId: string, input: { chapter: string; answer: string }): Promise<CampaignOnboarding>;
   /** an objective's Plan tab: its wheel's plan, how each key result gets to green (steps, owners, dates). */
   getObjectivePlan(id: string): Promise<WheelPlan>;
   /** an EpicTeam objective's Blueprint chapter: its hard truths and basic blueprint. */
   getObjectiveBlueprint?(id: string): Promise<ObjectiveBlueprint>;
+  /** how many products run on 80% or more of the shared engine, each with its parts and what it runs outside. */
+  getEngineShare?(): Promise<EngineShare>;
   /** root L-77: every product's map (its hardwired totems) and one totem's content for its tab. */
   getTotems(): Promise<TotemMaps>;
   getTotem(product: string, id: string): Promise<TotemView>;

@@ -30,6 +30,7 @@ import { MadeOfLink, madeOfHref } from "@/pages/MadeOf";
 import { WHEEL_TABS } from "@/lib/wheelTabs";
 import { DATA_TABS, FIRST_TAB, FIVE_LABELS, FIVE_TABS, FOLDED_PART, fiveTabFromParams, type FiveTab } from "@/lib/totems";
 import { CampaignContextTab, CampaignKeyResultsTab, CampaignPagesTab, ChapterHome } from "./social/WheelTabs";
+import { OnboardingPanel } from "./social/OnboardingPanel";
 import { ChatIntro, HistoryTab, ObservationsTab, PillarsTab, WaitingTab, WorkTab } from "@/pages/social/Totems";
 import { CampaignTrackersTab } from "@/components/trackersTab";
 import { PersonaLogTab } from "@/components/personaLogTab";
@@ -329,6 +330,8 @@ function MilestoneScreen() {
   const decks = !!m && routes("book") && (!m.world || m.world === homeWorld());
   const asked = tabFromParams(params, !!card);
   const tab: Tab = asked === "deck" && m && !decks ? home : asked;
+  // the Chat tab holds the objective manager's Call itself; the header's Call shows on every other tab.
+  const chatOpen = five ? ftab === "chat" : tab === "chat";
   // the Tree tab's selected node (?node=<key>) scopes "Waiting on you"; none = the whole milestone.
   const node = params.get("node") ?? undefined;
   const show = parseTreeFilter(params.get("show"));
@@ -451,13 +454,16 @@ function MilestoneScreen() {
                 </Link>
               </Button>
             )}
-            {/* the owner: "a Call button at each level ... with the right context": one tap opens its chat with the call
-                starting, briefed with this campaign's plan, key results, where it stands and what waits on him. */}
-            <Button asChild size="sm" variant="outline" className="border-emerald-600/50 text-emerald-800 hover:bg-emerald-500/10 dark:text-emerald-300">
-              <Link to={withCall(five ? "?tab=chat" : tabHref("chat", node))} data-testid="call-this-level" title={`Call this ${w.milestone}'s briefer`}>
-                <Phone /> Call
-              </Link>
-            </Button>
+            {/* the objective manager, one of the two people to call (the owner: "I have the team desk manager, and
+                I have the objective manager"): one tap opens this objective's chat with its call starting; hidden while
+                the Chat tab is open, which holds the same Call itself, so a screen never shows two. */}
+            {!chatOpen && (
+              <Button asChild size="sm" variant="outline" className="border-emerald-600/50 text-emerald-800 hover:bg-emerald-500/10 dark:text-emerald-300">
+                <Link to={withCall(five ? "?tab=chat" : tabHref("chat", node))} data-testid="call-objective-manager" data-call-to="objective" aria-label="Call objective manager">
+                  <Phone /> Call
+                </Link>
+              </Button>
+            )}
             <Button asChild size="sm" variant="outline">
               <Link to={five ? "?tab=chat" : tabHref("chat", node)} data-testid="chat-about-this" title={`This ${w.milestone}'s chat with its repo desk`}>
                 <MessageCircle /> Chat about this
@@ -692,7 +698,13 @@ function CampaignFiveTabs({ m, tab, scope, waitingCount, onTab }: { m: Milestone
       <div className="mt-4 min-w-0">
         {/* where this chapter is read from (the list in the social data repo, or the product's social repo). */}
         <ChapterHome m={m} tab={tab} />
-        {tab === "table" && <CampaignKeyResultsTab m={m} />}
+        {tab === "table" && (
+          <div className="grid gap-8">
+            {/* the Goal specialist's onboarding: the first voice note's objective and three key results, one question per chapter */}
+            <OnboardingPanel m={m} />
+            <CampaignKeyResultsTab m={m} />
+          </div>
+        )}
         {tab === "plan" && (
           <div className="grid gap-10">
             <PlanTab m={m} />
@@ -801,6 +813,7 @@ function MilestoneChat({ m }: { m: Milestone }) {
     base: who.base,
     callee: who.callee,
     name: who.shown,
+    label: "Call objective manager",
     where: m.title,
     autoStart: params.get("call") === "1",
     onAutoStart: () =>

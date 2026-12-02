@@ -35,13 +35,13 @@ describe("calls in Spanish with a Spanish voice", () => {
     const es = agentBody("p", "Hola", VOICE_TOOLS as any, spanishAgentName(ELEVEN_AGENT_NAME), undefined, "es");
     expect(es.conversation_config.agent.language).toBe("es");
     expect(es.conversation_config.tts.voice_id).toBe(ELEVEN_VOICE_ID_ES);
-    expect(es.conversation_config.tts.model_id).toBe("eleven_flash_v2_5");
+    expect(es.conversation_config.tts.model_id).toBe("eleven_v4_turbo");
     // the owner heard "a TV actress in a film": the Spanish voice speaks steadier than the 0.5 default
     expect((es.conversation_config.tts as { stability?: number }).stability).toBe(0.8);
     expect(ELEVEN_VOICE_ID_ES).not.toBe(ELEVEN_VOICE_ID);
     const en = agentBody("p", "Hi", VOICE_TOOLS as any);
     expect(en.conversation_config.agent.language).toBe("en");
-    expect(en.conversation_config.tts).toEqual({ voice_id: ELEVEN_VOICE_ID, model_id: "eleven_flash_v2" });
+    expect(en.conversation_config.tts).toEqual({ voice_id: ELEVEN_VOICE_ID, model_id: "eleven_v4_turbo", speed: 0.9 });
   });
 
   it("each call's greeting has its Spanish one", () => {
@@ -51,8 +51,8 @@ describe("calls in Spanish with a Spanish voice", () => {
     expect(spanishGreeting("anything else")).toMatch(/^Hola .+, ¿por dónde empezamos\?$/);
     // 28 Nov (his call_f00697ec: "¿quién eres tú?" twice): every Spanish first line says who is speaking
     expect(spanishGreeting("anything else", "tu partner de SocialApp")).toMatch(/^Hola .+, soy tu partner de SocialApp\. ¿Por dónde empezamos\?$/);
-    expect(spanishGreeting("Hi Sam, Leo here, the manager of Acme: Launch Acme. Ready for you today: the research and the one-week pitch. I'll lead you through 5 big things, one at a time. Shall I start with the research?")).toBe("Hola Sam, soy Leo, el manager del objetivo Acme: Launch Acme. Hoy tengo listo para ti el research y el pitch de la semana. Te llevo por 5 temas grandes, uno a uno. ¿Empiezo por el research?");
-    expect(spanishGreeting("Hi Sam, Marcus here, your Team desk partner, on the board of your 4 objectives and key results: 1 green; the reddest are A and B. Our proposal: x. Shall we start with A?")).toMatch(/^Hola Sam, soy Marcus, tu Team desk partner, con tus 4 objetivos y sus resultados clave: 1 en verde\./);
+    expect(spanishGreeting("Hi Sam, Leo here, the manager of Acme: Launch Acme. Ready for you today: the research and the one-week pitch. Start there, or what's on your mind? ||held|| In one line: x.")).toBe("Hola Sam, soy Leo, el manager del objetivo Acme: Launch Acme. Hoy tengo listo para ti el research y el pitch de la semana. ¿Empezamos por ahí, o qué tienes en mente?");
+    expect(spanishGreeting("Hi Sam, Marcus here, your Team desk manager. What's on your mind? ||held|| He has 4 objectives, 1 green.")).toBe("Hola Sam, soy Marcus, tu Team desk manager. ¿Qué tienes en mente?");
     const i = spanishInstructions(`Say "${OPENING_LINE}" once.`, OPENING_LINE, "Hola");
     expect(i.startsWith("# Idioma de esta llamada: español de España")).toBe(true);
     expect(i).toContain('Say "Hola" once.');

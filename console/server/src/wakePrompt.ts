@@ -171,11 +171,19 @@ export function noteAck(summary: string | undefined): string | undefined {
 }
 
 /**
+ * a note is urgent when it says URGENT (capitals) near its start, as the desk writes one (`URGENT, NOW, the owner is on
+ * the move …`) and as desk notes do (`URGENT …`): the owner waits on it now.
+ */
+export const isUrgentNote = (text: string) => /\bURGENT\b/.test(text.trim().slice(0, 120));
+
+/**
  * the owner's one-off Run now instructions, for the wake that claims that run only (or the Unblocker's).
  * at the very top of the prompt (a persona skimming sections missed it right after the remit), act on it first.
  */
-export const instructionsSection = (text: string, by = ownerName()) =>
+export const instructionsSection = (text: string, by = ownerName(), urgentAnswer?: string) =>
   [`## ${by}'s note for this run: read and act on it FIRST`, text.trim(), "",
+    // an urgent note's answer reaches the owner's phone first (the host's words: which skill, which command)
+    ...(urgentAnswer && isUrgentNote(text) ? [urgentAnswer, ""] : []),
     "These apply to this wake only; they override your usual next-item choice but not the write rule or the ask tier. " +
       "Do this before anything else in this prompt, even when nothing else changed since your last wake.",
     NOTE_ACK_RULE].join("\n");
@@ -305,6 +313,8 @@ export function buildWakePrompt(
   deckUrl?: string,
   /** the wake runs on its world's own job servers (workers through the console, no dispatcher). */
   onJobServers = false,
+  /** how this persona answers an urgent note on the owner's phone first (the host's words), when it can. */
+  urgentAnswer?: string,
 ): string {
   const dispatch = onJobServers ? jobDispatchRule : dispatchRule;
   // only the assignment's write_enabled + write_scope open writes; persona.mayWrite is not consulted here.
@@ -318,7 +328,7 @@ export function buildWakePrompt(
   const ownWork = !isDeliveryManager(persona.name) && (!!children?.length || PACK_ROLE_LINE.test(persona.remit));
   const steer = !ownWork && !!children?.length;
   const lines = [
-    ...(instructions?.trim() ? [instructionsSection(instructions, instructionsBy), ""] : []),
+    ...(instructions?.trim() ? [instructionsSection(instructions, instructionsBy, urgentAnswer), ""] : []),
     `You are ${persona.name}, a persona on ${ownerName()}'s agent team, waking on your cadence for one milestone.`,
     "",
     ...(deckUrl ? [deckSection(deckUrl), ""] : []),
@@ -347,7 +357,7 @@ export function buildWakePrompt(
     RUNNABLE_RULE,
     // an objective manager moves its red key results first: alerts and desk notes come after (the owner: "Get it done.")
     ...(!ownWork && assignment?.objective && isDeliveryManager(persona.name)
-      ? [`0. First, before alerts, desk notes or anything else: run \`python3 ~/github/${homeRepo()}/scripts/kr_orphans.py --objective ${assignment.objective}\` and act on each ORPHAN line's \`do now\` in this wake (write and start its plan ticket, restart its row, or one ask; see Your objective). Your report's first line: \`red with nothing moving it: <n at start> -> <n at end>\`.`]
+      ? [`0. First, before alerts, desk notes or anything else: run \`python3 ~/github/${homeRepo()}/scripts/kr_orphans.py --objective ${assignment.objective}\` and act on each ORPHAN and STARTABLE line's \`do now\` in this wake (write and start its plan ticket, restart its row, or one ask; see Your objective; STARTABLE: every row under it only waits on him, so the plan's next team step starts now). Your report's first line: \`red with nothing moving it: <n at start> -> <n at end>\`.`]
       : []),
     ...(ownWork
       ? ownWorkSteps(children)
@@ -390,7 +400,7 @@ export function redFirstLine(id: string, scorecardText: string | null): string {
   }
   const red = krs.filter((k) => String(k?.colour ?? "").toLowerCase() === "red").map((k) => String(k?.label ?? "").slice(0, 80));
   if (!red.length) return "";
-  return `- Red key results (${red.length}): ${red.join(" · ")}. If you are its objective manager, first of all: run \`python3 ~/github/${homeRepo()}/scripts/kr_orphans.py --objective ${id}\` and act on each ORPHAN line's \`do now\` in this wake (write and start its plan ticket, restart its row, or one ask). Report \`red with nothing moving it: <n at start> -> <n at end>\`.`;
+  return `- Red key results (${red.length}): ${red.join(" · ")}. If you are its objective manager, first of all: run \`python3 ~/github/${homeRepo()}/scripts/kr_orphans.py --objective ${id}\` and act on each ORPHAN and STARTABLE line's \`do now\` in this wake (write and start its plan ticket, restart its row, or one ask). Report \`red with nothing moving it: <n at start> -> <n at end>\`.`;
 }
 
 /**
@@ -429,7 +439,7 @@ export function objectiveSection(id: string, o?: { name: string; epics: string[]
     // the owner, 23 Nov 11:21Z: "These guys wake up and their goal is to get the things to green and they dispatch ... as needed"
     "- Your aim is its key results green, not tickets closed. Each wake, before the steps above: list its key results that are not green; for each, the next open step of its plan; start a worker on the row that is that step (a step with no row gets one first); a red key result with nothing moving it and no step that could is an ask, the same wake.",
     // the owner, 23 Nov 11:21Z: "The wheel is not turning by itself. Why not? ... Do what you need to do. Ask what you need to ask. Get it done."
-    `- A red key result with no ready, running or waiting ticket under it is yours to move this wake, never left: run \`python3 ~/github/${homeRepo()}/scripts/kr_orphans.py --objective ${id}\` and take each ORPHAN line. Its \`next plan step\` is read from the Plan tab; do what its \`do now\` says: \`write\` (\`python3 ~/github/${homeRepo()}/scripts/kr_orphans.py write ${id} <n> --by <your run id>\` writes one ready ticket under that key result for that plan step, then start its worker in this wake), \`restart\` (set that row ready and start it), \`ask\` (the step is the owner's own: money, publishing, his accounts, a choice of direction: one coded ask), \`plan\` (write the next step on the Plan tab first, then \`write\`). Never write a ticket the plan does not hold. Your report counts them: red with nothing moving it, at the start and at the end of the wake (target 0).`,
+    `- A red key result with no ready, running or waiting ticket under it is yours to move this wake, never left: run \`python3 ~/github/${homeRepo()}/scripts/kr_orphans.py --objective ${id}\` and take each ORPHAN line, and each STARTABLE line (a red key result whose rows all only wait: his review, a block, an ask; its plan's next team step is written and started the same way). Its \`next plan step\` is read from the Plan tab; do what its \`do now\` says: \`write\` (\`python3 ~/github/${homeRepo()}/scripts/kr_orphans.py write ${id} <n> --by <your run id>\` writes one ready ticket under that key result for that plan step, then start its worker in this wake), \`restart\` (set that row ready and start it), \`ask\` (the step is the owner's own: money, publishing, his accounts, a choice of direction: one coded ask), \`plan\` (write the next step on the Plan tab first, then \`write\`). Never write a ticket the plan does not hold. Your report counts them: red with nothing moving it, at the start and at the end of the wake (target 0).`,
     "- Ask the owner only what only he can answer (a decision, a login, his taste); everything else you settle yourself and do.",
     // the owner, 24 Nov 11:45Z: "I don't think it should be a weekly thing. It should be as soon as you haven't [understood]"
     `- ${ASK_WHEN_UNSURE_RULE} His answer comes back on that card: write what became clear with \`understood.py write --objective ${id}\`.`,

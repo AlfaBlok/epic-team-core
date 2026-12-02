@@ -37,7 +37,13 @@ export const BRIEFING_PATH = "briefing";
 export const MARKETING_PATH = "marketing";
 /** the team product's strategy call: who buys first, the message, the waitlist, the launch timeline. */
 export const STRATEGY_PATH = "strategy";
+/** his phone directory (his note e-b2cd17: "the phone directory to have an entry there"): the people he can call. */
+export const DIRECTORY_PATH = "directory";
+/** every briefing, out of the inbox ("a briefings section ... in the inbox, we shouldn't have the briefing"). */
+export const BRIEFINGS_PATH = "briefings";
 export const X_STATS_PATH = "x-stats";
+/** how many products run on 80% or more of the shared engine (a read-only page in Tools). */
+export const ENGINE_SHARE_PATH = "engine-share";
 
 /** the made-of screen's path (here, so the app's main script reads it without the chapters data lib/wheelTabs carries). */
 export const MADE_OF_PATH = "made-of";

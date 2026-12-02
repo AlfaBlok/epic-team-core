@@ -156,6 +156,8 @@ export type AskWorderShape = (question: string, context: string, names: string[]
 export interface Notifier {
   alert(kind: string, text: string): Promise<unknown>;
   tick(): Promise<unknown>;
+  /** one step of his urgent ask on WhatsApp, once per key, at once (desk/urgentAsk.ts). */
+  urgentAsk?(key: string, text: string, test?: boolean): Promise<{ ok: boolean; receipt?: string; error?: string }>;
   /** the objectives' key results as the page shows them; one short WhatsApp when one turns green or red. */
   keyResults?(list: KeyResultNow[], objectives?: () => Promise<ObjectivesInput | undefined>): Promise<unknown>;
   /** one message marked TEST in the key-result alert's shape (the proof); nothing is recorded as told. */
@@ -174,6 +176,12 @@ export interface KeyResultNow {
   value?: string;
   note?: string;
   doneMeans?: string;
+  /** its target as set, and its evidence in words. */
+  target?: string;
+  evidence?: string;
+  /** when its check last read it, and the newest outcome of a row working on it (the event that turned it). */
+  measuredAt?: string;
+  event?: { text: string; at: string; kind?: string };
   test?: boolean;
 }
 
@@ -200,6 +208,8 @@ export interface ServicesArea {
   askWorder(o: { onClaude: boolean; anthropicKey: () => Promise<string | undefined>; openAiKey: () => Promise<string | undefined>; worder?: unknown }): { worder: AskWorderShape; model: string };
   /** the skill whose one holder per world sends WhatsApp. */
   notifySkill: string;
+  /** an urgent note's line for the persona that can answer on the owner's phone (undefined = none). */
+  urgentAnswer?(p: { skills: string[] }, runId: string): string | undefined;
   /** the WhatsApp notifier and its routes (the skill's). */
   whatsapp(o: {
     api: Hono;
@@ -270,10 +280,12 @@ export interface TenancyArea {
     db: DB;
     notify?: (text: string, id: string) => Promise<true | string>;
     spineAsks?: {
-      raise(o: { repo: string; path: string; question: string; row?: string; askedBy: string; kind?: "decide" | "approve"; about?: string }): Promise<{ code?: string; error?: string }>;
+      raise(o: { repo: string; path: string; question: string; row?: string; askedBy: string; kind?: "do" | "decide" | "approve"; about?: string }): Promise<{ code?: string; error?: string }>;
       read(o: { repo: string; path: string; code: string }): { state: "open" | "answered" | "superseded"; answer?: string } | undefined;
       /** the newest ask of `row` in that spine whose words hold `words`, open or answered (the repo is the record). */
       find?(o: { repo: string; path: string; row: string; words: string }): { code: string; state: "open" | "answered" | "superseded"; answer?: string } | undefined;
+      /** the spine file's text as it stands in the checkout (a switch line the hosted layer reads), undefined when missing. */
+      text?(o: { repo: string; path: string }): string | undefined;
     };
   }): void;
   /** a signup made a working world. */

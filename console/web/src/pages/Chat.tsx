@@ -21,6 +21,7 @@ import { SentFiles, splitAttachments, useChatAttach } from "@/components/ChatAtt
 import { WordsBox } from "@/components/WordsBox";
 import { usePushToggle } from "@/components/PushToggle";
 import { deskVoiceBase } from "@/voice/deskBase";
+import { useOnboardingLeads } from "@/lib/onboardingLeads";
 import { passedHead, passedReply } from "@/lib/passed";
 import { consoleSummary, foldChat } from "@/lib/chatFold";
 import { PassedBubble } from "@/components/PassedBubble";
@@ -30,12 +31,13 @@ import { whoAnswers, type WhoAnswers } from "@/voice/whoAnswers";
 /**
  * (the owner, 26 Nov: "a Call button at each level ... with the right context"; 27 Nov, call_92cffeeb: "I'm pressing
  * this button when I'm on my chat, and it says Partner. So here, I would expect to be talking to the team desk"): each desk's
- * Partner is its senior partner. The Team desk's is the Team desk partner over all his objectives (never one objective's
- * strategist, as the EpicTeam launch call was). A world's desk (its title says Team desk too) calls the same Team desk partner
+ * Partner is its senior partner. The Team desk's is the Team desk manager over all his objectives (never one objective's
+ * strategist, as the EpicTeam launch call was). A world's desk (its title says Team desk too) calls the same Team desk manager
  * (the owner 28 Nov, on its Partner: "You're not specific to [the social product's] campaign. You're multi-campaign, all the
  * objectives inside a workspace"): never the social product's partner from a desk. Who answers: whoAnswers.ts.
  */
-export const deskPartner = (team: boolean): WhoAnswers => (team ? whoAnswers.teamDeskPartner() : whoAnswers.socialDeskPartner());
+/** the Team desk manager, the one person the desk's Call reaches in both apps (root L-102). */
+export const deskManager = (): WhoAnswers => whoAnswers.teamDesk();
 
 /** Poll the transcript while the desk works or a send is in flight, slowly otherwise. */
 export const CHAT_POLL_FAST_MS = 2_500;
@@ -305,11 +307,10 @@ function WorldDesk({ world }: { world: string }) {
   const hint = params.get("page")?.trim() || "";
   return (
     <DeskPage
-      partner={deskPartner(true)}
+      partner={deskManager()}
       description="The team desk: new ideas and which objective they belong to, answers, and starting, steering or stopping runs. One chat for every objective."
       who="Team desk"
       callBase={deskVoiceBase(world)}
-      caller={whoAnswers.socialDeskCall(deskVoiceBase(world))}
       load={load}
       sendMessage={send}
       hint={hint}
@@ -348,8 +349,7 @@ function TeamDeskChat() {
   const hint = params.get("page")?.trim() || "";
   return (
     <DeskPage
-      partner={deskPartner(true)}
-      caller={whoAnswers.teamDeskCall()}
+      partner={deskManager()}
       description="The Team desk: new ideas and where they fit, answers, and starting, steering or stopping runs. One chat for every repo."
       who="Team desk"
       load={loadDesk}
@@ -381,7 +381,7 @@ export function DeskPage({
   partner,
   caller,
 }: {
-  /** the product desk's senior partner call (its own routes): one more Call in the header, only where it can call. */
+  /** the Team desk manager (its own routes): the desk's one Call, only where it can call. */
   partner?: WhoAnswers;
   /** who answers the desk's own Call (its name on the call screen); default "the desk". */
   caller?: WhoAnswers;
@@ -401,34 +401,33 @@ export function DeskPage({
   markSeen?: () => Promise<unknown>;
 }) {
   const [threadId, setThreadId] = useState<{ threadId?: string; environmentId?: string; ownServer?: boolean }>({});
-  // with a Partner beside it, the desk's own Call takes no second language pick (one pick, shared by both).
-  const call = useCallDock({ ...(callBase ? { base: callBase } : {}), ...(caller ? { callee: caller.callee, name: caller.name } : {}), ...(partner ? { noLang: true } : {}) });
-  // the phone directory's board line opens this page with ?call=partner: the Partner's call starts at once, then the flag leaves the URL.
+  // one Call on the desk, the Team desk manager (the owner, 29 Nov, vn_812a5e3d: "I have the team desk manager, and I have the
+  // objective manager. These are the two types of people I can call"): the desk's manager where the app has one, else the desk's
+  // own routes (a customer workspace's desk). ?call=1 (or the old ?call=partner) starts it at once, then the flag leaves the URL.
   const [deskParams, setDeskParams] = useSearchParams();
-  const mate = useCallDock(
-    partner
-      ? {
-          base: partner.base,
-          callee: partner.callee,
-          name: partner.name,
-          label: "Partner",
-          where: partner.name,
-          wide: true,
-          hideUnavailable: true,
-          hint: `${partner.name}: key results, where we are, what waits on you.`,
-          autoStart: deskParams.get("call") === "partner",
-          onAutoStart: () =>
-            setDeskParams(
-              (p) => {
-                const next = new URLSearchParams(p);
-                next.delete("call");
-                return next;
-              },
-              { replace: true },
-            ),
-        }
-      : { base: "/api/voice/none", state: async () => undefined, hideUnavailable: true },
-  );
+  const desk = partner ?? caller ?? whoAnswers.teamDesk(callBase ?? "/api/voice");
+  const call = useCallDock({
+    base: partner ? partner.base : (callBase ?? desk.base),
+    callee: desk.callee,
+    name: desk.name,
+    label: `Call ${desk.name}`,
+    where: desk.name,
+    ...(partner ? { hideUnavailable: true } : {}),
+    hint: "All your objectives, what is red and what waits on you. In English or Spanish.",
+    autoStart: deskParams.get("call") === "1" || deskParams.get("call") === "partner",
+    onAutoStart: () =>
+      setDeskParams(
+        (p) => {
+          const next = new URLSearchParams(p);
+          next.delete("call");
+          return next;
+        },
+        { replace: true },
+      ),
+  });
+  // while a new workspace's Home card leads to its Team desk manager (whose call runs the onboarding), that card
+  // holds the one Call: this chat shows none beside it
+  const leads = useOnboardingLeads();
   // a workspace on its own server and AI calls with the browser's own speech (never our voice key)
   const own = useOwnCall({ load: () => load(), send: (t, page, id) => sendMessage(t, page, id) });
   const ownServer = !!threadId.ownServer;
@@ -442,12 +441,11 @@ export function DeskPage({
       style={vvh ? ({ "--vvh": vvh } as CSSProperties) : undefined}
       data-testid="chat-page"
     >
-      {/* one header row on a phone too (Chat, Open in T3 as an icon, the compact Call), so the history gets the screen.
-          Desktop keeps PageHeader's look: title and description left, the actions right. */}
-      {/* with two Calls (the desk's Partner and its own Call), on a phone the Calls take their own row under the title, so
-          "Chat" never squeezes and no Call falls off the screen. */}
-      <div className={cn("flex items-center justify-between gap-3 sm:items-start", mate.button && !call.onCall && "max-sm:flex-wrap max-sm:gap-y-2")} data-testid="chat-header">
-        <div className="min-w-0 shrink-0">
+      {/* one header row: the title takes the room left and wraps, never pushes the page sideways on a laptop
+          (it was 286 px too wide at 1280); Open in T3, the bell and the speak switch, then the one Call. On a phone
+          the Call takes its own row under the title, so "Chat" never squeezes. */}
+      <div className="flex min-w-0 flex-wrap items-center justify-between gap-3 sm:flex-nowrap sm:items-start" data-testid="chat-header">
+        <div className="min-w-0 flex-1">
           <h1 className="text-xl font-semibold tracking-tight [overflow-wrap:anywhere] sm:text-2xl">{title}</h1>
           <div className="mt-1 text-sm text-muted-foreground max-sm:hidden">{description}</div>
         </div>
@@ -465,18 +463,19 @@ export function DeskPage({
           {push.bell}
           <SpeakRepliesSwitch />
         </div>
-        <div className="flex shrink-0 items-center gap-1 sm:gap-3 max-sm:order-last max-sm:basis-full max-sm:justify-end" data-testid="chat-header-calls">
-          {!ownServer && !call.onCall && mate.button && <span data-testid="desk-partner-call">{mate.button}</span>}
-          {!ownServer && !mate.onCall && call.button}
-        </div>
+        {!ownServer && !leads && call.button && (
+          <div className="flex shrink-0 items-center gap-1 sm:gap-3 max-sm:order-last max-sm:basis-full max-sm:justify-end" data-testid="chat-header-calls">
+            {call.button}
+          </div>
+        )}
       </div>
       {push.banner && <div className="mb-2">{push.banner}</div>}
       <ChatView
         panel
         voiceBase={ownServer ? "" : (callBase ?? deskVoiceBase(undefined))}
-        top={ownServer ? own.bar : mate.onCall ? mate.bar : call.bar}
-        live={ownServer ? undefined : mate.onCall ? mate.live : call.live}
-        liveKey={ownServer ? own.phase : mate.onCall ? mate.liveKey : call.liveKey}
+        top={ownServer ? own.bar : leads ? undefined : call.bar}
+        live={ownServer || leads ? undefined : call.live}
+        liveKey={ownServer ? own.phase : call.liveKey}
         who={who}
         load={load}
         cacheKey={callBase ?? deskVoiceBase(undefined)}

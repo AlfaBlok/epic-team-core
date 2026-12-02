@@ -348,3 +348,48 @@ export function mountOutcomes(api: Hono, o: () => Outcomes, store: Pick<Store, "
     }
   });
 }
+
+/**
+ * The event behind a key result's change: the newest outcome (shipped, fixed, merged, released) since `since` of a row in
+ * its work list that is about this key result: it shares at least two plain words with the key result's words, and names
+ * every name in them (a capitalised word after the first, or a made-up first word like a product's). A row that sits under many key
+ * results logs outcomes about other ones; those are left out, so the card falls back to the check's own reading.
+ */
+const EVENT_KINDS = new Set(["delivered", "fixed", "merged", "released"]);
+const EVENT_STOP = new Set("with that this from have each every last days what does they their them into only when been more than your mine read reads green result results there were will about after before ours over under also just like".split(" "));
+const MONTHS = /^(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*$/;
+const wordsOf = (s: string) =>
+  new Set(
+    s
+      .toLowerCase()
+      .replace(/'s\b/g, "")
+      .split(/[^a-z0-9]+/)
+      .map((w) => w.replace(/(?<=[a-z]{3})s$/, ""))
+      .filter((w) => w.length >= 4 && !EVENT_STOP.has(w)),
+  );
+export function eventOfKeyResult(
+  kr: { label: string; work?: { code: string }[] },
+  all: { row?: string; kind: string; text: string; at: string }[],
+  since: string,
+): { text: string; at: string; kind: string } | undefined {
+  if (!kr.work?.length) return undefined;
+  const codes = new Set(kr.work.map((w) => w.code.replace(/^.*:/, "")));
+  const mine = wordsOf(kr.label);
+  // names: capitalised words after the first, and the first when it is a made-up name (an inner capital or a digit)
+  const names = kr.label
+    .split(/\s+/)
+    .map((w) => w.replace(/[^A-Za-z0-9]/g, ""))
+    .filter((w, i) => /^[A-Z]/.test(w) && (i > 0 || /.[A-Z0-9]/.test(w)) && !MONTHS.test(w));
+  let best: { o: { text: string; at: string; kind: string }; n: number } | undefined;
+  for (const o of all) {
+    if (o.at < since || !o.row || !codes.has(o.row) || !EVENT_KINDS.has(o.kind)) continue;
+    if (!names.every((n) => new RegExp(`\\b${n}`).test(o.text))) continue;
+    const theirs = wordsOf(o.text);
+    const shared = [...mine].filter((w) => theirs.has(w)).length;
+    if (shared < 2) continue;
+    // a line that only says the key result now reads green restates the change: one that names what was done wins
+    const n = shared - (/\bgreen\b/i.test(o.text) ? 100 : 0);
+    if (!best || n > best.n || (n === best.n && o.at > best.o.at)) best = { o: { text: o.text, at: o.at, kind: o.kind }, n };
+  }
+  return best?.o;
+}

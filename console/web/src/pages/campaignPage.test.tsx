@@ -102,6 +102,20 @@ describe("campaign page", () => {
     expect(world).not.toHaveBeenCalled();
   });
 
+  it("a campaign page holds one Call, to its objective manager; on its Chat tab the chat's own Call is the one", async () => {
+    vi.spyOn(api, "getMilestoneChat").mockResolvedValue({ available: true, threadId: "th_m", session: 1, status: "idle", working: false, sending: 0, hasEarlier: false, messages: [] } as never);
+    page("/milestones/ms-memo");
+    const call = await screen.findByTestId("call-objective-manager");
+    expect(call.getAttribute("data-call-to")).toBe("objective");
+    expect(call.getAttribute("href")).toContain("tab=chat");
+    expect(call.getAttribute("href")).toContain("call=1");
+    expect(screen.queryByTestId("call-this-level")).toBeNull();
+    cleanup();
+    page("/milestones/ms-memo?tab=chat");
+    await screen.findByTestId("chat-about-this");
+    expect(screen.queryByTestId("call-objective-manager")).toBeNull();
+  });
+
   it("a milestone without the social pack opens as a goal: the objective's tabs, on Key results", async () => {
     page("/milestones/ms-e5");
     const tabs = await screen.findByTestId("set-tabs");

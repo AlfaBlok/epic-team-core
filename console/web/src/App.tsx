@@ -1,4 +1,4 @@
-import { BrowserRouter, Link, Navigate, Route, Routes } from "react-router-dom";
+import { BrowserRouter, Link, Navigate, Route, Routes, useSearchParams } from "react-router-dom";
 import { Layout } from "@/components/Layout";
 import { CallProvider, CallWidget } from "@/voice/CallProvider";
 import { NoteProvider, NoteWidget } from "@/voice/NoteProvider";
@@ -7,7 +7,7 @@ import { InPlaceLinks } from "@/components/InPlaceLinks";
 import { OurPage } from "@/components/OurPage";
 import { OUR_PAGE_PATH } from "@/lib/inPlaceLinks";
 import { DASHBOARD_PATH, SETTINGS_PATH } from "@/lib/settingsPath";
-import { FEEDBACK_PATH, TEAM_SKILLS_PATH, YOUR_TEAM_PATH, IDEAS_PATH, CAMPAIGNS_PATH, NEW_CAMPAIGN_PATH, BRIEF_PATH, BOOK_PATH, MILESTONE_BOOK_PATH, DECK_INDEX_PATH, EPIC_DECK_PATH, ROCKS_PAGE_PATH, GOAL_GRAPH_PATH, memoryPagePath, GAP_FINDER_PATH, LAUNCH_PATH, PRIORITY_PATH, PAGES_PATH, ONE_OFFS_PATH, OUTCOMES_PATH, VOICE_NOTES_PATH, ON_DEVICE_PATH, X_STATS_PATH, COACH_PATH, BRIEFING_PATH, MARKETING_PATH, STRATEGY_PATH, MADE_OF_PATH } from "@/lib/routePaths";
+import { FEEDBACK_PATH, TEAM_SKILLS_PATH, YOUR_TEAM_PATH, IDEAS_PATH, CAMPAIGNS_PATH, NEW_CAMPAIGN_PATH, BRIEF_PATH, BOOK_PATH, MILESTONE_BOOK_PATH, DECK_INDEX_PATH, EPIC_DECK_PATH, ROCKS_PAGE_PATH, GOAL_GRAPH_PATH, memoryPagePath, GAP_FINDER_PATH, LAUNCH_PATH, PRIORITY_PATH, PAGES_PATH, ONE_OFFS_PATH, OUTCOMES_PATH, VOICE_NOTES_PATH, ON_DEVICE_PATH, X_STATS_PATH, COACH_PATH, BRIEFING_PATH, MARKETING_PATH, STRATEGY_PATH, DIRECTORY_PATH, BRIEFINGS_PATH, MADE_OF_PATH, ENGINE_SHARE_PATH } from "@/lib/routePaths";
 import { BookIndexRedirect, BookToDeck } from "@/pages/BookRedirect";
 import { DECK_ALL_PATH } from "@/lib/deck";
 import { ALL_PIPELINE_PATH, PRODUCT_PATH, socialPath } from "@/pages/social/nav";
@@ -28,10 +28,9 @@ import { lazyPage } from "@/lib/lazyPage";
 // time it opens (lib/lazyPage.tsx). A cold open was one 1.7 MB script (495 KB zipped) holding every screen.
 // the notes kept on this device open with their page, not with the inbox
 const OnDevicePage = lazyPage(() => import("@/voice/OnDevice"), "OnDevicePage");
-const CoachPage = lazyPage(() => import("@/voice/Coach"), "CoachPage");
-const BriefingPage = lazyPage(() => import("@/voice/Briefing"), "BriefingPage");
-const MarketingPage = lazyPage(() => import("@/voice/Marketing"), "MarketingPage");
-const StrategyPage = lazyPage(() => import("@/voice/Strategy"), "StrategyPage");
+// his phone directory and every briefing, two pages in the menu of both apps 
+const PhoneDirectoryPage = lazyPage(() => import("@/voice/PhoneDirectory"), "PhoneDirectoryPage");
+const BriefingsPage = lazyPage(() => import("@/components/briefingsPage"), "BriefingsPage");
 const CardInventoryPage = lazyPage(() => import("@/components/cardInventory"), "CardInventoryPage");
 // Home too (its goals view and the goal-sets code under it): the Inbox opens without them.
 const HomePage = lazyPage(() => import("@/components/homeView"), "HomePage");
@@ -57,6 +56,7 @@ const TeamSkillsPage = lazyPage(() => import("@/pages/TeamSkills"), "TeamSkillsP
 const RunsPage = lazyPage(() => import("@/pages/Runs"), "RunsPage");
 const SearchPage = lazyPage(() => import("@/pages/Search"), "SearchPage");
 const MadeOfPage = lazyPage(() => import("@/pages/MadeOf"), "MadeOfPage");
+const EngineSharePage = lazyPage(() => import("@/pages/EngineShare"), "EngineSharePage");
 const PriorityModePage = lazyPage(() => import("@/components/priorityShortcut"), "PriorityModePage");
 const ChatPage = lazyPage(() => import("@/pages/Chat"), "ChatPage");
 const ReportPage = lazyPage(() => import("@/pages/Report"), "ReportPage");
@@ -85,12 +85,19 @@ const GoalSetPage = lazyPage(() => import("@/components/goalSets"), "GoalSetPage
 const GoalSetsPage = lazyPage(() => import("@/components/goalSets"), "GoalSetsPage");
 const ProductsPage = lazyPage(() => import("@/components/products"), "ProductsPage");
 const ProductDefPage = lazyPage(() => import("@/components/products"), "ProductPage");
+const WebsiteViewsPage = lazyPage(() => import("@/components/siteViews"), "WebsiteViewsPage");
 const PursuitsListPage = lazyPage(() => import("@/components/pursuitsList"), "PursuitsListPage");
 const OneOffsPage = lazyPage(() => import("@/components/oneOffs"), "OneOffsPage");
 const OutcomesPage = lazyPage(() => import("@/components/outcomes"), "OutcomesPage");
 const VoiceNotesPage = lazyPage(() => import("@/components/voiceNotesIndex"), "VoiceNotesPage");
 const XStatsPage = lazyPage(() => import("@/components/xStats"), "XStatsPage");
 const ProductPage = lazyPage(() => import("@/pages/social/Motion"), "ProductPage");
+
+/** an old call page's link: the Team desk chat, its call starting when the link asked for it (?call=1). */
+function ToDesk() {
+  const [params] = useSearchParams();
+  return <Navigate to={params.get("call") === "1" ? "/chat?call=1" : "/chat"} replace />;
+}
 
 /** Routes of every screen; a screen the skin neither shows nor reaches has no route (plan §3: presentation only, its API still works). */
 const CORE_ROUTES: ScreenRoute[] = [
@@ -99,14 +106,16 @@ const CORE_ROUTES: ScreenRoute[] = [
   { screen: "chat", path: "chat", element: <ChatPage /> },
   // the voice notes kept on this device: waiting to send (Send now), and the last 5 sent, to play back.
   { screen: "chat", path: ON_DEVICE_PATH, element: <OnDevicePage /> },
-  // the objectives coach: one call about his objectives and key results, his words relayed to a desk.
-  { screen: "chat", path: COACH_PATH, element: <CoachPage /> },
-  // the briefing call: the desk's news since his last briefing, then his notes, each one request on the Team desk.
-  { screen: "chat", path: BRIEFING_PATH, element: <BriefingPage /> },
-  // the senior marketing call: the social product's strategy, campaign by campaign, his words to the social desk.
-  { screen: "chat", path: MARKETING_PATH, element: <MarketingPage /> },
-  // the team product's strategy call: its launch strategy question by question, his words to the Team desk.
-  { screen: "chat", path: STRATEGY_PATH, element: <StrategyPage /> },
+  // the old call pages (coach, briefing, marketing, strategy) open the Team desk chat, whose one Call is the Team desk
+  // manager (two people to call in each app, root L-102); ?call=1 starts it there, as before.
+  { screen: "chat", path: COACH_PATH, element: <ToDesk /> },
+  { screen: "chat", path: BRIEFING_PATH, element: <ToDesk /> },
+  { screen: "chat", path: MARKETING_PATH, element: <ToDesk /> },
+  { screen: "chat", path: STRATEGY_PATH, element: <ToDesk /> },
+  // His note e-b2cd17, 29 Nov: "the phone directory to have an entry there ... We need briefings to have an entry
+  // there"): the people he can call (the two kinds of the two-calls rule) and every briefing, out of the inbox.
+  { screen: "chat", path: DIRECTORY_PATH, element: <PhoneDirectoryPage /> },
+  { screen: "chat", path: BRIEFINGS_PATH, element: <BriefingsPage /> },
   // readiness, red lines and What you build, then every operator page (docs/design/console.md).
   { screen: "settings", path: SETTINGS_PATH, element: <SettingsPage /> },
   // the read-only dashboard panels that left Settings (root L-80), one page in the menu's tools.
@@ -160,6 +169,7 @@ const CORE_ROUTES: ScreenRoute[] = [
   { screen: "book", path: ONE_OFFS_PATH, element: <OneOffsPage /> },
   // the outcome log: one line per real outcome every persona logged at the end of a wake, filterable.
   { screen: "book", path: OUTCOMES_PATH, element: <OutcomesPage /> },
+  { screen: "book", path: ENGINE_SHARE_PATH, element: <EngineSharePage /> },
   // every one-off page the team made, by repo and epic (docs/pages/registry.json); each page links back here.
   { screen: "book", path: PAGES_PATH, element: <PagesIndexPage /> },
   // his voice notes in one place, a product filter, each with the rows made from it (docs/voice-notes/index.json).
@@ -181,6 +191,8 @@ const CORE_ROUTES: ScreenRoute[] = [
   // the Products section: each product defined once (its deck and its kit), the objectives on it name it.
   { screen: "goalSets", path: PRODUCTS_PATH, element: <ProductsPage /> },
   { screen: "goalSets", path: PRODUCT_DEF_PATH, element: <ProductDefPage /> },
+  // every product website's views per day, one range for all: Tools › Website views.
+  { screen: "goalSets", path: "website-views", element: <WebsiteViewsPage /> },
   // an old social kit link opens the set's Social kit tab in both skins.
   { screen: "goalSets", path: PURSUIT_KIT_PATH, element: <PursuitKitRedirect /> },
   // the launch board, every product (both skins; the home world only on the server).

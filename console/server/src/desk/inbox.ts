@@ -59,6 +59,16 @@ export interface DeskNote {
   alert?: string;
   /** an urgent note wakes the receiving world's Delivery Manager at once (cycle `tickUrgentNotes`). */
   urgent?: boolean;
+  /**
+   * an urgent note that carries one of the owner's own asks (`his-ask: yes`, desk_note.py --his-ask, or an
+   * urgent original note that cites his words by id): he hears at once that it arrived, and the desk answers itself
+   * when its owner cannot (desk/urgentAsk.ts).
+   */
+  hisAsk?: boolean;
+  /** `test: yes`: a TEST note (its card and WhatsApp say TEST). */
+  test?: boolean;
+  /** `test-fail: yes` on a TEST note: its owner is made to fail (never woken), to prove the desk's own answer. */
+  testFail?: boolean;
   body: string;
 }
 
@@ -76,6 +86,12 @@ export const IMPROVEMENT_ABOUT = /^\s*(?:re:\s*)?improvement[\s-]+request\s*:/i;
 export const URGENT_ABOUT = /^\s*urgent\b/i;
 const urgentOf = (f: Record<string, string>) =>
   f.urgent ? /^(yes|true|1)$/i.test(f.urgent) : !f["in-reply-to"] && URGENT_ABOUT.test(f.about);
+const yes = (v: string | undefined) => !!v && /^(yes|true|1)$/i.test(v.trim());
+/** his own words cited by id in a note's body: a voice note (vn_…) or a memory entry (#^e-…). */
+export const HIS_WORDS_ID = /\bvn_[0-9a-f]{6,}\b|#\^e-[0-9a-f]{6}\b/i;
+/** `his-ask: yes`, or an urgent original note citing his words by id (how the desk hands his asks). */
+const hisAskOf = (f: Record<string, string>, body: string) =>
+  urgentOf(f) && (f["his-ask"] ? yes(f["his-ask"]) : !f["in-reply-to"] && HIS_WORDS_ID.test(body));
 const kindOf = (f: Record<string, string>) => (f.kind ? f.kind.toLowerCase() : IMPROVEMENT_ABOUT.test(f.about) ? IMPROVEMENT_KIND : undefined);
 /** A hand-made request names its ask in brackets, "(…)": read as `a social world repo/`. */
 export function askFromAbout(about: string): string | undefined {
@@ -111,6 +127,9 @@ export function parseNote(file: string, text: string): DeskNote | undefined {
     ...(f.source ? { source: f.source } : {}),
     ...(f.alert ? { alert: f.alert } : {}),
     ...(urgentOf(f) ? { urgent: true } : {}),
+    ...(hisAskOf(f, m[2]) ? { hisAsk: true } : {}),
+    ...(yes(f.test) ? { test: true } : {}),
+    ...(yes(f.test) && yes(f["test-fail"]) ? { testFail: true } : {}),
     body: m[2].trim(),
   };
 }
@@ -161,7 +180,8 @@ export const openNotes = (notes: DeskNote[]) => notes.filter((n) => n.status ===
  */
 export function urgentOpenNotes(checkoutDir: string): Array<{ file: string; about: string; at: string }> {
   return openNotes(readInbox(checkoutDir))
-    .filter((n) => n.urgent)
+    // a TEST note whose owner is made to fail never wakes it (the desk's own answer is what it proves)
+    .filter((n) => n.urgent && !n.testFail)
     .map((n) => {
       let at: string;
       try {
@@ -170,6 +190,24 @@ export function urgentOpenNotes(checkoutDir: string): Array<{ file: string; abou
         at = new Date().toISOString();
       }
       return { file: n.file, about: n.about, at };
+    });
+}
+
+/**
+ * the owner's urgent asks in a checkout's desk inbox, open or answered (an answered one still owes him its
+ * answer card), each with the file's mtime (when the pull wrote it, or when it was answered).
+ */
+export function hisUrgentNotes(checkoutDir: string): Array<DeskNote & { at: string }> {
+  return readInbox(checkoutDir)
+    .filter((n) => n.hisAsk)
+    .map((n) => {
+      let at: string;
+      try {
+        at = fs.statSync(path.join(checkoutDir, n.file)).mtime.toISOString();
+      } catch {
+        at = new Date().toISOString();
+      }
+      return { ...n, at };
     });
 }
 

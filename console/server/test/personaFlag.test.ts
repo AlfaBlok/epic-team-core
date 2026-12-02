@@ -7,6 +7,7 @@ import { openDb, type DB } from "../src/db.js";
 import type { T3Client, T3ModelSelection, T3ScheduledTask } from "../src/t3/client.js";
 import { createStore, type OpenAsk } from "../src/store.js";
 import { unblockerChecksProblem, unblockerRules } from "../src/inbox/asks.js";
+import { FRESH_LAUNCH_MAX, biggestSections } from "../src/cycle/service.js";
 
 /** the Unblocker reads every wake fresh (new thread, full prompt), on its persona's model, and reports every ask. */
 class FakeT3 implements T3Client {
@@ -38,7 +39,7 @@ const OPEN: OpenAsk[] = [
   { code: "T0-A8", kind: "provide", path: "docs/PLAN-0-ROOT.md", line: 44 },
 ];
 
-function setup(persona: { name?: string; model?: string; fresh?: boolean } = {}) {
+function setup(persona: { name?: string; model?: string; fresh?: boolean; remit?: string } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "console-e8s9-"));
   const db: DB = openDb(path.join(dir, "c.db"));
   const t3 = new FakeT3();
@@ -49,7 +50,7 @@ function setup(persona: { name?: string; model?: string; fresh?: boolean } = {})
   cleanup = () => { db.close(); fs.rmSync(dir, { recursive: true, force: true }); };
   const m = store.createMilestone({ title: "M", repo: "/srv/agent/github/home_repo", path: "", owner: "", paused: false });
   const p = store.createPersona({
-    name: persona.name ?? "Unblocker", remit: "answer asks", skills: [], model: persona.model ?? "claude-opus-5-5", mayWrite: true,
+    name: persona.name ?? "Unblocker", remit: persona.remit ?? "answer asks", skills: [], model: persona.model ?? "claude-opus-5-5", mayWrite: true,
     freshThreadEachWake: persona.fresh ?? true,
   });
   const a = store.createAssignment({ milestoneId: m.id, personaId: p.id, cadence: { type: "interval", everyMinutes: 240 }, enabled: false });
@@ -110,6 +111,43 @@ describe("T8-S9 fresh thread per wake", () => {
     expect(t.t3.launches[0].message).toContain("New or changed at this wake (assess each): T0-A6 (decide, docs/PLAN-0-ROOT.md:42); T0-A8 (provide, docs/PLAN-0-ROOT.md:44).");
     const run = t.store.listRuns({ assignmentId: t.a.id })[0];
     expect(run.threadId).toBe("thread1");
+  });
+
+  // T3 refuses a launch message over 120,000 characters; the Alignment's 125,000 failed 7 wakes in a row.
+  it("a prompt over the launch limit launches with a short message that fetches the full prompt, never a failed wake", async () => {
+    const t = setup({ remit: "keep every note placed. ".repeat(6_000) }); // about 144,000 characters
+    const r = await t.call("POST", `/api/assignments/${t.a.id}/run-now`, {});
+    expect(r.status).toBe(201);
+    expect(t.t3.launches).toHaveLength(1);
+    const msg = t.t3.launches[0].message!;
+    expect(msg.length).toBeLessThan(FRESH_LAUNCH_MAX);
+    expect(msg).toContain(`/api/assignments/${t.a.id}/wake`);
+    expect(msg).toContain(`"clientRequestId":"${r.json.id}-full"`);
+    const run = t.store.getRun(r.json.id)!;
+    expect(run).toMatchObject({ threadId: "thread1", outcome: "running" });
+    expect(run.summary).toContain("prompt fetched");
+    // the fresh thread's fetch (and a retry) gets the whole prompt, and starts no second wake
+    for (let i = 0; i < 2; i++) {
+      const w = await t.call("POST", `/api/assignments/${t.a.id}/wake?format=json`, { clientRequestId: `${r.json.id}-full` });
+      expect(w.status).toBe(200);
+      expect(w.json.prompt.length).toBeGreaterThan(FRESH_LAUNCH_MAX);
+      expect(w.json.prompt).toContain(`## Console protocol (run ${r.json.id})`);
+      expect(w.json.prompt).toContain("keep every note placed.");
+    }
+    expect(t.t3.launches).toHaveLength(1);
+    expect(t.store.listRuns({ assignmentId: t.a.id })).toHaveLength(1);
+  });
+
+  it("a prompt under the launch limit still goes whole as the first message", async () => {
+    const t = setup({ remit: "keep every note placed. ".repeat(1_500) }); // about 36,000 characters (the remit shows more than once)
+    await t.call("POST", `/api/assignments/${t.a.id}/run-now`, {});
+    expect(t.t3.launches[0].message).toContain("keep every note placed.");
+    expect(t.t3.launches[0].message).not.toContain("/wake");
+  });
+
+  it("the over-size warning names the biggest sections", () => {
+    const out = biggestSections(`opening\n## Small\nx\n## Big one\n${"y".repeat(500)}\n## Mid\n${"z".repeat(50)}`, 2);
+    expect(out).toMatch(/^Big one \d+ · Mid \d+$/);
   });
 
   it("without the flag the home thread is used as before", async () => {

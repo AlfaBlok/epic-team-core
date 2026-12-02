@@ -145,7 +145,7 @@ export function mountCampaignVoice(api: Hono, voiceFor: (milestoneId: string) =>
  * Voice (his objectives read only, his words relayed to a desk). The owner's own console only.
  */
 export function mountCoachVoice(api: Hono, coach: Voice, o: { world: () => string | undefined; ownWorld?: (world: string, email: string) => boolean }) {
-  mountOwnCall(api, "/voice/coach", coach, { ...o, page: "/coach" }, "The Team desk partner");
+  mountOwnCall(api, "/voice/coach", coach, { ...o, page: "/coach" }, "The Team desk manager");
 }
 
 /**
@@ -181,12 +181,23 @@ export function mountOwnCall(
 
 /** the owner's own workspace on a customer site runs these call routes as the home world (see mountOwnCall). */
 function asHomeWorld(api: Hono, prefix: string, ownWorld: (world: string, email: string) => boolean) {
-  api.use(`${prefix}/*`, async (c, next) => {
-    const a = currentAuth();
-    const i = a?.identity;
-    if (!a || !i || i.kind !== "session" || i.role !== "owner" || i.door || i.plain || !ownWorld(i.tenant, i.email)) return next();
-    return runWithAuth({ mode: a.mode, identity: { ...i, tenant: VOICE_WORLD }, ...(a.mode === "on" ? { scope: VOICE_WORLD } : {}) }, next);
-  });
+  asHomeWorldAt(api, [`${prefix}/*`], ownWorld);
+}
+
+/**
+ * the same for exact paths (his note e-b2cd17 29 Nov: "when we have an objective, we can turn on the briefing for
+ * it ... the person can ask for something special"): his owner login on the social site switches an objective's briefing
+ * and leaves his special asks as the home world, like his calls there (routeScope.ts OWN_DATA_WORLD_CALLS). Mounted before
+ * the routes it covers.
+ */
+export function asHomeWorldAt(api: Hono, paths: string[], ownWorld: (world: string, email: string) => boolean) {
+  for (const p of paths)
+    api.use(p, async (c, next) => {
+      const a = currentAuth();
+      const i = a?.identity;
+      if (!a || !i || i.kind !== "session" || i.role !== "owner" || i.door || i.plain || !ownWorld(i.tenant, i.email)) return next();
+      return runWithAuth({ mode: a.mode, identity: { ...i, tenant: VOICE_WORLD }, ...(a.mode === "on" ? { scope: VOICE_WORLD } : {}) }, next);
+    });
 }
 
 /**
@@ -213,38 +224,22 @@ export function mountObjectiveVoice(api: Hono, voiceFor: (id: string) => Voice |
   mountCalls(api, prefix, (c) => (inWorld() ? (voiceFor(id(c)) ?? unknown(c)) : c.json({ error: { code: "home_only", message: `An objective's call is only on ${ownerName()}'s own console` } }, 404)));
 }
 
-/** a world team desk's Call: the same call routes under /tenants/:id/desk/voice, on the world's Voice (or a 404). */
-export function mountWorldDeskVoice(api: Hono, voiceFor: (c: Context) => Voice | undefined) {
+/**
+ * a world team desk's Call: the same call routes under /tenants/:id/desk/voice, on the world's Voice (or a 404). a
+ * new workspace's onboarding is a mode of this same call (app.ts worldVoice); `more` adds it to the state read
+ * ({onboarding: {due, next}}) so its Home leads to this one Call while it is new. Every call route is the workspace
+ * owner's own (mountCalls' ownerOnly: a member's login is refused).
+ */
+export function mountWorldDeskVoice(api: Hono, voiceFor: (c: Context) => Voice | undefined, more: (c: Context) => Record<string, unknown> = () => ({})) {
   const pick = (c: Context) => voiceFor(c) ?? c.json({ error: { code: "not_found", message: `no team desk for world ${c.req.param("id")}` } }, 404);
   api.get(
     "/tenants/:id/desk/voice/state",
     guard((c) => {
       const v = pick(c);
-      return v instanceof Response ? v : c.json(v.state());
+      return v instanceof Response ? v : c.json({ ...v.state(), ...more(c) });
     }),
   );
   mountCalls(api, "/tenants/:id/desk/voice", pick);
-}
-
-/**
- * a new workspace's onboarding call, under /tenants/:id/onboarding/voice: the same call routes and engine, one
- * Voice per workspace (`voiceFor`: undefined for a world that has none, a 404). `due` says whether its Home leads to it
- * (no objective of its own yet); the state read carries it so the page shows the one Call button only then. Every call
- * route is the workspace owner's own (mountCalls' ownerOnly: a member's login is refused).
- */
-export function mountOnboardingVoice(api: Hono, voiceFor: (c: Context) => Voice | undefined, due: (c: Context) => boolean, more: (c: Context) => Record<string, unknown> = () => ({})) {
-  const pick = (c: Context) => voiceFor(c) ?? c.json({ error: { code: "not_found", message: `no onboarding call for world ${c.req.param("id")}` } }, 404);
-  api.get(
-    "/tenants/:id/onboarding/voice/state",
-    guard((c) => {
-      const v = pick(c);
-      return v instanceof Response ? v : c.json({ ...v.state(), due: due(c), ...more(c) });
-    }),
-  );
-  // a workspace that has its first objective (and its Bitwarden, where the call walks it) starts no new onboarding call
-  // (a call already on runs to its end).
-  api.post("/tenants/:id/onboarding/voice/calls", async (c, next) => (due(c) ? next() : c.json({ error: { code: "onboarding_done", message: "Your first objective is written: call from your team desk instead." } }, 409)));
-  mountCalls(api, "/tenants/:id/onboarding/voice", pick);
 }
 
 function guard(fn: (c: Context) => Promise<Response> | Response) {

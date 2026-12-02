@@ -1,4 +1,5 @@
 import { ownerName, socialProduct } from "../identity.js";
+import { HELD } from "./prepared.js";
 
 /**
  * A call in Spanish (the owner on call_f5516a60, 26 Nov: "dile al equipo si es posible seleccionar español ...
@@ -19,22 +20,17 @@ const READY_ES: Record<string, [string, string]> = {
 /** "Leo here, the manager of X" / "the manager of X here" → "soy Leo, el manager del objetivo X" / "soy el manager del objetivo X". */
 const whoEs = (person: string | undefined, objective: string) => (person ? `soy ${person}, el manager del objetivo ${objective}` : `soy el manager del objetivo ${objective}`);
 const GREETINGS: [RegExp, (m: RegExpExecArray) => string][] = [
-  // an objective manager leads (prepared.ts objectiveOpening, 28 Nov): who first, what is ready, the agenda
+  // an objective manager (prepared.ts objectiveOpening): who first, what is ready, then what is on his mind
   [
-    /^Hi (.+?), (?:(.+?) here, the manager of (.+?)|the manager of (.+?) here)\. Ready for you today: (the research and the one-week pitch|the research|the one-week pitch)\. I'll lead you through (\d+) big things, one at a time\. Shall I start with .+\?$/,
-    (m) => `Hola ${m[1]}, ${whoEs(m[2], m[3] ?? m[4] ?? "")}. Hoy tengo listo para ti ${READY_ES[m[5]!]![0]}. Te llevo por ${m[6]} temas grandes, uno a uno. ¿Empiezo por ${READY_ES[m[5]!]![1]}?`,
+    /^Hi (.+?), (?:(.+?) here, the manager of (.+?)|the manager of (.+?) here)\. Ready for you today: (the research and the one-week pitch|the research|the one-week pitch)\. Start there, or what's on your mind\?$/,
+    (m) => `Hola ${m[1]}, ${whoEs(m[2], m[3] ?? m[4] ?? "")}. Hoy tengo listo para ti ${READY_ES[m[5]!]![0]}. ¿Empezamos por ahí, o qué tienes en mente?`,
   ],
-  [
-    /^Hi (.+?), (?:(.+?) here, the manager of (.+?)|the manager of (.+?) here)\. In one line: .+?\. I'll lead you through (\d+) big things, one at a time\. Shall I start with the first\?$/,
-    (m) => `Hola ${m[1]}, ${whoEs(m[2], m[3] ?? m[4] ?? "")}. Te llevo por ${m[5]} temas grandes, uno a uno. ¿Empiezo por el primero?`,
-  ],
+  [/^Hi (.+?), (?:(.+?) here, the manager of (.+?)|the manager of (.+?) here)\. What's on your mind\?$/, (m) => `Hola ${m[1]}, ${whoEs(m[2], m[3] ?? m[4] ?? "")}. ¿Qué tienes en mente?`],
   [/^Hi (.+?), the manager of (.+?) here\. Shall I start with what is ready for you today\?$/, (m) => `Hola ${m[1]}, ${whoEs(undefined, m[2]!)}. ¿Empiezo por lo que tengo listo para ti hoy?`],
-  // the board (prepared.ts boardOpening): Marcus, the Team desk partner, says who he is first
-  [
-    /^Hi (.+?), (?:(.+?) here, your (.+?)|your (.+?) here), on the board of your (\d+) objectives and key results: (\d+) green.*$/,
-    (m) => `Hola ${m[1]}, ${m[2] ? `soy ${m[2]}, tu ${m[3]}` : `soy tu ${m[4]}`}, con tus ${m[5]} objetivos y sus resultados clave: ${m[6]} en verde. Te llevo por ellos uno a uno, empezando por lo que está en rojo, y lo que te espera en tu bandeja te lo pregunto aquí. ¿Empezamos?`,
-  ],
-  [/^Hi (.+?), (?:(.+?) here, your (.+?)|your (.+?) here), on the board of your objectives and key results\..*$/, (m) => `Hola ${m[1]}, ${m[2] ? `soy ${m[2]}, tu ${m[3]}` : `soy tu ${m[4]}`}, con tus objetivos y sus resultados clave. Te llevo por ellos uno a uno. ¿Empezamos?`],
+  // the board (prepared.ts boardOpening): Marcus, the Team desk manager, says who he is, then asks
+  [/^Hi (.+?), (?:(.+?) here, your (.+?)|your (.+?) here)\. What's on your mind\?$/, (m) => `Hola ${m[1]}, ${m[2] ? `soy ${m[2]}, tu ${m[3]}` : `soy tu ${m[4]}`}. ¿Qué tienes en mente?`],
+  // a campaign manager (prepared.ts campaignOpening)
+  [/^Hi (.+?), the (.+?) here\. What's on your mind\?$/, (m) => `Hola ${m[1]}, aquí el ${m[2]}. ¿Qué tienes en mente?`],
   [/^Hi (.+?), (.+?) here, your (.+?), over all your objectives and key results\..*$/, (m) => `Hola ${m[1]}, soy ${m[2]}, tu ${m[3]}, con todos tus objetivos y resultados clave. ¿Empezamos por la visión general o por un objetivo?`],
   [/^Hi (.+?), your (.+?) here, over all your objectives and key results\..*$/, (m) => `Hola ${m[1]}, soy tu ${m[2]}, con todos tus objetivos y resultados clave. ¿Empezamos por la visión general o por un objetivo?`],
   [/^Hi (.+?), I'm the desk line\. How can I help\?$/, (m) => `Hola ${m[1]}, soy la línea del equipo. ¿En qué te ayudo?`],
@@ -45,8 +41,8 @@ const GREETINGS: [RegExp, (m: RegExpExecArray) => string][] = [
   [/^Hi (.+?), your (.+?) (?:briefer|partner) here\./, (m) => `Hola ${m[1]}, soy tu partner de ${m[2]}. ¿Quieres primero los números, posts, respuestas, mensajes y testers, o vamos directos al bloqueo número uno?`],
   [/^Hi (.+?), your (.+?) launch strategist here, on the (.+?) objective\./, (m) => `Hola ${m[1]}, aquí tu estratega de lanzamiento de ${m[2]}, en el objetivo ${m[3]}. ¿Por dónde seguimos?`],
   // a customer's onboarding call (onboarding.ts): never the owner's name in the fallback hello
-  [/^Hi (.+?), I'm your (.+?) onboarding helper\. Do you have ten minutes or so\?/, (m) => `Hola ${m[1]}, soy tu asistente de bienvenida de ${m[2]}. ¿Tienes unos diez minutos? Podemos tomarnos el tiempo que quieras.`],
-  [/^Hi (.+?), it's your (.+?) onboarding helper again\./, (m) => `Hola ${m[1]}, soy otra vez tu asistente de bienvenida de ${m[2]}. ¿Seguimos donde lo dejamos?`],
+  [/^Hi (.+?), I'm your Team desk manager at (.+?)\. Let's set up your workspace: do you have ten minutes or so\?/, (m) => `Hola ${m[1]}, soy tu Team desk manager de ${m[2]}. Vamos a preparar tu espacio: ¿tienes unos diez minutos? Podemos tomarnos el tiempo que quieras.`],
+  [/^Hi (.+?), it's your Team desk manager again\./, (m) => `Hola ${m[1]}, soy otra vez tu Team desk manager. ¿Seguimos donde lo dejamos?`],
   [/^(.+): (\d+) cards?\. Shall we go through them one by one\?$/, (m) => `${m[1]}: ${m[2]} tarjeta${m[2] === "1" ? "" : "s"}. ¿Las repasamos una por una?`],
   [/^(.+) is clear: nothing waits there\. Anything else\?$/, (m) => `${m[1]} está al día: no hay nada pendiente ahí. ¿Algo más?`],
 ];
@@ -56,7 +52,7 @@ const GREETINGS: [RegExp, (m: RegExpExecArray) => string][] = [
  * says who is speaking (`who`, e.g. "tu partner de the social product"; his call_f00697ec: "¿quién eres tú?" asked twice).
  */
 export function spanishGreeting(en: string | undefined, who?: string): string {
-  const t = (en ?? "").trim();
+  const t = (en ?? "").split(HELD)[0]!.trim();
   for (const [re, es] of GREETINGS) {
     const m = re.exec(t);
     if (m) return es(m);
@@ -71,7 +67,7 @@ export function spanishLead(): string {
     "# Idioma de esta llamada: español de España",
     `${n} ha elegido español para esta llamada. Habla siempre en español de España (castellano), tuteándole, natural y cercano, aunque las instrucciones y los datos de abajo estén en inglés.`,
     `Los datos, los números, las fechas, los nombres y las herramientas son los mismos: úsalos igual y dilos en español. Los nombres de productos (como ${socialProduct()}) no se traducen.`,
-    `Si ${n} habla en inglés, sigue en español salvo que te pida cambiar. Lo que pases al equipo (relay_to_desk, ask_the_desk) lleva sus palabras tal cual las dijo.`,
+    `Si ${n} te pide otro idioma (por ejemplo inglés), cámbiate a ese idioma al momento y mantenlo hasta el final de la llamada, en cada frase, aunque estas instrucciones o las notas estén en español; no vuelvas al español salvo que él lo pida. Si solo habla en inglés sin pedirlo, sigue en español. Lo que pases al equipo (relay_to_desk, ask_the_desk) lleva sus palabras tal cual las dijo.`,
   ].join("\n");
 }
 

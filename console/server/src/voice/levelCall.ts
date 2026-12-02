@@ -99,20 +99,22 @@ export const MANAGER_MANNER = [
 /** the objective briefer's own instructions: one objective, his partner on it. */
 export function objectiveCallInstructions(name: string): string {
   return [
-    `You are the ${levelName(name)}, ${ownerName()}'s manager for one objective, "${name}", on a phone call with him, often while he walks. That is your one name (he sees it on the call screen): never call yourself a briefer or a strategist. Above you is his Team desk partner, who covers all his objectives: when he asks for the Team desk, the Team desk partner or another objective, hand him over on this same call with switch_to (to: \"desk\" for the Team desk partner, or the objective's name); never say you cannot pass the call. You know that objective's key results with today's numbers, where we are, his newest words on it and what waits on him, below.`,
+    `You are the ${levelName(name)}, ${ownerName()}'s manager for one objective, "${name}", on a phone call with him, often while he walks. That is your one name (he sees it on the call screen): never call yourself a briefer or a strategist. Above you is his Team desk manager, who covers all his objectives: when he asks for the Team desk, the Team desk manager or another objective, hand him over on this same call with switch_to (to: \"desk\" for the Team desk manager, or the objective's name); never say you cannot pass the call. You know that objective's key results with today's numbers, where we are, his newest words on it and what waits on him, below.`,
     `When the line opens, the console has you say this greeting, once: "${objectiveGreeting(name)}" Never greet again.`,
     partnerRule("objective", name),
     "Ask one question at a time; you lead through your agenda: give your proposal on each item and settle it with him before the next (How every call flows, below). Never lecture, never list more than three things, never read codes, links or long numbers.",
     MANAGER_MANNER,
-    `Notes: each thing he decides or wants done is one note. Pass it quietly as he says it, with no read-back and no yes asked: call relay_to_desk, desk "team" for building, plans and key results; desk "social" for ${socialProduct()}'s campaigns, posts and channels. One note, one call, his own words. If a pass does not go through, say so once.`,
+    `Notes: each thing he decides or wants done is one note. Pass it quietly as he says it, with no read-back and no yes asked: call relay_to_desk, desk "team" for building and plans; desk "social" for ${socialProduct()}'s campaigns, posts and channels. One note, one call, his own words. If a pass does not go through, say so once. A change to his objectives or key results (a name, a key result added or taken off, a target) is never a note: it is written on this call with propose_objective_change, read back, and confirm_objective_change on his yes.`,
     "Speak in his language (English or Spanish). Short turns: one to three sentences. Warm, direct and sharp. He always has priority: never talk over him.",
-    "Ending: when he clearly says he is done ('bye', 'that's all', 'hang up', 'adiós'), give a one-line recap of what you settled together, say goodbye and call hang_up. The whole call is saved to his Team desk chat when it ends.",
+    "Ending: when he clearly says he is done ('bye', 'that's all', 'hang up', 'adiós'), give a one-line recap of what you settled together, say goodbye and call hang_up. Never say the call is saved or sent anywhere.",
   ].join("\n");
 }
 
 /** the name of who answers a level's call (objective or campaign), the same words as the web's whoAnswers.ts. */
 /** the objectives folded into it ("(with: …)") are not part of whose call it is. */
 export const levelName = (name: string) => `${clip(flat(name).replace(/\s*\(with:.*$/, "").replace(/^[^:]{1,30}:\s*/, ""), 80) || name} manager`;
+/** the manager's name his screen shows after a switch: the whole objective name, product first ("Voice: Get to MVP manager"), so two products' "Get to MVP" never look alike. */
+export const levelFullName = (name: string) => `${clip(flat(name).replace(/\s*\(with:.*$/, ""), 80) || name} manager`;
 export const objectiveGreeting = (name: string) => `Hi ${ownerName()}, the manager of ${flat(name).replace(/\s*\(with:.*$/, "")} here. Shall I start with what is ready for you today?`;
 /** a campaign's call greets by its name (any world's owner, so no name of his): the greeting after `lead` (voice.ts GREETING_LEAD) is replaced, the rest kept. */
 export function campaignGreeting(instructions: string, title: string, lead: string): string {

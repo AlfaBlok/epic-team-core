@@ -16,7 +16,7 @@ import path from "node:path";
 export type Manager = {
   id: string;
   name: string;
-  /** "board" (the Team desk partner, over every objective) or "campaign" (one objective's manager). */
+  /** "board" (the Team desk manager, over every objective) or "campaign" (one objective's manager). */
   role: "board" | "campaign";
   /** a campaign manager's objective id in docs/pursuits.json. */
   objective?: string;

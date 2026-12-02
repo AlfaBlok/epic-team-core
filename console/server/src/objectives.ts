@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { homeRepo, ownerName } from "./identity.js";
+import { homeRepo, ownerName, socialProduct } from "./identity.js";
 import { inForceWords, NEWEST_WORD_RULE, replacedWords, type HisWordsFile } from "./desk/hisObjectives.js";
 import { redLinesFile } from "./inbox/jordiPriority.js";
 
@@ -35,6 +35,8 @@ export interface ObjectiveNode {
   foldedInto?: string;
   /** the screen's own colour (the worst key result); read first. */
   state?: string;
+  /** the apps whose board lists it (docs/pursuits.json `apps`); none = the console's. */
+  apps?: string[];
   idle?: { idle: boolean; reason?: string };
 }
 export interface TicketRef {
@@ -205,15 +207,36 @@ export function ticketsLine(n: Pick<ObjectiveNode, "keyResults" | "unplaced">): 
   return `${head}; ${none.length} under none: ${none.slice(0, 4).join(", ")}${none.length > 4 ? ` +${none.length - 4}` : ""}`;
 }
 
-/** one entry per objective (top-level pursuit nodes, his order, parked ones left out). */
-export function objectiveLines(input: ObjectivesInput | undefined, plot?: HisWordsFile): Line[] {
+/**
+ * on his console board: the same rule as its sidebar (web goalRing consoleObjectives): an objective the config repo gives
+ * only to another app (docs/pursuits.json `apps` names apps, not "console") is that app's, listed and counted there. The
+ * owner (call_f3a09246): "we agreed on twelve yesterday. How is it twenty?": the marketing ones are the social app's.
+ */
+export const onBoard = (n: Pick<ObjectiveNode, "apps">) => !n.apps?.length || n.apps.includes("console");
+/** which board a list reads: his console board ("console", the default), one other app's, or every live one ("all", the marketing call). */
+export type Board = "console" | "all" | (string & {});
+const onBoardOf = (n: Pick<ObjectiveNode, "apps">, board: Board) => (board === "all" ? true : board === "console" ? onBoard(n) : (n.apps ?? []).includes(board));
+
+/** the live objectives another app's board holds (his order): named once so a wake still knows where they went, never counted. */
+export function otherBoards(input: ObjectivesInput | undefined): { app: string; names: string[] }[] {
+  const off = (input?.nodes ?? []).filter((n) => n.kind === "pursuit" && !n.parked && n.rank != null && !n.foldedInto && !onBoard(n)).sort((a, b) => (a.rank ?? 99) - (b.rank ?? 99));
+  const apps = [...new Set(off.map((n) => n.apps![0]))];
+  return apps.map((app) => ({ app, names: off.filter((n) => n.apps![0] === app).map((n) => n.headline || n.objective || n.name) }));
+}
+export const otherBoardsLine = (input: ObjectivesInput | undefined) =>
+  otherBoards(input)
+    .map((b) => `On ${b.app === "social" ? socialProduct() : b.app}'s board, not his console board and not counted here: ${b.names.join(" · ")}`)
+    .join("\n");
+
+/** one entry per objective on his console board (top-level pursuit nodes, his order, parked ones and another app's left out). */
+export function objectiveLines(input: ObjectivesInput | undefined, plot?: HisWordsFile, board: Board = "console"): Line[] {
   const words = new Map<string, { words: string; said?: string; replaces: string }>();
   for (const p of plot?.objectives ?? []) {
     const w = inForceWords(p); // his newest word wins: an aim only while it is newer than his newest words
     const r = replacedWords(p)[0]; // the older word it replaces: named before the quote, so a cut line still shows it
     if (w?.words) words.set(p.id, { words: w.words, said: w.said, replaces: r ? ` (replaces his word${r.said ? ` of ${r.said.slice(5, 10)}` : ""})` : "" });
   }
-  const all = (input?.nodes ?? []).filter((n) => n.kind === "pursuit" && !n.parked && n.rank != null);
+  const all = (input?.nodes ?? []).filter((n) => n.kind === "pursuit" && !n.parked && n.rank != null && onBoardOf(n, board));
   const nodes = all.filter((n) => !n.foldedInto).sort((a, b) => (a.rank ?? 99) - (b.rank ?? 99));
   const title = (n: ObjectiveNode) => n.headline || n.objective || n.name;
   return nodes.map((n, i) => {
@@ -248,7 +271,7 @@ export function objectiveLines(input: ObjectivesInput | undefined, plot?: HisWor
  * his objectives one by one for the call's briefing: the same list in the same order as the block (one source),
  * each with its key results, where it stands (moved today, else what moves it next) and his newest words whole.
  */
-export function objectiveCards(input: ObjectivesInput | undefined, plot?: HisWordsFile): {
+export function objectiveCards(input: ObjectivesInput | undefined, plot?: HisWordsFile, board: Board = "console"): {
   id: string;
   name: string;
   light: string;
@@ -264,7 +287,7 @@ export function objectiveCards(input: ObjectivesInput | undefined, plot?: HisWor
     const w = inForceWords(p);
     if (w?.words) said.set(p.id, { words: w.words, said: w.said });
   }
-  return objectiveLines(input, plot).map((l) => {
+  return objectiveLines(input, plot, board).map((l) => {
     const n = nodes.get(l.id);
     const t = input?.progress?.sets?.[l.id]?.today;
     const stands = t && t > 0 ? `moved today: ${t} key result${t === 1 ? "" : "s"} turned green` : n?.idle?.reason ? `not moved today: ${n.idle.reason}` : "not moved today";
@@ -318,7 +341,8 @@ export function objectivesBlock(input: ObjectivesInput | undefined, plot?: HisWo
   const body = lines.map((l) => [`${l.rank}. ${DOT[l.light] ?? "⚪"} ${l.name}`, l.krs, l.today, l.tickets, l.words].filter(Boolean).join(" · "));
   const also = alsoHis(plot);
   const reds = redLineWords(red, lines);
-  const tail = [...(also.length ? [`Also his: ${also.join(" · ")}`] : []), ...(reds ? [`Red lines (docs/pursuits.json): ${reds}`] : [])];
+  const elsewhere = otherBoardsLine(input);
+  const tail = [...(also.length ? [`Also his: ${also.join(" · ")}`] : []), ...(reds ? [`Red lines (docs/pursuits.json): ${reds}`] : []), ...(elsewhere ? [elsewhere] : [])];
   let out = [...head, ...body, ...tail].join("\n");
   // too long: each part is cut on its own, so neither its tickets nor his words in force (and what they replace) are cut away
   const short = () => lines.map((l) => [`${l.rank}. ${DOT[l.light] ?? "⚪"} ${cut(l.name, 50)}`, l.krs, cut(l.today, 30), l.tickets && cut(l.tickets, 70), l.words && cut(l.words, 100)].filter(Boolean).join(" · "));
@@ -330,6 +354,14 @@ export function objectivesBlock(input: ObjectivesInput | undefined, plot?: HisWo
 export function objectivesOneLine(input: ObjectivesInput | undefined, plot?: HisWordsFile): string {
   const lines = objectiveLines(input, plot);
   return lines.map((l) => `${l.rank}. ${l.name} (${l.krs}; ${l.today.replace(/ \(.*\)$/, "")})`).join(" ; ");
+}
+
+/** the first worker rule stamped with when it was read (GET /api/worker-rules): a brief pasted from a copy kept since an
+ * earlier wake shows its age, and the worker reads the list again (a manager handed workers a list an hour and a half old,
+ * after his objectives had changed). */
+export function stampedRule(rule: string, at: Date = new Date()): string {
+  const when = at.toISOString().slice(0, 16) + "Z";
+  return rule.replace("His objectives now: ", `His objectives now (read ${when}; a copy over an hour old is stale: read GET /api/objectives before you plan): `);
 }
 
 /** the worker rule with the live list in it (the console serves it first at /api/worker-rules). */

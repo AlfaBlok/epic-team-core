@@ -15,11 +15,26 @@ import { VoiceError } from "./voice.js";
  * call still gets the console's instructions, briefing, inbox and earlier conversation.
  */
 
-export const ELEVEN_AGENT_NAME = "EpicTeam Team desk call";
+/**
+ * The agents on the ElevenLabs account (the owner, 29 Nov, vn_812a5e3d: "I have the team desk manager, and I have the
+ * objective manager. These are the two types of people I can call"; vn_c3c3c2e5: "I only want to see the live ones"):
+ * one Team desk manager and one Objective manager, each in English and Spanish, shared by both apps (each call's own
+ * instructions say which app, which objective and who answers). Every console door of his calls uses one of the two;
+ * the product lines (a clinic's receptionist, a new workspace's onboarding helper) keep their own.
+ *
+ *   Team desk line, Team desk manager (coach), objectives review  ──▶  "Team desk manager"  (+ " · Español")
+ *   an objective's or campaign's call, the social product's, the launch call ──▶  "Objective manager"  (+ " · Español")
+ */
+export const ELEVEN_AGENT_NAME = "Team desk manager";
+export const OBJECTIVE_AGENT_NAME = "Objective manager";
 /** the voice that stands in for OpenAI's Marin on this account (video/library/narration.json). */
 export const ELEVEN_VOICE_ID = "cgSgspJ2msm6clMCkdW9";
-/** the model the call's voice speaks with: low delay (ElevenLabs asks an English agent for turbo or flash v2). */
-export const ELEVEN_TTS_MODEL = "eleven_flash_v2";
+/**
+ * the model every call voice speaks with, in every language: Eleven v4 Turbo, ElevenLabs' newest expressive model (the
+ * owner, 29 Nov: "on the new expressive stuff on the Turbo v4. And I wanna test the Mini and the Max"). The TEST
+ * calls of 29 Nov: v4 Turbo answered 0.57 s after his question (full v4 1.2 s, Flash v2 0.64 s) at the same price a minute.
+ */
+export const ELEVEN_TTS_MODEL = "eleven_v4_turbo";
 /**
  * A call in Spanish (the owner on call_f5516a60, 26 Nov: "creo que estás en la voz inglesa y estás hablando español desde
  * el preset inglés ... estaría bueno si cuando sale ya la llamada puedo escoger el idioma"): its own agent on the account,
@@ -27,7 +42,7 @@ export const ELEVEN_TTS_MODEL = "eleven_flash_v2";
  * reading Spanish. ElevenLabs speaks a non-English agent with a v2.5 model.
  */
 export const ELEVEN_VOICE_ID_ES = "gD1IexrzCvsXPHUuT0s3";
-export const ELEVEN_TTS_MODEL_ES = "eleven_flash_v2_5";
+export const ELEVEN_TTS_MODEL_ES = ELEVEN_TTS_MODEL;
 /**
  * How steady the Spanish voice speaks (0 to 1). The owner on call_065c7b6e (27 Nov): the call voice "sounds like a TV
  * actress in a film, not a normal person". ElevenLabs' default 0.5 lets the voice act; 0.8 keeps it even and plain.
@@ -44,7 +59,7 @@ export const ELEVEN_MAX_CALL_S = 45 * 60;
  * check found it: Catalan is listed for Eleven v4 Turbo and v3, a TEST agent set to `ca` was accepted on v4 Turbo and
  * refused on Flash v2.5. The same steady Spanish voice speaks it (the check's TEST sentence), on v4 Turbo.
  */
-export const ELEVEN_TTS_MODEL_CA = "eleven_v4_turbo";
+export const ELEVEN_TTS_MODEL_CA = ELEVEN_TTS_MODEL;
 /** the call's language: English or Spanish picked on the call screen (English by default); Catalan for a Catalan line. */
 export type CallLang = "en" | "es" | "ca";
 export const callLang = (v: unknown): CallLang => (v === "es" ? "es" : "en");
@@ -56,11 +71,27 @@ export const ELEVEN_MODEL_LABEL = "elevenlabs-agents";
 /** a desk answer may take a while: the agent waits this long for a client tool's result. */
 export const ELEVEN_TOOL_WAIT_S = 120;
 /**
- * The one setting: seconds of his silence, after the voice has finished, before it speaks up again ("Are you still with
- * me?"): the ElevenLabs agent's turn timeout and the call page's checkInS (voice.ts limits) both read it. His call_dab66f00
- * ("interject rapidly"); 5 s by his card note of 27 Nov: "5 sec enough".
+ * Seconds of his silence, after the voice has finished, before it checks in once ("Are you still with me?"): the call
+ * page's checkInS (voice.ts limits) says it. His call_dab66f00 ("interject rapidly"); 5 s by his card note of 27 Nov:
+ * "5 sec enough".
  */
-export const ELEVEN_TURN_TIMEOUT_S = 5;
+export const ELEVEN_CHECK_IN_S = 5;
+/**
+ * The ElevenLabs agent's own turn timeout: its longest (ElevenLabs allows 1 to 30). The agent is woken again each time it
+ * runs out, so at 5 s it checked in twice in one 40 s silence (a user's call: "I wish you didn't ask
+ * me so much"). The page says the one check-in itself (engine.ts elevenTick) and keeps any repeat silent.
+ */
+export const ELEVEN_TURN_TIMEOUT_S = 30;
+/** when the agent stays silent (ElevenLabs' skip_turn): his silence after it already checked in once, never after his words
+ * (his call_edd801b7, 29 Nov: the voice answered 133 of its 163 turns with silence, 16 of his 20 long questions among them). */
+export const SKIP_TURN_WHEN = "Only when the call clock wakes you and he is still silent after you already asked if he is still with you: say nothing and wait. Never after he spoke: his words always get a reply.";
+/**
+ * The pace of every desk call voice (his call_edd801b7, 29 Nov: "you are going too fast ... you are jumping into a
+ * speech"): ElevenLabs' speech speed a little under normal (it allows 0.7 to 1.2), and a turn taker that waits for the end
+ * of his thought, so a long turn of his is one turn the voice answers, not ten pieces it keeps quiet through.
+ */
+export const ELEVEN_SPEED = 0.9;
+export const ELEVEN_TURN_EAGERNESS = "patient";
 
 interface ToolDef {
   name: string;
@@ -83,6 +114,21 @@ export function clientTool(t: ToolDef) {
   };
 }
 
+/**
+ * Several console doors share one agent on the account (ELEVEN_AGENT_NAME, OBJECTIVE_AGENT_NAME): the agent carries the
+ * tools of all of them, one copy per name, so no door's update takes away another door's tools.
+ */
+const sharedTools = new Map<string, Array<() => ToolDef[]>>();
+export function shareTools(name: string, tools: () => ToolDef[]): () => ToolDef[] {
+  const list = sharedTools.get(name) ?? [];
+  if (!list.includes(tools)) list.push(tools);
+  sharedTools.set(name, list);
+  return () => {
+    const seen = new Set<string>();
+    return list.flatMap((f) => f()).filter((t) => !seen.has(t.name) && !!seen.add(t.name));
+  };
+}
+
 /** the agent as made on the account: the base prompt is replaced per call by the console's own instructions. */
 /** a voice a call may switch to on the same line (ElevenLabs multi-voice: the agent asks for it with <label>…</label>). */
 export type SwitchVoice = { label: string; voice_id: string; description: string };
@@ -96,18 +142,18 @@ export function agentBody(prompt: string, firstMessage: string, tools: ToolDef[]
         language: lang,
         prompt: {
           prompt,
-          tools: [...tools.filter((t) => t.name !== "hang_up").map(clientTool), { type: "system", name: "end_call", description: "End the call when he clearly says he is done, after one short goodbye.", params: { system_tool_type: "end_call" } }],
+          tools: [...tools.filter((t) => t.name !== "hang_up").map(clientTool), { type: "system", name: "end_call", description: "End the call when he clearly says he is done, after one short goodbye.", params: { system_tool_type: "end_call" } }, { type: "system", name: "skip_turn", description: SKIP_TURN_WHEN, params: { system_tool_type: "skip_turn" } }],
         },
       },
       tts:
         lang === "es"
-          ? { voice_id: ELEVEN_VOICE_ID_ES, model_id: ELEVEN_TTS_MODEL_ES, stability: ELEVEN_STABILITY_ES, ...(voices.length ? { supported_voices: voices } : {}) }
+          ? { voice_id: ELEVEN_VOICE_ID_ES, model_id: ELEVEN_TTS_MODEL_ES, stability: ELEVEN_STABILITY_ES, speed: ELEVEN_SPEED, ...(voices.length ? { supported_voices: voices } : {}) }
           : lang === "ca"
-            ? { voice_id: ELEVEN_VOICE_ID_ES, model_id: ELEVEN_TTS_MODEL_CA, stability: ELEVEN_STABILITY_ES, ...(voices.length ? { supported_voices: voices } : {}) }
-            : { voice_id: ELEVEN_VOICE_ID, model_id: ELEVEN_TTS_MODEL, ...(voices.length ? { supported_voices: voices } : {}) },
+            ? { voice_id: ELEVEN_VOICE_ID_ES, model_id: ELEVEN_TTS_MODEL_CA, stability: ELEVEN_STABILITY_ES, speed: ELEVEN_SPEED, ...(voices.length ? { supported_voices: voices } : {}) }
+            : { voice_id: ELEVEN_VOICE_ID, model_id: ELEVEN_TTS_MODEL, speed: ELEVEN_SPEED, ...(voices.length ? { supported_voices: voices } : {}) },
       conversation: { max_duration_seconds: ELEVEN_MAX_CALL_S },
-      // his silence for this long and the agent speaks up ("Are you still with me?", the call's own instructions)
-      turn: { turn_timeout: ELEVEN_TURN_TIMEOUT_S },
+      // woken this long into his silence; the one check-in is the page's, a repeat it skips (skip_turn) or the page hushes
+      turn: { turn_timeout: ELEVEN_TURN_TIMEOUT_S, turn_eagerness: ELEVEN_TURN_EAGERNESS },
     },
     // tts.voice_id: each call speaks in the voice of who answers it, set by the page at the call's start
     platform_settings: { overrides: { conversation_config_override: { agent: { prompt: { prompt: true }, first_message: true, language: true }, tts: { voice_id: true } } } },
@@ -141,11 +187,14 @@ export interface ElevenLink {
  * The console's door to ElevenLabs Agents: `link()` finds (or makes, once) the desk agent and returns a signed link
  * for one call. `key` reads agent-team-console/ELEVENLABS_API_KEY per call, held in memory only.
  */
-type ElevenOpts = { /** the agent's name on the account (default: the Team desk's); the objectives coach has its own. */ name?: string; tags?: string[]; key: () => Promise<string | undefined>; prompt: () => string; firstMessage: () => string; tools: () => ToolDef[]; f?: typeof fetch; known?: { get(): string | undefined; set(id: string): void }; /** the agent as made on the account (default agentBody); the public clinic receptionist (clinicDemo.ts) takes no overrides. */ body?: typeof agentBody; /** the voices a call may switch to on the same line (the managers', in the agent's language). */ voices?: (lang?: CallLang) => SwitchVoice[] };
+type ElevenOpts = { /** a preset that keeps no knowledge base (his two agents: every call's context is injected at its start): any document on the account is taken off once per console start. */ noKnowledge?: boolean; /** the agent's name on the account (default: the Team desk's); the objectives coach has its own. */ name?: string; tags?: string[]; key: () => Promise<string | undefined>; prompt: () => string; firstMessage: () => string; tools: () => ToolDef[]; f?: typeof fetch; known?: { get(): string | undefined; set(id: string): void }; /** the agent as made on the account (default agentBody); the public clinic receptionist (clinicDemo.ts) takes no overrides. */ body?: typeof agentBody; /** the voices a call may switch to on the same line (the managers', in the agent's language). */ voices?: (lang?: CallLang) => SwitchVoice[] };
 
 /** one door per language: English is the agent as before, Spanish and Catalan each its own agent, found again by its
  * name. `known` (the agent id kept in the console) belongs to the door's own language: `knownLang` (default English). */
-export function elevenCalls(o: ElevenOpts & { knownLang?: CallLang }) {
+export function elevenCalls(o0: ElevenOpts & { knownLang?: CallLang }) {
+  // only his two call agents are shared by several doors; a product line (a clinic) keeps its door's own tools
+  const name = o0.name ?? ELEVEN_AGENT_NAME;
+  const o = name === ELEVEN_AGENT_NAME || name === OBJECTIVE_AGENT_NAME ? { ...o0, tools: shareTools(name, o0.tools), noKnowledge: true } : o0;
   const own = o.knownLang ?? "en";
   const lines = new Map<CallLang, ReturnType<typeof elevenLine>>();
   const of = (lang: CallLang = "en") => {
@@ -211,7 +260,26 @@ function elevenLine(o: ElevenOpts, lang: CallLang) {
     if (!id) throw new VoiceError(502, "elevenlabs_refused", "ElevenLabs made no agent");
     agentId = id;
     o.known?.set(id);
+    if (o.noKnowledge) void knowledgeOffOnce(k, id);
     return id;
+  }
+  // no knowledge base on his two presets (the owner, 29 Nov: "everything else we kind of dynamically inject"):
+  // the objectives list once kept there let an objective's call read every other objective; each call now
+  // carries its own context in its instructions. Once per console start (and per agent): any document taken off and deleted.
+  async function knowledgeOffOnce(k: string, id: string) {
+    if (knowledgeSent.has(id)) return;
+    knowledgeSent.add(id);
+    try {
+      if (patched) await patched;
+      const have = await api(k, "GET", `/v1/convai/agents/${encodeURIComponent(id)}`);
+      const docs = (have?.conversation_config?.agent?.prompt?.knowledge_base ?? []) as { id?: string }[];
+      if (!docs.length) return;
+      await api(k, "PATCH", `/v1/convai/agents/${encodeURIComponent(id)}`, { conversation_config: { agent: { prompt: { knowledge_base: [], rag: { enabled: false } } } } });
+      for (const d of docs) if (d?.id) await api(k, "DELETE", `/v1/convai/knowledge-base/${encodeURIComponent(d.id)}?force=true`).catch(() => undefined);
+    } catch (e) {
+      knowledgeSent.delete(id);
+      console.warn(`voice: ElevenLabs knowledge not taken off: ${(e as Error).message}`);
+    }
   }
   // a call took 30 s or more to connect (the owner, said again: "find whether it is ElevenLabs or our side ... fix it"): a link
   // asked for when the call page opens (`warm`), kept here for one call: the next press takes it instead of waiting on
@@ -269,6 +337,7 @@ function elevenLine(o: ElevenOpts, lang: CallLang) {
   };
 }
 /** the door a voice uses; tests fake `link` alone (warm is the page-open link). */
+const knowledgeSent = new Set<string>();
 export type ElevenCalls = { link(lang?: CallLang): Promise<ElevenLink & { warm?: boolean }>; warm?(lang?: CallLang): Promise<void>; isWarm?(lang?: CallLang): boolean };
 
 /**
@@ -294,6 +363,12 @@ export async function elevenConversationId(k: string, agentId: string, startedAt
   return near ? String(near.conversation_id) : undefined;
 }
 
+/** the expressive voice's stage directions ("[thoughtful]", "[amable]"): acted, never said, so never in a transcript. */
+export const withoutAudioTags = (t: string) => t.replace(/\[[\p{Ll} ]{2,30}\]/gu, "").replace(/\s{2,}/g, " ").trim();
+
+/** a tool answer that says it did not work (the console's own wording: Not possible as said, Not written, Not done, failed). */
+export const TOOL_FAILED = /^(Not possible|Not written|Not done|Not switched|Not passed|The lookup failed|This line cannot|No answer)/i;
+
 export async function elevenTranscript(k: string, agentId: string, startedAt: string, f: typeof fetch = fetch): Promise<{ conversationId: string; lines: { who: string; text: string }[] } | undefined> {
   const get = async (p: string) => {
     const r = await f(`https://api.elevenlabs.io${p}`, { headers: { "xi-api-key": k }, signal: AbortSignal.timeout(20_000) });
@@ -306,9 +381,14 @@ export async function elevenTranscript(k: string, agentId: string, startedAt: st
   const conv = await get(`/v1/convai/conversations/${encodeURIComponent(near.conversation_id)}`);
   const lines: { who: string; text: string }[] = [];
   for (const m of (conv?.transcript ?? []) as any[]) {
-    const text = typeof m?.message === "string" ? m.message.trim() : "";
+    const text = typeof m?.message === "string" ? (m.role === "user" ? m.message.trim() : withoutAudioTags(m.message)) : "";
     if (text) lines.push({ who: m.role === "user" ? "owner" : "voice", text });
     for (const tc of (Array.isArray(m?.tool_calls) ? m.tool_calls : []) as any[]) if (tc?.tool_name) lines.push({ who: "tool", text: `called ${String(tc.tool_name)}` });
+    // a tool that failed keeps its answer on the transcript, so a failure is counted and fixed, never lost
+    for (const tr of (Array.isArray(m?.tool_results) ? m.tool_results : []) as any[]) {
+      const v = String(tr?.result_value ?? "");
+      if (tr?.tool_name && (tr.is_error || TOOL_FAILED.test(v))) lines.push({ who: "tool", text: `${String(tr.tool_name)} failed: ${v.replace(/\s+/g, " ").trim().slice(0, 240)}` });
+    }
   }
   return { conversationId: String(near.conversation_id), lines };
 }

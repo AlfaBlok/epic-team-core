@@ -1,18 +1,16 @@
-import { socialProduct } from "@/lib/identity";
-
 /**
- * Who answers each Call, by where he presses it (the owner, 27 Nov: "I'm pressing this button when I'm
- * on my chat, and it says Partner. So here, I would expect to be talking to the team desk. But somehow, I was put through
- * to the strategist of one objective"; and: "on the call, I should see a name of who I'm talking to").
- * One map, one name per person: the same name on the button, on the call screen while it connects and while it is on,
- * and in the voice's own greeting (server: voice/coach.ts, voice/levelCall.ts, voice/marketing.ts).
+ * Who answers each Call (the owner, 29 Nov, vn_812a5e3d: "I have the team desk manager, and I have the objective manager.
+ * These are the two types of people I can call. It's always the same ... in each of them [the two apps] ... the campaign
+ * manager or the objective manager. This is the same guy because an objective and a campaign is the same thing"; root L-102).
+ * Exactly two people in each app, one name each, the same on the button, on the call screen and in the voice's greeting:
  *
- *   Team desk chat · Partner   ──▶ Team desk partner   (all his objectives, the senior partner and OKR expert) /api/voice/coach
- *   Team desk chat · Call      ──▶ Team desk line      (quick status, passes his words to the desk)          /api/voice
- *   social desk · Partner      ──▶ <social> partner    (the product's campaigns and numbers)                  /api/voice/marketing
- *   social desk · Call         ──▶ <social> desk line                                                         /api/tenants/:id/desk/voice
- *   an objective's page · Call ──▶ <objective> manager (that objective only)                                  /api/objectives/:id/voice
- *   a campaign's chat · Call   ──▶ <campaign> manager  (that campaign only)                                   /api/milestones/:id/voice
+ *   global inbox · Call   ─┐
+ *   Team desk chat · Call ─┴──▶ Team desk manager  (all his objectives, passes his words to the desk)   /api/voice/coach
+ *   an objective's page · Call ─┐
+ *   a campaign's page · Call   ─┴──▶ <objective> manager (that objective only; a campaign is one)  /api/objectives/:id/voice
+ *                                                                                                    /api/milestones/:id/voice
+ * Every start button carries `data-call-to` (callKind below); scripts/sidebar_edge_check.mjs --calls fails on a third kind
+ * or a second button on one screen, in both apps.
  */
 /**
  * `shown` is what the call bar says (the owner: the full objective or campaign name, never cut
@@ -28,15 +26,20 @@ export const fullName = (s: string) => s.replace(/\s+/g, " ").trim();
 
 const who = (base: string, name: string, shown = name): WhoAnswers => ({ base, name, callee: `the ${name}`, shown });
 
-export const TEAM_DESK_PARTNER = "Team desk partner";
-export const TEAM_DESK_LINE = "Team desk line";
-export const socialPartner = () => `${socialProduct()} partner`;
+export const TEAM_DESK_MANAGER = "Team desk manager";
 
 export const whoAnswers = {
-  teamDeskPartner: () => who("/api/voice/coach", TEAM_DESK_PARTNER),
-  teamDeskCall: () => who("/api/voice", TEAM_DESK_LINE),
-  socialDeskPartner: () => who("/api/voice/marketing", socialPartner()),
-  socialDeskCall: (base: string) => who(base, `${socialProduct()} desk line`),
+  /** the Team desk manager, the same person in both apps (the desk of a customer workspace keeps its own desk route). */
+  teamDesk: (base = "/api/voice/coach") => who(base, TEAM_DESK_MANAGER),
   objective: (id: string, name: string) => who(`/api/objectives/${encodeURIComponent(id)}/voice`, `${shortName(name)} manager`, `manager of ${fullName(name) || id}`),
   campaign: (id: string, title: string) => who(`/api/milestones/${encodeURIComponent(id)}/voice`, `${shortName(title)} manager`, `manager of ${fullName(title) || id}`),
 };
+
+/** the two people anyone can call, by a call's routes: "desk" (the Team desk manager) or "objective" (an objective's manager). */
+export type CallKind = "desk" | "objective" | "other";
+export function callKind(base: string | undefined): CallKind {
+  const b = base ?? "/api/voice";
+  if (/^\/api\/(objectives|milestones)\/[^/]+\/voice$/.test(b)) return "objective";
+  if (b === "/api/voice" || b === "/api/voice/coach" || /^\/api\/tenants\/[^/]+\/desk\/voice$/.test(b)) return "desk";
+  return "other";
+}

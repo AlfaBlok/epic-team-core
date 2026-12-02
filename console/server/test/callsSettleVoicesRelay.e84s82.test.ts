@@ -42,7 +42,7 @@ describe("an objective's manager: says who it is, offers what is ready, and lead
   it("greets with its name, role and what is ready, never with what's new", () => {
     expect(objectiveGreeting("House: Buy a house")).not.toMatch(/What's new/);
     const open = objectiveOpening(card, { person: "Sophia", onboarding: "## Research (phase 2)\nRivals: x\n## The pitch (phase 3), slide by slide\n1. What we found: x" });
-    expect(open).toMatch(/^Hi \w+, Sophia here, the manager of House: Buy a house\. Ready for you today: the research and the one-week pitch\. I'll lead you through \d big things, one at a time\. Shall I start with the research\?$/);
+    expect(open).toMatch(/^Hi \w+, Sophia here, the manager of House: Buy a house\. Ready for you today: the research and the one-week pitch\. Start there, or what's on your mind\? \|\|held\|\| /);
     expect(objectiveRule(card)).toMatch(/you lead it/);
     expect(objectiveRule(card)).toMatch(/Your agenda for this call, in this order:\n1\. /);
   });
@@ -50,7 +50,7 @@ describe("an objective's manager: says who it is, offers what is ready, and lead
     expect(MANAGER_MANNER).toMatch(/Never open with "What's new since we last spoke\?"/);
     expect(MANAGER_MANNER).toMatch(/Stay on the big picture/);
     expect(objectiveCallInstructions("House: Buy a house")).toContain(MANAGER_MANNER);
-    const r = await switchAnswer("Buy a house", { home: "Team desk partner", cards: async () => [card], pack: async () => "pack", objectiveName: levelName });
+    const r = await switchAnswer("Buy a house", { home: "Team desk manager", cards: async () => [card], pack: async () => "pack", objectiveName: levelName });
     expect(r.result).toContain(MANAGER_MANNER);
   });
 });

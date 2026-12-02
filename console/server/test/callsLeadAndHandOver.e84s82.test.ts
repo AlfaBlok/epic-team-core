@@ -78,7 +78,7 @@ describe("a reconnect picks up the exact topic (call_57ef3a95 went back to a sum
 });
 
 describe("every call hands him to the Team desk (call_f00697ec: 'Me puedes pasar con el Team Desk')", () => {
-  it("the desk in any words is the Team desk partner", () => {
+  it("the desk in any words is the Team desk manager", () => {
     for (const w of ["desk", "Team desk", "the team desk please", "pásame con el Team Desk"]) expect(isDesk(w)).toBe(true);
     expect(isDesk("Launch EpicTeam")).toBe(false);
   });

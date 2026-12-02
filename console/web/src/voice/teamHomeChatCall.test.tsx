@@ -17,8 +17,8 @@ afterEach(() => {
 });
 beforeEach(() => localStorage.clear());
 
-describe("T42-S14 Team home: Chat and Call on every focus milestone card", () => {
-  it("a focus card links Chat to its chat tab and Call to the same tab with the call flag; other milestones have neither", async () => {
+describe("T42-S14 Team home: Chat on every focus milestone card, no Call (two people to call in each app)", () => {
+  it("a focus card links Chat to its chat tab and carries no Call; other milestones have neither", async () => {
     const mk = (title: string, bigRoot?: number) => api.createMilestone({ title, repo: "Acme/home_repo", path: "docs/spines/m2-team-console.md", owner: "Sam", ...(bigRoot ? { bigRoot } : {}) });
     const a = await mk("Talk to the desk", 1);
     await mk("Lanes", 2);
@@ -31,15 +31,9 @@ describe("T42-S14 Team home: Chat and Call on every focus milestone card", () =>
     await waitFor(() => expect(screen.getAllByTestId("card-talk")).toHaveLength(2));
     const card = screen.getAllByTestId("milestone-card").find((c) => within(c).queryByText("Talk to the desk"))!;
     const chat = within(card).getByTestId("card-chat");
-    const call = within(card).getByTestId("card-call");
+    expect(within(card).queryByTestId("card-call")).toBeNull();
     expect(chat.getAttribute("href")).toBe(`/milestones/${a.id}?tab=chat`);
-    expect(call.getAttribute("href")).toBe(`/milestones/${a.id}?tab=chat&call=1`);
-    expect(call.textContent!.trim()).toBe("Call");
     expect(chat.textContent!.trim()).toBe("Chat");
-    expect(call.getAttribute("aria-label")).toBe("Call Talk to the desk");
-    // Not nested in the card's own link (a link inside a link is invalid and swallows the click).
-    expect(call.closest("a")).toBe(call);
-    expect(call.parentElement!.closest("a")).toBeNull();
     const plain = screen.getAllByTestId("milestone-card").find((c) => within(c).queryByText(other.title))!;
     expect(within(plain).queryByTestId("card-talk")).toBeNull();
   });

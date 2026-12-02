@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import { chatCopyMessages, createRequestRows, plainTitle, requestIdOf, requestRowsIn } from "../src/desk/requests.js";
 import { hisWordsIn, saidRequest } from "../src/desk/said.js";
 import { readyDecision } from "../src/status/add.js";
+import { createTreeOff } from "../src/adapters/treeOff.js";
 
 // One request, one ticket row, a part of the kernel (the owner's note of 22 Nov: "dealing with tickets not getting lost. I
 // think that ticket itself got lost"): every request of his has one id and lands on exactly one ticket row. The ids have
@@ -104,6 +105,36 @@ describe("where a request landed, read from the epic file", () => {
       expect(reads.filter((f) => f.includes("spines")).sort()).toEqual([a, b].sort());
     } finally {
       spy.mockRestore();
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+  it("the tree worker reads and matches the files with the same answer; his new words reach it once", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "req-rows-"));
+    fs.mkdirSync(path.join(root, "acme", "docs", "spines"), { recursive: true });
+    fs.writeFileSync(path.join(root, "acme", "docs", "spines", "epic-40.md"), SPINE.replace("Something else", "please move the slow scan off the main thread today"));
+    fs.writeFileSync(path.join(root, "acme", "docs", "spines", "epic-41.md"), SPINE.replace(/E940/g, "E941").replace("vn_69ef802c", "vn_11111111"));
+    const off = createTreeOff(new URL("../src/adapters/treeWorker-dev.mjs", import.meta.url), () => {});
+    let t = 1_000;
+    let wanted = [{ id: "ch_33333333", words: "please move the slow scan off the main thread today" }];
+    const ids = ["ch_33333333", "ch_77777777", "vn_69ef802c", "vn_11111111", "ch_caedab95", "ch_00000000"];
+    try {
+      const inline = createRequestRows({ reposRoot: () => root, ttlMs: 10, now: () => t, wanted: () => wanted, off: () => undefined });
+      const viaWorker = createRequestRows({ reposRoot: () => root, ttlMs: 10, now: () => t, wanted: () => wanted, off: () => off });
+      const same = async () => {
+        await inline.ready();
+        await viaWorker.ready();
+        for (const id of ids) expect(viaWorker.rowsOf(id)).toEqual(inline.rowsOf(id));
+      };
+      await same();
+      expect(viaWorker.rowsOf("ch_33333333")?.map((r) => r.code)).toEqual(["E940-S99"]);
+      expect(off.stats().matches).toBe(2);
+      t += 100;
+      wanted = [...wanted, { id: "ch_77777777", words: "Data ingestion objective and some more of his words here" }];
+      await same();
+      expect(off.stats().matches).toBe(4);
+      expect(off.stats().failures).toBe(0);
+    } finally {
+      off.close();
       fs.rmSync(root, { recursive: true, force: true });
     }
   });

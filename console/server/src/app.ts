@@ -38,11 +38,13 @@ import { hisViewsFor, workerBriefRules, type HisView } from "./cycle/prompts.js"
 import { contextMissing, readTicketContext } from "./cycle/ticketContext.js";
 import { readWhereWeAre, whereWeAreSection } from "./whereWeAre.js";
 import { readBlueprint } from "./blueprint.js";
+import { readEngineShare } from "./engineShare.js";
 import { keyResultPlanText, planSection, readWheelPlan } from "./wheelPlan.js";
 import { onboardingSection, onboardingText } from "./voice/campaignOnboarding.js";
 import { runStateFor } from "./cycle/runState.js";
 import { readySteps, wakeEnding } from "./cycle/wakeEnding.js";
-import { FAILED_WAKES_IN_A_ROW, failedWakesAction, failedWakesQuestion, openFailedWakesAsk, wakeStreak } from "./cycle/failedWakes.js";
+import { createRunStartWatch, type RunStartWatch } from "./cycle/runStartWatch.js";
+import { FAILED_WAKES_ALERT_KIND, FAILED_WAKES_IN_A_ROW, failedWakesAction, failedWakesAlert, failedWakesQuestion, fleetAlert, fleetStreak, openFailedWakesAsk, wakeStreak } from "./cycle/failedWakes.js";
 import { repeatStreak } from "./cycle/repeat.js";
 import { followUp } from "./cycle/followUp.js";
 import { childEpicsFor, childReadyRows } from "./cycle/children.js";
@@ -102,13 +104,16 @@ import { cardRepoOf, listCards as listTeamCards, mountTeamCards, parseDoc as par
 import { worldRepos } from "./worldRepos.js";
 import { chatSection, inForceWords, readHisWords } from "./desk/hisObjectives.js";
 import { campaignObjective, readPlot, readPursuits, readWheel, yourPartSection } from "./yourPart.js";
-import { chaptersLine, keyResultLines, objectiveCards, objectivesBlock, objectivesOneLine, readChapters, readRedLines, type ObjectivesInput } from "./objectives.js";
+import { chaptersLine, keyResultLines, objectiveCards, objectivesBlock, objectivesOneLine, readChapters, readRedLines, stampedRule, type ObjectivesInput } from "./objectives.js";
 import { inboxWarmHealth } from "./warmInbox.js";
 import { keptJson, sendPrepared } from "./keptJson.js";
 import { ticketIndex } from "./tickets/ticketIndex.js";
-import { SCORECARD_DIR, type ScorecardsBody, applyLiveKeyResults, buildScorecards, createGreenHistory, createSpineFileReader, createWorkFinder } from "./scorecards.js";
+import { SCORECARD_DIR, type ScorecardsBody, applyLiveKeyResults, buildScorecards, createGreenHistory, createSpineFileReader, createWorkFinder, spineSignature } from "./scorecards.js";
+// registers the "scorecards" off job here too (the main thread runs it when the tree worker cannot)
+import "./scorecardsOff.js";
+import type { ScorecardsDone, ScorecardsJob } from "./scorecardsOff.js";
 import { createOneOffs } from "./oneOffs.js";
-import { createOutcomes, mountOutcomes, outcomesIn, OutcomeError } from "./outcomes.js";
+import { createOutcomes, eventOfKeyResult, mountOutcomes, outcomesIn, OutcomeError } from "./outcomes.js";
 import { setOutcomeDefsDir } from "./outcomeDefs.js";
 import { createAskLog, mountAskLog, type WaitingLike } from "./asks/askLog.js";
 import { createPagesReader, mountPinnedAddresses, pinnedStatus } from "./pagesIndex.js";
@@ -132,7 +137,10 @@ import { readyAndReviewRows, type AskContext, type MemoryLookup, type VoiceNoteL
 import { companyPathStaysOff, companyViewOn } from "./plug/companyView.js";
 import { ensurePeople, mountPeople, mountPersonGate } from "./people/routes.js";
 import { clinicsIn, createClinicDemo, mountClinicDemo } from "./clinicDemo.js";
+import { createCrm } from "./crm/crm.js";
+import { mountCrm, mountCrmClicks } from "./crm/routes.js";
 import { createClinicIntake, mountClinicIntake } from "./clinicIntake.js";
+import { clinicDeFromEnv, mirrorPlans, mountClinicForward } from "./clinicForward.js";
 import { createLetters, lettersIn, mountLetters } from "./clinicLetters.js";
 import { createInvites, mountInvites } from "./clinicInvites.js";
 import { cloudflareSender } from "./auth/emailAccess.js";
@@ -235,34 +243,37 @@ import { byMilestonePriority, byObjective, storeRanks, worldRanks } from "./inbo
 import { createAfterCall } from "./voice/afterCall.js";
 import { createWholeCall } from "./voice/wholeCall.js";
 import { callAudioDir, callAudioFile, createCallAudio } from "./voice/callAudio.js";
-import { CALL_TRANSCRIPT_HEAD, createVoice, GREETING_LEAD, VoiceError, keyOrWait, INBOX_TOOLS, OBJECTIVE_TOOLS, OPENING_LINE, PRESS_TOOL, VOICE_TOOLS, voiceInstructions, openAiMinter, openAiStoreFile, quickStatusText, type DeskPort, type Minter, type Voice } from "./voice/voice.js";
-import { mountCampaignVoice, mountCoachVoice, mountObjectiveVoice, mountOnboardingVoice, mountOwnCall, mountVoice, mountWorldDeskVoice } from "./voice/routes.js";
+import { CALL_TRANSCRIPT_HEAD, createVoice, GREETING_LEAD, VoiceError, keyOrWait, INBOX_TOOLS, OBJECTIVE_TOOLS, OPENING_LINE, PRESS_TOOL, VOICE_TOOLS, teamRoster, voiceInstructions, openAiMinter, openAiStoreFile, quickStatusText, type DeskPort, type Minter, type Voice } from "./voice/voice.js";
+import { asHomeWorldAt, mountCampaignVoice, mountCoachVoice, mountObjectiveVoice, mountOwnCall, mountVoice, mountWorldDeskVoice } from "./voice/routes.js";
 import { isDesk, SWITCH_TOOL, switchAnswer, switchRule } from "./voice/switchTo.js";
+import { CHANGE_TOOLS, changeRule, createLineHolders, createObjectiveChanges, isChangeTool, scriptRunner } from "./voice/objectiveChange.js";
 import { boardManager, callVoices, faceUrl, facePath, managerByName, managerOfObjective, readManagers, readManagerVoice, readPlainVoice, teamLine, voiceLabel, voiceOf, voiceRule } from "./voice/managers.js";
-import { asksOf, campaignGreeting, levelKnows, levelName, objectiveCallInstructions, objectiveNoteText, partnerRule, spineState, type LevelCard } from "./voice/levelCall.js";
+import { asksOf, campaignGreeting, levelFullName, levelKnows, levelName, objectiveCallInstructions, objectiveNoteText, partnerRule, spineState, type LevelCard } from "./voice/levelCall.js";
 import { boardOpening, campaignOpening, objectiveOpening, objectiveRule, PREPARED_RULE } from "./voice/prepared.js";
 import { elevenlabsTranscriber, localTranscriber, mountTranscription, pickedTranscriber } from "./voice/transcription.js";
-import { agentBody, elevenCalls, elevenTranscript, type ElevenCalls } from "./voice/elevenAgent.js";
+import { elevenCalls, elevenTranscript, ELEVEN_AGENT_NAME, OBJECTIVE_AGENT_NAME, type ElevenCalls } from "./voice/elevenAgent.js";
+import { deskChapters, objectiveChapters } from "./voice/callChapters.js";
 import { RECALL_HOURS } from "./voice/recall.js";
 import { earlierAsks, earlierAsksBlock } from "./voice/earlierAsks.js";
-import { ONBOARDING_CALL_MIN, ONBOARDING_PAGE, ONBOARDING_TOOLS, onboardingGreeting, onboardingInstructions, onboardingKnows, onboardingObjectiveIn, onboardingRoster, onboardingVault, onboardingVaultIn, vaultLeft } from "./voice/onboarding.js";
+import { ONBOARDING_CALL_MIN, ONBOARDING_TOOLS, onboardingInstructions, onboardingKnows, onboardingObjectiveIn, onboardingRoster, onboardingVault, onboardingVaultIn, vaultLeft } from "./voice/onboarding.js";
 import { mountReplyVoice } from "./voice/speak.js";
 import { mountListenPage, mountReplyNote } from "./voice/replyNote.js";
-import { BRIEFING_AGENT_NAME, BRIEFING_GREETING, BRIEFING_MIN_S, BRIEFING_PAGE, BRIEFING_TOOLS, briefingInstructions, briefingKnows, briefingNoteText, briefingSince, briefingWalkRule, reviewCards, snapshotOf, type ReviewSnapshot } from "./voice/briefing.js";
-import { marketingAgentName, marketingBrief, MARKETING_GREETING, MARKETING_PAGE, MARKETING_TOOLS, marketingInstructions, marketingKnows, marketingNoteText, marketingRelayIn } from "./voice/marketing.js";
-import { strategyAgentName, strategyBrief, STRATEGY_GREETING, STRATEGY_PAGE, STRATEGY_TOOLS, strategyInstructions, strategyKnows, strategyNoteText, teamProduct } from "./voice/teamStrategy.js";
-import { COACH_AGENT_NAME, COACH_GREETING, COACH_PAGE, COACH_TOOLS, TEAM_DESK_PARTNER, coachInstructions, coachKnows, relayIn, teamRelayText } from "./voice/coach.js";
+import { BRIEFING_GREETING, BRIEFING_MIN_S, BRIEFING_PAGE, BRIEFING_TOOLS, briefingInstructions, briefingKnows, briefingNoteText, briefingSince, briefingWalkRule, reviewCards, snapshotOf, type ReviewSnapshot } from "./voice/briefing.js";
+import { marketingBrief, MARKETING_GREETING, MARKETING_PAGE, MARKETING_TOOLS, marketingInstructions, marketingKnows, marketingNoteText, marketingRelayIn } from "./voice/marketing.js";
+import { strategyBrief, STRATEGY_GREETING, STRATEGY_PAGE, STRATEGY_TOOLS, strategyInstructions, strategyKnows, strategyNoteText, teamProduct } from "./voice/teamStrategy.js";
+import { COACH_GREETING, COACH_PAGE, COACH_TOOLS, TEAM_DESK_MANAGER, coachInstructions, coachKnows, relayIn, teamRelayText } from "./voice/coach.js";
 import { anthropicSpillJudge, createVoiceSpill, openAiSpillJudge, type SpillAcross, type SpillJudge, type VoiceSpill } from "./voice/spill.js";
 import { anthropicCrossJudge, createDeskCross, openAiCrossJudge, parsePairs, productWork, type CrossJudge, type DeskCross } from "./voice/cross.js";
 import { anthropicTouchConfirm, anthropicTouchJudge, createNoteTouch, isTyped, openAiTouchConfirm, openAiTouchJudge, TOUCH_GRACE_MS, type NoteTouch, type TouchCard, type TouchConfirm, type TouchJudge } from "./voice/touch.js";
 import { addMarks } from "./review/noteMarks.js";
-import { createVoiceNotes, DELIVER_WINDOW_MS, geminiTranscriber, mountVoiceNotesRec, voiceSendHealth, type Transcriber, type VoiceNote, type VoiceNotes } from "./voice/notes.js";
+import { createVoiceNotes, DELIVER_WINDOW_MS, geminiTranscriber, mountVoiceNotesRec, tellLostNotes, voiceSendHealth, type Transcriber, type VoiceNote, type VoiceNotes } from "./voice/notes.js";
 import { writeUndeliveredNote } from "./voice/undeliveredNote.js";
 import { campaignQuickStatus, milestoneInstructions, milestoneTools } from "./voice/milestoneCall.js";
 import { createChatUnread } from "./desk/unread.js";
 import { DeskError, TEAM_KEY, type DeskMessage } from "./desk/session.js";
 import { mountCounts } from "./counts.js";
-import { deskInboxSection, mountDeskInbox, readInbox, urgentOpenNotes } from "./desk/inbox.js";
+import { deskInboxSection, hisUrgentNotes, mountDeskInbox, parseNote, readInbox, urgentOpenNotes } from "./desk/inbox.js";
+import { createUrgentAskWatch, topicOf } from "./desk/urgentAsk.js";
 import { deskNoteLines, serverWheelReader, wheelFaults } from "./cycle/wakeNews.js";
 import { createNoteCross, type NoteCross } from "./desk/noteCross.js";
 import { citeOf, handImprovement, improvementsOutSection, improvementsTakenSection, resolveImprovementTarget, type WorldRow } from "./inbox/improvement.js";
@@ -273,7 +284,7 @@ import { worldClaims } from "./tenancy/repoScope.js";
 import { configureRepoScope, milestoneRepoRefusal } from "./tenancy/repoScope.js";
 import { createSpineReads } from "./spineReads.js";
 import { createMilestoneInfoMemo } from "./milestoneList.js";
-import { treeOff, type TreeOff } from "./adapters/treeOff.js";
+import { runOffOrHere, treeOff, type TreeOff } from "./adapters/treeOff.js";
 import { createReadModelHost, type ReadModelHost } from "./readModel/host.js";
 import { driftLine, type DriftResult } from "./readModel/drift.js";
 import type { AnswerJobs } from "./inbox/answerJobs.js";
@@ -282,6 +293,7 @@ import { sameRepo } from "./adapters/repoNames.js";
 import { homeRepo, homeWorld, type HostId, identity as consoleIdentity, keyFile, mainHost, memoryName, ownerName, ownerPattern, platformWorld, sites as siteConfig, socialProduct, socialWorld, workerHost } from "./identity.js";
 import { identityIndex, originFile } from "./identityPage.js";
 import { chatCopyMessages, createRequestRows, hisMessages, requestsIn } from "./desk/requests.js";
+import { passesPartsOf } from "./desk/unplaced.js";
 import { saidInAny, saidRequest, saidWords } from "./desk/said.js";
 
 /** an API request slower than this is logged (the bar Blocked on you is held to). */
@@ -437,6 +449,8 @@ export function createApp(
     checkoutSync?: { everyMs?: number; afterMs?: number; /** self-healing pull of a checkout left behind (default on) */ heal?: false };
     /** the worker server's home volume free space (`df` over the worker server ssh); no probe = off. */
     hostDisk?: { everyMs?: number; probe?: () => Promise<string>; minFreePct?: number };
+    /** every `everyMs` the start a wake makes, tried dry on the worker host; 2 fails in a row alarm (0 = off). */
+    runStart?: { everyMs?: number };
     /** the worker server's CPU, load and memory for the Hosts page's caps (sshHostLoad). */
     hostLoad?: { probe?: () => Promise<string> };
     /** job servers' records from box/provision.py (status lines, alerts, spend) in `dir`; no dir = off. */
@@ -594,7 +608,7 @@ export function createApp(
     /** Call the desk: the OpenAI client-key minter and the clock (tests fake both). */
     /** the demo clinic's invite mails (clinicInvites.ts; tests fake it). */
     clinicInviteMail?: import("./auth/emailAccess.js").MailSender;
-    voice?: { mint?: Minter; /** the ElevenLabs Agents door (tests fake it; off in tests unless given). */ eleven?: ElevenCalls; /** the objectives coach's door (tests). */ coachEleven?: ElevenCalls; /** the briefing call's door (tests). */ briefingEleven?: ElevenCalls; /** the senior marketing call's door (tests). */ marketingEleven?: ElevenCalls; /** the team product's strategy call's door (tests). */ strategyEleven?: ElevenCalls; /** a new workspace's onboarding call's door (tests). */ onboardingEleven?: ElevenCalls; /** the clinic receptionist's door per clinic (tests). */ clinicEleven?: (c: import("./clinicDemo.js").Clinic) => ElevenCalls; /** the Catalan intake line's door (tests). */ clinicIntakeEleven?: ElevenCalls; now?: () => number; /** how often ended calls are checked (0 = only by tests' tick). */ afterCallTickMs?: number; /** how often accepted voice notes not yet posted are finished again (0 = off; tests). */ resumeNotesMs?: number; /** rework: voice notes' transcriber and audio folder (tests). */ transcribe?: Transcriber; notesDir?: string; /** 28 Nov: where call recordings are kept (tests). */ callAudioDir?: string; /** voice feedback's structurer (tests). */ structure?: Structurer; /** the reply voice (tests). */ speak?: Parameters<typeof mountReplyVoice>[1] };
+    voice?: { mint?: Minter; /** the ElevenLabs Agents door (tests fake it; off in tests unless given). */ eleven?: ElevenCalls; /** the objectives coach's door (tests). */ coachEleven?: ElevenCalls; /** the briefing call's door (tests). */ briefingEleven?: ElevenCalls; /** the senior marketing call's door (tests). */ marketingEleven?: ElevenCalls; /** the team product's strategy call's door (tests). */ strategyEleven?: ElevenCalls; /** the clinic receptionist's door per clinic (tests). */ clinicEleven?: (c: import("./clinicDemo.js").Clinic) => ElevenCalls; /** the Catalan intake line's door (tests). */ clinicIntakeEleven?: ElevenCalls; now?: () => number; /** how often ended calls are checked (0 = only by tests' tick). */ afterCallTickMs?: number; /** how often accepted voice notes not yet posted are finished again (0 = off; tests). */ resumeNotesMs?: number; /** rework: voice notes' transcriber and audio folder (tests). */ transcribe?: Transcriber; notesDir?: string; /** 28 Nov: where call recordings are kept (tests). */ callAudioDir?: string; /** voice feedback's structurer (tests). */ structure?: Structurer; /** the reply voice (tests). */ speak?: Parameters<typeof mountReplyVoice>[1]; /** the objectives writer a call runs on his yes (tests). */ changes?: import("./voice/objectiveChange.js").ChangeRunner };
     /** where chat attachments are kept (tests). */
     chatAttachmentsDir?: string;
     /**
@@ -809,6 +823,7 @@ export function createApp(
   let ownerObjectivesInput: (() => Promise<ObjectivesInput>) | undefined;
   // set below, once the WhatsApp alert path exists.
   let hostDisk: DiskWatch | undefined;
+  let runStart: RunStartWatch | undefined;
   // what an outside probe last said about the console's answer times (POST /health/answer-speed; off until one reports).
   let answerSpeed: { state: "off" | "ok" | "slow"; at?: string; since?: string; worstMs?: number; page?: string } = { state: "off" };
   let t3Tokens: TokenWatch | undefined;
@@ -839,7 +854,7 @@ export function createApp(
       : !beat
         ? { state: "pending" as const, how: indexer.how }
         : { state: beat.ageMs < 60_000 ? ("ok" as const) : ("stale" as const), how: indexer.how, at: beat.at, pid: beat.pid, startedAt: beat.startedAt, repos: beat.repos, runs: beat.runs, seeded: beat.seeded, book: beat.book ?? null, scans: beat.scans ?? null, saved: beat.saved ?? null };
-    return c.json({ ok: true, inboxWarm: inboxWarmHealth(), worldWakeGate: hooks.worldWakeGateState().on ? "on" : "off", drift, indexer: indexerHealth, checkoutSync: checkoutSync?.health() ?? { state: "off" }, presses: pressHealth, filing: { busy: treeAddsBusy() }, pressTest: pressTest?.health() ?? { state: "off" }, vps3Disk: hostDisk?.health() ?? { state: "off" }, answerSpeed, t3Tokens: t3Tokens?.health() ?? { state: "off" }, jobServers: jobServers?.health() ?? { state: "off" }, voiceSend: voiceSendHealth(db), box: process.env.CONSOLE_BOX === "1" ? { state: "on", team: process.env.CONSOLE_TENANT } : { state: "off" }, keys: secretSourceHealth(), spawnHost: spawnHostStats(), treeWorker: { state: treeWorker.available() ? "on" : "off", ...treeWorker.stats() }, plugs: plugsMounted }); // one-team mode; plugs
+    return c.json({ ok: true, inboxWarm: inboxWarmHealth(), worldWakeGate: hooks.worldWakeGateState().on ? "on" : "off", drift, indexer: indexerHealth, checkoutSync: checkoutSync?.health() ?? { state: "off" }, presses: pressHealth, filing: { busy: treeAddsBusy() }, pressTest: pressTest?.health() ?? { state: "off" }, vps3Disk: hostDisk?.health() ?? { state: "off" }, runStart: runStart?.health() ?? { state: "off" }, answerSpeed, t3Tokens: t3Tokens?.health() ?? { state: "off" }, jobServers: jobServers?.health() ?? { state: "off" }, voiceSend: voiceSendHealth(db, Date.now(), store.tenant ?? DEFAULT_TENANT), box: process.env.CONSOLE_BOX === "1" ? { state: "on", team: process.env.CONSOLE_TENANT } : { state: "off" }, keys: secretSourceHealth(), spawnHost: spawnHostStats(), treeWorker: { state: treeWorker.available() ? "on" : "off", ...treeWorker.stats() }, plugs: plugsMounted }); // one-team mode; plugs
   });
   // the last drift check in full (which views differ, where, stored vs rebuilt).
   api.get("/read-model/drift", (c) => c.json({ last: readModel?.drift() ?? null }));
@@ -1245,6 +1260,20 @@ export function createApp(
     const o = queueLookupMemo.lookup?.({ ...(repo ? { repo } : {}), row: row.ticket, ref: row.ticket, ...(row.title ? { title: row.title } : {}) })?.objective;
     return o ? { n: o.n, name: o.name } : undefined;
   };
+  /** every repo of every world with its home milestone, picked as deskInboxOf does (root spine, else the first). */
+  const deskHomes = (): Array<[string, Milestone]> => {
+    const worlds = new Set(store.listMilestones().map((m) => store.worldOfMilestone?.(m.id) ?? DEFAULT_TENANT));
+    const out: Array<[string, Milestone]> = [];
+    for (const w of worlds) {
+      const homes = new Map<string, Milestone>();
+      for (const m of orphanMilestones(w)) {
+        const dir = resolveRepo(read.reposRoot, m.repo)?.path;
+        if (dir && (!homes.has(dir) || (/(^|\/)root\.md$/i.test(m.path ?? "") && !/(^|\/)root\.md$/i.test(homes.get(dir)!.path ?? "")))) homes.set(dir, m);
+      }
+      out.push(...homes.entries());
+    }
+    return out;
+  };
   const cycle = createCycle(db, store, {
     effortFor: pursuitEffort,
     priorityFor: (m) => [priority?.promptLines() ?? "", pursuitPriority(m)].filter(Boolean).join("\n"),
@@ -1273,6 +1302,7 @@ export function createApp(
         },
     // The last probe result only (the Services page probes): a wake never waits on a service.
     teamServices: async (p, runId) => services?.wakeSection(p.id, runId),
+    urgentAnswer: (p, runId) => services?.urgentAnswer?.(p, runId),
     // Publisher / Responder cadence and timed wakes run a model only when the ledger or inbox shows work.
     wakeGate: socialArea?.wakeGate({
       repoDir: (m) => resolveRepo(read.reposRoot, m.repo)?.path,
@@ -1322,20 +1352,7 @@ export function createApp(
       return (await Promise.all([...worlds].map((w) => orphansOf(orphanMilestones(w))))).flat();
     },
     // every world's open urgent desk notes, for the sweep that wakes its home Delivery Manager at once
-    urgentNotesDue: async () => {
-      // every repo of every world, its home milestone picked as deskInboxOf does (root spine, else the first)
-      const worlds = new Set(store.listMilestones().map((m) => store.worldOfMilestone?.(m.id) ?? DEFAULT_TENANT));
-      const out: Array<{ milestoneId: string; file: string; at: string }> = [];
-      for (const w of worlds) {
-        const homes = new Map<string, Milestone>();
-        for (const m of orphanMilestones(w)) {
-          const dir = resolveRepo(read.reposRoot, m.repo)?.path;
-          if (dir && (!homes.has(dir) || (/(^|\/)root\.md$/i.test(m.path ?? "") && !/(^|\/)root\.md$/i.test(homes.get(dir)!.path ?? "")))) homes.set(dir, m);
-        }
-        for (const [dir, h] of homes) out.push(...urgentOpenNotes(dir).map((n) => ({ milestoneId: h.id, file: n.file, at: n.at })));
-      }
-      return out;
-    },
+    urgentNotesDue: async () => deskHomes().flatMap(([dir, h]) => urgentOpenNotes(dir).map((n) => ({ milestoneId: h.id, file: n.file, at: n.at }))),
     launchDrafts: launchDraftsOf, // launch board reds with no owner row
     objectives: async (m) => (objectivesOf ? objectivesOf(m) : { idle: [] }), // its objectives below green; an idle one is news
     totemMap: async (m) => totemMapFor(m),
@@ -1536,9 +1553,13 @@ export function createApp(
     for (const m of mine) if ((await treePaths(m).catch(() => new Set<string>())).has(rel)) return m.id;
     return undefined;
   };
+  // the desk's unplaced check (desk/unplaced.ts) pulls the checkouts the request index reads before it tells the desk (the desk pushes from its own clones)
+  const deskPuller = createRepoPuller({ git: (dir, args) => gitOut(120_000)(dir, args).then(() => undefined), onPulled: pulledSpines });
   const desk = createDesk({
     db,
     store,
+    partsOf: passesPartsOf({ reposRoot: () => read.reposRoot, homeRepo: homeRepo(), teamRepo: process.env.CONSOLE_TEAM_REPO || "team" }),
+    freshen: () => Promise.all([homeRepo(), "team"].map((n) => resolveRepo(read.reposRoot, n)?.path).filter((x): x is string => !!x).map((dir) => deskPuller.pull(dir))),
     // the desk persona made on first need gets its file too (the record is set up just below; called later)
     personaCreated: (p, world) => void personaRecord.write(world, p, `add ${p.name}`).catch((e) => console.warn(`personas: desk persona ${p.name} not written: ${(e as Error).message}`)),
     t3: cycleOpts.enabled ? cycleOpts.t3 : undefined,
@@ -2182,25 +2203,22 @@ export function createApp(
     return c.json({ ...body, pursuits: body.pursuits.filter((p) => inOwnWorld(product, cw, p)) });
   });
   // goal sets: every pursuit a scorecard, its epics scorecards inside it, each with its queue and the codes its inbox matches.
-  const scorecardSpine = createSpineFileReader((name) => resolveRepo(read.reposRoot, name)?.path);
-  // one file per goal set: docs/scorecards/<pursuit id>.json in the home repo (its Objective and declared rows).
-  const scorecardFile = (id: string) => {
-    const home = pursuits.homeDir();
-    if (!home || !/^[\w-]{1,80}$/.test(id)) return undefined;
-    try {
-      return fs.readFileSync(path.join(home, SCORECARD_DIR, `${id}.json`), "utf8");
-    } catch {
-      return undefined;
-    }
-  };
-  const scorecardWork = createWorkFinder((name) => resolveRepo(read.reposRoot, name)?.path, scorecardSpine);
+  // built on the tree worker (scorecardsOff.ts: the spines, the scorecard files docs/scorecards/<pursuit id>.json
+  // in the home repo, and the rows its key results name are read there), inline when there is none; the files it read
+  // come back for the kept scorecards' change check below.
+  let scorecardFiles: string[] = [];
   // rows turned green today and this week: a small file beside the console's database (launch-board.json's folder).
   const greenHistory = createGreenHistory(process.env.CONSOLE_GOAL_SETS_HISTORY || (opts.launchBoard?.cacheFile ? path.join(path.dirname(opts.launchBoard.cacheFile), "goal-sets-history.json") : undefined));
   // one build shared by every reader for 20 s (the kept answer below, the idle marks, the objectives block, key results):
   // each was its own full build, about 0.25 s of CPU on a quiet host, seconds on a busy one.
   const scorecardsBuilt = answerCache<ScorecardsBody>({ ttlMs: 20_000 });
   const scorecardsNow = () =>
-    scorecardsBuilt.get("home", async () => applyLiveKeyResults(buildScorecards(withMilestones(await pursuits.get(), store, pursuitEffort), scorecardSpine, { file: scorecardFile, work: scorecardWork, homeRepo: homeRepo() })));
+    scorecardsBuilt.get("home", async () => {
+      const job: ScorecardsJob = { body: withMilestones(await pursuits.get(), store, pursuitEffort), reposRoot: read.reposRoot, homeDir: pursuits.homeDir() ?? undefined, homeRepo: homeRepo() };
+      const done = await runOffOrHere<ScorecardsDone>("scorecards", job);
+      scorecardFiles = done.files;
+      return applyLiveKeyResults(done.body);
+    });
   // objectives below green, idle or not: the idle pill, and the Delivery Manager's regular wake reads its milestone's.
   const idleWatch = createIdleWatch({
     scorecards: scorecardsNow,
@@ -2243,7 +2261,7 @@ export function createApp(
       } catch {
         /* no scorecards folder */
       }
-      return [inHome("docs/pursuits.json"), ...cards, scorecardSpine.signature()].join("|");
+      return [inHome("docs/pursuits.json"), ...cards, spineSignature(scorecardFiles)].join("|");
     },
     log: (m) => console.warn(m),
   });
@@ -2270,6 +2288,13 @@ export function createApp(
     const w = connectedWorld();
     const v = readWhereWeAre(w ? worldRepoDir(read.reposRoot, db, w)(w) : pursuits.homeDir(), c.req.param("id"));
     return v ? c.json(v) : c.json({ error: { code: "not_found" } }, 404);
+  });
+  // how many products run on 80% or more of the shared engine, each with its kernel parts and what it runs
+  // outside; computed from the code by scripts/engine_checks.py into the home checkout's docs/engine/share.json.
+  api.get("/engine/share", (c) => {
+    // the owner's own products: the route scope keeps it to the home world and the owner's own worlds, never a customer's
+    const v = readEngineShare(pursuits.homeDir());
+    return v ? c.json(v) : c.json({ error: { code: "not_found", message: "no engine share reading yet" } }, 404);
   });
   // an EpicTeam objective's Blueprint chapter: its hard truths and basic blueprint, docs/scorecards/blueprints/<id>.md.
   api.get("/pursuits/:id/blueprint", (c) => {
@@ -2370,8 +2395,20 @@ export function createApp(
   api.get("/objectives", async (c) => c.text(((await ownerObjectivesNow!().catch(() => undefined))?.block || "No objectives read.") + "\n"));
   // each objective's key results as the page shows them (its file's, a ticked Done-means box green), for the
   // WhatsApp line when one turns green or red. A TEST objective (its id or its repo says test) is marked TEST.
-  keyResultsNow = async () =>
-    (await scorecardsNow()).nodes.flatMap((n) =>
+  // the event behind a change: the newest outcome in the last 3 days of a row working on the key result and about it
+  // (outcomes.ts eventOfKeyResult), so its card names the row that shipped instead of what the check reads.
+  const eventOf = (k: { label: string; work?: { code: string }[] }, all: { row?: string; kind: string; text: string; at: string }[]) => {
+    const e = eventOfKeyResult(k, all, new Date(Date.now() - 3 * 24 * 3600_000).toISOString());
+    return e ? { event: e } : undefined;
+  };
+  keyResultsNow = async () => {
+    let logged: { row?: string; kind: string; text: string; at: string }[] = [];
+    try {
+      logged = outcomes.all();
+    } catch {
+      /* no outcomes: the card falls back to the check's reading */
+    }
+    return (await scorecardsNow()).nodes.flatMap((n) =>
       (n.keyResults ?? []).map((k) => ({
         key: `${n.id}|${k.label}`,
         objective: n.headline ?? n.objective ?? n.name,
@@ -2380,9 +2417,15 @@ export function createApp(
         ...(k.value ? { value: k.value } : {}),
         ...(k.note ? { note: k.note } : {}),
         ...(k.doneMeans ? { doneMeans: k.doneMeans } : {}),
+        // the card shows the key result as set (its target) and what happened (its evidence in words)
+        ...(k.target ? { target: String(k.target) } : {}),
+        ...(k.evidence?.what ? { evidence: String(k.evidence.what) } : {}),
+        ...(k.measuredAt ? { measuredAt: k.measuredAt } : {}),
+        ...eventOf(k, logged),
         ...(isTestItem({ repo: n.spineRef?.repo ?? n.repo, code: n.id }) ? { test: true } : {}),
       })),
     );
+  };
   // his order and his park switch, one commit each in the code repo (the file is the record, root L-45).
   // his objectives and scorecards live in the workspace data repo: when a pull moves it, the next read shows the change.
   objectivesPulled = (dir) => {
@@ -2395,6 +2438,8 @@ export function createApp(
     void keptScorecards.refresh();
     return true;
   };
+  // his owner login on the social site switches an objective's briefing and leaves his special asks as the home world.
+  asHomeWorldAt(api, ["/pursuits/:id/briefing", "/briefing/answer", "/briefing/asks"], (w, email) => isHomeDataWorld(db, w) || isOwnerLoginEmail(email));
   mountPursuitWrites(api, { writer: spine, repo: () => pursuits.homeDir(), who: () => ownerName(), wrote: (dir) => (pursuits.clear(), dropSpines(dir), scorecardsBuilt.clear(), void keptScorecards.refresh()) });
   // the team's own inbox cards (a digest per scorecard a day, strategic ideas, goal conversations), docs/inbox/cards.json.
   // a card world's (the social world's) idea cards live in one of its own repos; the world is already a card world's
@@ -2537,7 +2582,9 @@ export function createApp(
         views = hisViewsFor({ repo, title }, JSON.parse(fs.readFileSync(`${home}/docs/his-views.json`, "utf8")).views ?? []);
       } catch { views = []; }
     }
-    return c.text(workerBriefRules(line || undefined, views, owned?.chapters || undefined).map((r) => `"${r}"`).join("\n") + "\n");
+    // the first rule stamped with when it was read (objectives.ts stampedRule)
+    const rules = workerBriefRules(line || undefined, views, owned?.chapters || undefined).map((r, i) => (i === 0 ? stampedRule(r) : r));
+    return c.text(rules.map((r) => `"${r}"`).join("\n") + "\n");
   });
   // the row's "Context to read first" (docs/context/<row>.md in its repo), the section every worker brief opens with.
   // It ends with the key result the row hangs under (or that it hangs under none and how to place it).
@@ -3108,6 +3155,23 @@ export function createApp(
     if (opts.hostDisk.everyMs) hostDisk.start(opts.hostDisk.everyMs);
   }
   hostsArea?.mountDisk(api, () => hostDisk);
+  // can a run start? The start a wake makes, tried dry every 5 min (the worker host's T3 and `coding start
+  // --dry-run`); two fails in a row send one alarm on the failed-wakes path (outside the daily cap), /api/health `runStart`.
+  // Once every start failed for hours on a stale start marker while every server check was green.
+  const startCheck = cycleOpts.worker?.startCheck?.bind(cycleOpts.worker);
+  if (startCheck && opts.runStart?.everyMs) {
+    runStart = createRunStartWatch({
+      check: startCheck,
+      link: `${teamLink()}/api/health`,
+      alert: async (text) => {
+        if (!opts.readModel?.drift?.alert) return false;
+        const sent = await whatsapp.alert(FAILED_WAKES_ALERT_KIND, text);
+        console.warn(`run start alarm: ${JSON.stringify(sent)}`);
+        return !!(sent as { ok?: boolean } | undefined)?.ok;
+      },
+    });
+    runStart.start(opts.runStart.everyMs);
+  }
   // the 30-day T3 MCP tokens (the main server's expired unseen on 2026-11-12 and stalled every wake on it with a
   // 401): warn 5 days before, and a 401 from T3 is an alert line at once (log, /api/health `t3Tokens`, one WhatsApp per episode).
   if (opts.t3Tokens) {
@@ -3396,6 +3460,32 @@ export function createApp(
     const fresh = readObjectiveCards();
     return lastObjectiveCards.length ? lastObjectiveCards : fresh;
   };
+  // the marketing call reads every live objective, the social app's board too (its marketing ones are not on his
+  // console board): read fresh, the call is rare.
+  const everyObjectiveCard = async (): Promise<ObjectiveCard[]> => {
+    const body = await ownerObjectivesInput?.().catch(() => undefined);
+    if (!body) return voiceObjectiveCards();
+    const home = pursuits.homeDir();
+    return objectiveCards(body, home ? readHisWords(path.dirname(home), path.basename(home)) : undefined, "all");
+  };
+  // the Team desk manager's brief: every objective in his order, his top five, and each objective's chapters, filled or
+  // empty (his call_f096e9a9: "Chapters aren't on my board"). Its own chapters' content is read where each tab reads it.
+  const deskKnows = async () => {
+    const cards = await voiceObjectiveCards();
+    const home = pursuits.homeDir();
+    const chapters = deskChapters(home, cards, (o, chapter) => {
+      try {
+        if (chapter === "Key results") return ((n) => (n ? `${n} key results` : undefined))(cards.find((c) => c.id === o.id)?.keyResults.length ?? 0);
+        if (chapter === "Plan") return /No plan written yet/.test(planSection(home, o.id, o.name)) ? undefined : "written";
+        if (chapter === "Context") return readWhereWeAre(home, o.id)?.answer ? "written" : undefined;
+        if (chapter === "Blueprint") return home && fs.existsSync(path.join(home, "docs", "scorecards", "blueprints", `${o.id}.md`)) ? "written" : undefined;
+      } catch {
+        return undefined;
+      }
+      return undefined;
+    });
+    return coachKnows(cards, chapters);
+  };
   // a Call at each level, briefed with that level's context (voice/levelCall.ts): key results with today's
   // numbers, the plan, where we are, his newest words in force and what waits on him. A part that cannot be read is left out.
   const levelWhere = (id: string) => {
@@ -3404,7 +3494,7 @@ export function createApp(
   };
   const levelPlan = (id: string, name: string) => {
     try {
-      return planSection(pursuits.homeDir(), id, name).replace(/^## The plan: .*$/m, `## The plan: ${name}`).replace(/No plan written yet:.*$/m, "No plan written yet.");
+      return planSection(pursuits.homeDir(), id, name, Infinity).replace(/^## The plan: .*$/m, `## The plan: ${name}`).replace(/No plan written yet:.*$/m, "No plan written yet.");
     } catch {
       return "";
     }
@@ -3419,6 +3509,7 @@ export function createApp(
   // another partner onto the same call (voice/switchTo.ts): the objective he names comes on with its whole
   // package and its manager's name goes on his screen; "desk" brings the call's own partner back. Never a hang-up.
   const switchedTo = new Map<string, string>();
+  const lineHolders = createLineHolders();
   // each switch_to call knows the team by name (docs/personas/managers.json)
   const managersLine = (homeIsBoard: boolean) =>
     teamLine(readManagers(pursuits.homeDir()), (id) => pursuits.doc()?.pursuits.find((p) => p.id === id)?.name, homeIsBoard);
@@ -3430,35 +3521,41 @@ export function createApp(
     const named = managerByName(people, String(args.to ?? ""));
     const to = named ? (named.role === "board" ? "desk" : (named.objective ?? String(args.to ?? ""))) : String(args.to ?? "");
     // "Me puedes pasar con el Team Desk" (his call_f00697ec with Sophia, refused): from any call, the desk or the board
-    // manager by name brings the Team desk partner onto the same line, with the board's whole package.
-    const toPartner = home !== TEAM_DESK_PARTNER && (named?.role === "board" || (!named && isDesk(to) && !/^back$/i.test(to.trim())));
+    // manager by name brings the Team desk manager onto the same line, with the board's whole package.
+    const toPartner = home !== TEAM_DESK_MANAGER && (named?.role === "board" || (!named && isDesk(to) && !/^back$/i.test(to.trim())));
     const r0 = await switchAnswer(toPartner ? "desk" : to, {
-      home: toPartner ? TEAM_DESK_PARTNER : home,
-      ...(toPartner ? { deskPack: async () => coachKnows(await voiceObjectiveCards()) } : {}),
+      home: toPartner ? TEAM_DESK_MANAGER : home,
+      ...(toPartner ? { deskPack: deskKnows } : {}),
       cards: levelCards,
       pack: async (card) => {
         const c = card as LevelCard;
         return levelOf("objective", c.name, [c], { plan: levelPlan(c.id, c.name) });
       },
       ...(deskPack && !toPartner ? { deskPack } : {}),
-      objectiveName: levelName,
+      objectiveName: levelFullName,
     });
     // who is on the line now, by name and face (the owner: "you see that face, and you see that name")
     const cards = r0.objective ? await levelCards().catch(() => [] as LevelCard[]) : [];
     const objectiveId = r0.objective ? cards.find((c) => c.name === r0.objective)?.id : undefined;
-    const who = r0.name === home || r0.name === TEAM_DESK_PARTNER ? boardManager(people) : r0.objective ? managerOfObjective(people, objectiveId) : undefined;
+    const who = r0.name === home || r0.name === TEAM_DESK_MANAGER ? boardManager(people) : r0.objective ? managerOfObjective(people, objectiveId) : undefined;
     // the voice of who is on the line now: the named manager's, else the plain manager's for an objective with no person
     const voices = callVoicesNow();
     const voice = r0.name ? (who ? voices.find((v) => v.label === voiceLabel(who.name)) : r0.objective ? voices.find((v) => v.label === "Manager") : undefined) : undefined;
     const said = voiceRule(voice);
     const r1 = who
-      ? { ...r0, person: who.name, ...(faceUrl(who) ? { face: faceUrl(who) } : {}), result: `Your own name on this call is ${who.name} (${who.role === "board" ? `the ${TEAM_DESK_PARTNER}, over all his objectives` : `the manager of ${r0.objective}`}): say your name and role first, in the call's language ("Soy ${who.name}, …" on a Spanish call), and give them if he asks who he is talking to.\n\n${r0.result}` }
+      ? { ...r0, person: who.name, ...(faceUrl(who) ? { face: faceUrl(who) } : {}), result: `Your own name on this call is ${who.name} (${who.role === "board" ? `the ${TEAM_DESK_MANAGER}, over all his objectives` : `the manager of ${r0.objective}`}): say your name and role first, in the call's language ("Soy ${who.name}, …" on a Spanish call), and give them if he asks who he is talking to.\n\n${r0.result}` }
       : r0;
     const r = said ? { ...r1, result: `${said}\n\n${r1.result}` } : r1;
     if (r.objective) switchedTo.set(callId, r.objective);
     else if (r.name === home) switchedTo.delete(callId);
+    // the change tools take the powers of who now holds the line (voice/objectiveChange.ts createLineHolders)
+    if (r.name === TEAM_DESK_MANAGER) lineHolders.set(callId, { by: TEAM_DESK_MANAGER });
+    else if (r.objective) lineHolders.set(callId, { scope: objectiveId ?? pursuits.doc()?.pursuits.find((p) => p.name === r.objective)?.id ?? r.objective, by: `Objective manager of ${r.objective}` });
+    else if (r.name === home) lineHolders.clear(callId);
     console.log(`[voice] ${callId} switch_to "${String(args.to ?? "").slice(0, 60)}": ${r.name || "not switched"}`);
-    return JSON.stringify(r);
+    // the change rule of who now holds the line goes with the switch, so the Team desk manager moves what the objective manager could not
+    const rule = r.name === TEAM_DESK_MANAGER ? changeRule() : r.objective ? changeRule({ objective: r.objective }) : "";
+    return JSON.stringify(rule ? { ...r, result: `${r.result}\n\n${rule}` } : r);
   };
   const noLookup = (): never => {
     throw new VoiceError(404, "unknown_tool", "no lookups on this call");
@@ -3506,17 +3603,23 @@ export function createApp(
   const voiceMint = opts.voice?.mint ?? openAiMinter(async () => process.env.OPENAI_API_KEY || (await sudoRead(openAiStoreFile())));
   // The owner asked for voice calls back on through ElevenLabs: calls go through ElevenLabs Agents on the grant.
   // One agent on the account, its id kept in voice_settings; CONSOLE_VOICE_ELEVEN=off goes back to OpenAI's realtime voice.
+  // the two live agents (vn_812a5e3d): the Team desk manager and the Objective manager, each knowing his objectives
+  const DESK_TAGS = [teamProduct().toLowerCase(), socialProduct().toLowerCase(), "team-desk-manager"];
+  const OBJECTIVE_TAGS = [teamProduct().toLowerCase(), socialProduct().toLowerCase(), "objective-manager"];
   const voiceEleven: ElevenCalls | undefined =
     opts.voice?.eleven ??
     (process.env.VITEST || process.env.CONSOLE_VOICE_ELEVEN === "off"
       ? undefined
       : elevenCalls({
+          name: ELEVEN_AGENT_NAME,
+          tags: DESK_TAGS,
           key: elevenKeyOrWait,
           prompt: voiceInstructions,
           firstMessage: () => OPENING_LINE,
-          // a handover to the Team desk partner switches to his voice on the same line
+          // a handover to the Team desk manager switches to his voice on the same line
           voices: callVoicesNow,
-          tools: () => [...VOICE_TOOLS, ...INBOX_TOOLS, PRESS_TOOL, ...OBJECTIVE_TOOLS, SWITCH_TOOL] as any,
+          // a new workspace's onboarding runs on this same agent, so it carries the onboarding's two tools too
+          tools: () => [...VOICE_TOOLS, ...INBOX_TOOLS, PRESS_TOOL, ...OBJECTIVE_TOOLS, SWITCH_TOOL, ...CHANGE_TOOLS, ...ONBOARDING_TOOLS] as any,
           known: {
             get: () => (db.prepare("SELECT value FROM voice_settings WHERE key = 'eleven_agent_id'").get() as { value: string } | undefined)?.value,
             set: (id) => void db.prepare("INSERT INTO voice_settings (key, value) VALUES ('eleven_agent_id', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(id),
@@ -3537,7 +3640,7 @@ export function createApp(
   };
   /**
    * "Me puedes pasar con el Team Desk" (his call_f00697ec, refused): every call of his own workspaces (the home world, and
-   * a world of his own on the internal plan, like his the social product) hands him to his Team desk partner on the same line.
+   * a world of his own on the internal plan, like his the social product) hands him to his Team desk manager on the same line.
    * A customer's world never: its calls know nothing of his objectives.
    */
   const ownersWorld = (w: string | undefined) => {
@@ -3549,12 +3652,25 @@ export function createApp(
     }
   };
   const handoverLine = () =>
-    `When he asks for the Team desk, his ${TEAM_DESK_PARTNER} or ${boardManager(readManagers(pursuits.homeDir()))?.name ?? "the board manager"}, or for another objective's manager by name, hand him over on this same call: say in one line who you pass him to, then call switch_to (to: "desk" for the ${TEAM_DESK_PARTNER}, or the manager's name). Never say you cannot pass the call.`;
+    `When he asks for the Team desk, his ${TEAM_DESK_MANAGER} or ${boardManager(readManagers(pursuits.homeDir()))?.name ?? "the board manager"}, or for another objective's manager by name, hand him over on this same call: say in one line who you pass him to, then call switch_to (to: "desk" for the ${TEAM_DESK_MANAGER}, or the manager's name). Never say you cannot pass the call.`;
+  // a call changes his objectives on his yes (voice/objectiveChange.ts): the objective manager its own, the
+  // Team desk manager any across objectives; written by scripts/objective_change.py, then his screens re-read them now.
+  const objectiveChanges = createObjectiveChanges({
+    run: opts.voice?.changes ?? scriptRunner(() => pursuits.homeDir()),
+    wrote: () => {
+      pursuits.clear();
+      scorecardsBuilt.clear();
+      objectivesMemo = undefined;
+      void keptScorecards.refresh();
+      void readObjectiveCards();
+      void readObjectives();
+    },
+  });
   const voice = createVoice({
-    // every call hands over to the Team desk partner on the same line
-    instructions: () => `${voiceInstructions()}\n${handoverLine()}`,
-    tools: () => [...VOICE_TOOLS, SWITCH_TOOL] as any,
-    lookup: async (callId, name, args) => (name === "switch_to" ? switchOn("Team desk line", callId, args) : noLookup()),
+    // every call hands over to the Team desk manager on the same line
+    instructions: () => `${voiceInstructions()}\n${handoverLine()}\n${changeRule()}`,
+    tools: () => [...VOICE_TOOLS, SWITCH_TOOL, ...CHANGE_TOOLS] as any,
+    lookup: async (callId, name, args) => (name === "switch_to" ? switchOn("Team desk line", callId, args) : isChangeTool(name) ? objectiveChanges.handle(callId, name, args, lineHolders.as(callId, { by: TEAM_DESK_MANAGER })) : noLookup()),
     // a Spanish call with no person speaks in the plain voice (28 Nov: "una voz así como de película"), never one woman's voice for all
     speakerVoice: (lang) => readPlainVoice(pursuits.homeDir(), lang),
     db,
@@ -3625,13 +3741,26 @@ export function createApp(
             : createVoice({
                 ...voiceBase,
                 scope: { world },
-                instructions: () => `${(socialArea?.worldDeskCall ?? MILESTONE_CALL).instructions(name())}${ownersWorld(world) ? `\n${handoverLine()}` : ""}`,
-                tools: () => [...(socialArea?.worldDeskCall ?? MILESTONE_CALL).tools(name()), ...(ownersWorld(world) ? [SWITCH_TOOL] : [])] as any,
+                // (the owner, 29 Nov: "I have the team desk manager, and I have the objective manager"): a new
+                // EpicTeam workspace's onboarding is a mode of its Team desk manager's call, never a third person to call. While
+                // the workspace is new (onboardingDue: no objective of its own yet, or its Bitwarden still to give), each call
+                // starts with the onboarding's instructions, roster, tools and context; after, the same call is its desk's.
+                instructions: () => (onboardingDue(world) ? deskOnboarding(world).instructions() : `${(socialArea?.worldDeskCall ?? MILESTONE_CALL).instructions(name())}${ownersWorld(world) ? `\n${handoverLine()}` : ""}`),
+                roster: () => (onboardingDue(world) ? onboardingRoster(teamProduct()) : teamRoster()),
+                tools: () => (onboardingDue(world) ? ONBOARDING_TOOLS : [...(socialArea?.worldDeskCall ?? MILESTONE_CALL).tools(name()), ...(ownersWorld(world) ? [SWITCH_TOOL] : [])]) as any,
                 ...(ownersWorld(world) ? { lookup: async (callId: string, n: string, args: Record<string, unknown>) => (n === "switch_to" ? switchOn(`${name()} desk line`, callId, args) : noLookup()) } : {}),
                 desk: { send: (t, page, crid) => worldDesks.send(world, t, page, crid), view: () => worldDesks.view(world) },
                 quickStatus: () => worldDeskStatus(world),
                 brief: () => briefing([treeBrief(worldTree(null, world), { who: "this world's", noun: "campaigns" })], "campaigns"),
-                context: () => worldCallKnows(world),
+                context: () => (onboardingDue(world) ? deskOnboarding(world).context() : worldCallKnows(world)),
+                // a new team's call: the owner's earlier call asks are not theirs
+                earlier: (w: string) => (onboardingDue(world) ? "" : earlierAsksOf(w)),
+                // the onboarding's write_objective and bitwarden_step (the page posts them to this call's relay route)
+                relay: (callId: string, args: Record<string, unknown>) => deskOnboarding(world).relay(callId, args),
+                // on for every new team while it is new (the platform's call); after, the workspace's own voice switch
+                worldOn: () => onboardingDue(world) || (db.prepare("SELECT value FROM voice_settings WHERE key = ?").get(`enabled:${world}`) as { value?: string } | undefined)?.value === "on",
+                // a team workspace's call runs up to the onboarding's hour ("10 minutes or as long as they like")
+                ...(teamWorkspace(world) ? { callMaxMin: ONBOARDING_CALL_MIN } : {}),
               })),
       );
     }
@@ -3775,9 +3904,9 @@ export function createApp(
     (process.env.VITEST || process.env.CONSOLE_VOICE_ELEVEN === "off"
       ? undefined
       : elevenCalls({
-          name: COACH_AGENT_NAME,
+          name: ELEVEN_AGENT_NAME,
           voices: callVoicesNow,
-          tags: ["epicteam", "objectives-coach"],
+          tags: DESK_TAGS,
           key: elevenKey,
           prompt: coachInstructions,
           firstMessage: COACH_GREETING,
@@ -3793,7 +3922,7 @@ export function createApp(
     eleven: coachEleven,
     // "you are coming in my phone as Marcus. So Marcus sounds very feminine": the board manager's own voice.
     speakerVoice: (lang) => voiceOf(boardManager(readManagers(pursuits.homeDir())), lang),
-    whoEs: () => ((b) => (b ? `${b.name}, tu ${TEAM_DESK_PARTNER}` : `tu ${TEAM_DESK_PARTNER}`))(boardManager(readManagers(pursuits.homeDir()))),
+    whoEs: () => ((b) => (b ? `${b.name}, tu ${TEAM_DESK_MANAGER}` : `tu ${TEAM_DESK_MANAGER}`))(boardManager(readManagers(pursuits.homeDir()))),
     // the coach runs on ElevenLabs only: never OpenAI's paid realtime voice.
     mint: async () => {
       throw new VoiceError(409, "coach_eleven_only", "The objectives coach runs on ElevenLabs only, and ElevenLabs calls are off on this console.");
@@ -3803,20 +3932,20 @@ export function createApp(
       // the board manager's own name and face: the greeting and "who am I talking to" say it (docs/personas/managers.json)
       const board = boardManager(readManagers(pursuits.homeDir()));
       const base = board ? coachInstructions().replace(COACH_GREETING(), COACH_GREETING().replace(/your (.+?) here,/, `${board.name} here, your $1,`)) : coachInstructions();
-      const me = board ? `\nYour own name is ${board.name}, the board manager: when he asks who he is talking to, say "${board.name}, your ${TEAM_DESK_PARTNER}".` : "";
-      return `${base}${me}\n${switchRule(TEAM_DESK_PARTNER)}\n${managersLine(true)}\n${PREPARED_RULE}`;
+      const me = board ? `\nYour own name is ${board.name}, the board manager: when he asks who he is talking to, say "${board.name}, your ${TEAM_DESK_MANAGER}".` : "";
+      return `${base}${me}\n${switchRule(TEAM_DESK_MANAGER)}\n${managersLine(true)}\n${PREPARED_RULE}`;
     },
     // prepared (voice/prepared.ts): the board's status and our proposal, greeted by the board manager's own name.
-    opening: async () => boardOpening(await voiceObjectiveCards(), TEAM_DESK_PARTNER, boardManager(readManagers(pursuits.homeDir()))?.name),
+    opening: async () => boardOpening(await voiceObjectiveCards(), TEAM_DESK_MANAGER, boardManager(readManagers(pursuits.homeDir()))?.name),
     tools: () => [...COACH_TOOLS, SWITCH_TOOL] as any,
     // call first (his 28 Nov: "Having my phone in my pocket and being able to talk ... Why are we not call first?"): the top
     // call holds his inbox, so a question waiting there is asked and answered on the call (the desk line's walk and press).
     inbox: voiceInbox,
-    lookup: async (callId, name, args) => (name === "switch_to" ? switchOn(TEAM_DESK_PARTNER, callId, args, async () => coachKnows(await voiceObjectiveCards())) : noLookup()),
+    lookup: async (callId, name, args) => (name === "switch_to" ? switchOn(TEAM_DESK_MANAGER, callId, args, deskKnows) : noLookup()),
     desk: { send: (t, page, crid) => desk.send(t, page, crid), view: () => desk.view() },
     quickStatus: noStatus,
     objectiveCards: voiceObjectiveCards,
-    context: async () => coachKnows(await voiceObjectiveCards()),
+    context: deskKnows,
     walkRule: () => "",
     relay: async (callId, args, seq) => {
       const r = relayIn(args);
@@ -3843,7 +3972,7 @@ export function createApp(
   // I'm in Epic Social"): his Google signs in to the social product as itself (the provider email, not the mapped login), so the
   // provider email counts too; otherwise every owner call there linked out to the team app. Anyone else's login is never on that list.
   const isOwnerCustomerLogin = (email: string) => isOwnerLoginEmail(email);
-  // the Team desk partner (the coach, voice/coach.ts): the Team desk chat's Partner, also from his own workspace on a customer
+  // the Team desk manager (the coach, voice/coach.ts): the Team desk chat's Partner, also from his own workspace on a customer
   // site and his social app login (ownWorld, like the strategy call it replaces on that button).
   mountCoachVoice(api, coachVoice, { world: () => store.tenant, ownWorld: (w, email) => isHomeDataWorld(db, w) || isOwnerCustomerLogin(email) });
   // the briefing call (/briefing), now his objectives review (his note: "I'm just a manager reviewing a
@@ -3857,9 +3986,9 @@ export function createApp(
     (process.env.VITEST || process.env.CONSOLE_VOICE_ELEVEN === "off"
       ? undefined
       : elevenCalls({
-          name: BRIEFING_AGENT_NAME,
+          name: ELEVEN_AGENT_NAME,
           voices: callVoicesNow,
-          tags: ["epicteam", "briefing-call"],
+          tags: DESK_TAGS,
           key: elevenKey,
           prompt: briefingInstructions,
           firstMessage: BRIEFING_GREETING,
@@ -3978,13 +4107,13 @@ export function createApp(
     (process.env.VITEST || process.env.CONSOLE_VOICE_ELEVEN === "off"
       ? undefined
       : elevenCalls({
-          name: marketingAgentName(),
+          name: OBJECTIVE_AGENT_NAME,
           voices: callVoicesNow,
-          tags: [socialProduct().toLowerCase(), "marketing-call"],
+          tags: OBJECTIVE_TAGS,
           key: elevenKey,
           prompt: () => marketingInstructions(readMarketingBrief()),
           firstMessage: () => MARKETING_GREETING(readMarketingBrief()),
-          tools: () => marketingTools() as any,
+          tools: () => [...marketingTools(), ...CHANGE_TOOLS] as any,
           known: {
             get: () => (db.prepare("SELECT value FROM voice_settings WHERE key = 'eleven_marketing_agent_id'").get() as { value: string } | undefined)?.value,
             set: (id) => void db.prepare("INSERT INTO voice_settings (key, value) VALUES ('eleven_marketing_agent_id', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(id),
@@ -4030,9 +4159,9 @@ export function createApp(
     scope: { world: DEFAULT_TENANT },
     contextWaitMs: Number(process.env.CONSOLE_MARKETING_CONTEXT_MS) || 15_000, // the numbers wait 8 s inside it
     // the social product's desk partner, an OKR expert, too.
-    instructions: () => `${marketingInstructions(readMarketingBrief())}\n${partnerRule("desk", socialProduct())}\n${switchRule(`${socialProduct()} partner`)}\nWhen he asks for the Team desk, his Team desk partner or ${boardManager(readManagers(pursuits.homeDir()))?.name ?? "the board manager"}, hand him over on this same call: switch_to with to "desk". Never say you cannot pass the call.\n${managersLine(false)}`,
+    instructions: () => `${marketingInstructions(readMarketingBrief())}\n${partnerRule("desk", socialProduct())}\n${switchRule(`${socialProduct()} partner`)}\nWhen he asks for the Team desk, his Team desk manager or ${boardManager(readManagers(pursuits.homeDir()))?.name ?? "the board manager"}, hand him over on this same call: switch_to with to "desk". Never say you cannot pass the call.\n${managersLine(false)}`,
     tools: () => marketingTools() as any,
-    // "Me puedes pasar con el Team Desk": the Team desk partner (or an objective's manager) comes onto this same line
+    // "Me puedes pasar con el Team Desk": the Team desk manager (or an objective's manager) comes onto this same line
     speakerVoice: (lang) => readPlainVoice(pursuits.homeDir(), lang),
     whoEs: () => `tu partner de ${socialProduct()}`,
     lookup: async (callId, name, args) => {
@@ -4064,7 +4193,7 @@ export function createApp(
         new Promise<string>((ok) => setTimeout(() => ok("# The numbers\nStill being read when the call started: if he asks for numbers, say they were not ready at the start of this call and to call again in a minute; never guess a number."), Number(process.env.CONSOLE_MARKETING_NUMBERS_MS) || 8_000).unref()),
       ]);
       const level = await productLevel(socialProduct());
-      return [marketingKnows({ brief, objectives: await voiceObjectiveCards(), campaigns, numbers }), level].filter(Boolean).join("\n\n");
+      return [marketingKnows({ brief, objectives: await everyObjectiveCard(), campaigns, numbers }), level].filter(Boolean).join("\n\n");
     },
     walkRule: () => "",
     relay: async (callId, args, seq) => {
@@ -4097,9 +4226,9 @@ export function createApp(
     (process.env.VITEST || process.env.CONSOLE_VOICE_ELEVEN === "off"
       ? undefined
       : elevenCalls({
-          name: strategyAgentName(),
+          name: OBJECTIVE_AGENT_NAME,
           voices: callVoicesNow,
-          tags: [teamProduct().toLowerCase(), "strategy-call"],
+          tags: OBJECTIVE_TAGS,
           key: elevenKey,
           prompt: strategyInstructions,
           firstMessage: STRATEGY_GREETING,
@@ -4181,26 +4310,29 @@ export function createApp(
         const n = name() ?? id;
         const base = who ? objectiveCallInstructions(n).replace(`the ${levelName(n)} here.`, `${who.name} here, the ${levelName(n)}.`) : objectiveCallInstructions(n);
         // the prepared rule with its held-back proposal comes with the context (objectiveRule, voice/prepared.ts)
-        return `${base}${who ? `\nYour own name is ${who.name}: you are ${who.name}, the manager of this objective. Say "${who.name} here, the manager of ${n}" when you greet him, and give your name and role if he asks who he is talking to.` : ""}\n${managersLine(false)}`;
+        return `${base}${who ? `\nYour own name is ${who.name}: you are ${who.name}, the manager of this objective. Say "${who.name} here, the manager of ${n}" when you greet him, and give your name and role if he asks who he is talking to.` : ""}\n${managersLine(false)}\n${changeRule({ objective: n })}`;
       },
       // its manager's own voice (Sophia a woman's, Leo a man's), else the plain manager's.
       speakerVoice: (lang) => voiceOf(managerOfObjective(readManagers(pursuits.homeDir()), id), lang) ?? readManagerVoice(pursuits.homeDir(), lang)?.voice_id,
       whoEs: () => ((w) => `${w ? `${w.name}, ` : ""}el manager del objetivo ${(name() ?? id).replace(/\s*\(with:.*$/, "")}`)(managerOfObjective(readManagers(pursuits.homeDir()), id)),
-      // "Me puedes pasar con el Team Desk": the Team desk partner (or another objective's manager) comes onto this same line
-      lookup: async (callId, tool, args) => (tool === "switch_to" ? switchOn(levelName(name() ?? id), callId, args) : noLookup()),
+      // "Me puedes pasar con el Team Desk": the Team desk manager (or another objective's manager) comes onto this same line
+      lookup: async (callId, tool, args) =>
+        tool === "switch_to" ? switchOn(levelName(name() ?? id), callId, args) : isChangeTool(tool) ? objectiveChanges.handle(callId, tool, args, lineHolders.as(callId, { scope: id, by: `Objective manager of ${name() ?? id}` })) : noLookup(),
       // prepared (voice/prepared.ts): its status and our proposal, greeted by its manager's own name.
       opening: async () => {
         const card = (await levelCards()).find((c) => c.id === id);
         return card ? objectiveOpeningOf(card, managerOfObjective(readManagers(pursuits.homeDir()), id)?.name) : undefined;
       },
-      tools: () => [...MARKETING_TOOLS, SWITCH_TOOL] as any,
+      tools: () => [...MARKETING_TOOLS, SWITCH_TOOL, ...CHANGE_TOOLS] as any,
       desk: { send: (t, page, crid) => desk.send(t, page, crid), view: () => desk.view() },
       quickStatus: noStatus,
       context: async () => {
         const n = name() ?? id;
         const card = (await levelCards()).find((c) => c.id === id);
         const known = await levelOf("objective", n, card ? [card] : [], { plan: levelPlan(id, n) });
-        return card ? `${objectiveRule(card, { onboarding: onboardingText(pursuits.homeDir(), card.id), open: readWhereWeAre(pursuits.homeDir(), card.id)?.open ?? [], asks: await objectiveAsks(card) })}\n\n${known}` : known;
+        // this objective's chapters, injected per call: the agent is a preset, the context is the call's
+        const chapters = objectiveChapters(pursuits.homeDir(), id, n);
+        return [card ? objectiveRule(card, { onboarding: onboardingText(pursuits.homeDir(), card.id), open: readWhereWeAre(pursuits.homeDir(), card.id)?.open ?? [], asks: await objectiveAsks(card) }) : "", known, chapters].filter(Boolean).join("\n\n");
       },
       walkRule: () => "",
       relay: async (callId, args, seq) => {
@@ -4226,10 +4358,15 @@ export function createApp(
   };
   mountObjectiveVoice(api, objectiveVoice, { world: () => store.tenant, ownWorld: (w, email) => isHomeDataWorld(db, w) || isOwnerCustomerLogin(email) });
   // the world desk's Call (same call routes and engine); the home world's Call is the Team desk's /api/voice.
-  mountWorldDeskVoice(api, (c) => {
-    const w = c.req.param("id") ?? "";
-    return w !== DEFAULT_TENANT && store.getTenant(w) ? worldVoice(w) : undefined;
-  });
+  mountWorldDeskVoice(
+    api,
+    (c) => {
+      const w = c.req.param("id") ?? "";
+      return w !== DEFAULT_TENANT && store.getTenant(w) ? worldVoice(w) : undefined;
+    },
+    // a new workspace's state read says its desk call runs the onboarding now (the Home card leads to it)
+    (c) => ((o) => (o ? { onboarding: o } : {}))(onboardingNow(c.req.param("id") ?? "")),
+  );
   // each ended call is checked once it settled: what he asked, what the call did (each press and its
   // landing commit, each desk question and its answer), any gap; one line to the desk the call was on, with its memory link (voice/afterCall.ts).
   const afterCallDeskOf = (c: { tenant_id: string | null; milestone_id: string | null }): DeskPort =>
@@ -4466,6 +4603,16 @@ export function createApp(
       // a posted note not in its chat 2 min on is re-sent, shown "not delivered yet, retrying", and named.
       await n?.deliverCheck().catch((e) => console.error("[voice] delivery check:", e));
     }
+    // a recording he started that never reached us (no part for 45 min, never Sent): one WhatsApp a note,
+    // outside the alarm caps, within the hour (29 Nov: a 29-minute note was lost and nothing told him).
+    if (opts.readModel?.drift?.alert)
+      await tellLostNotes(
+        db,
+        store.tenant ?? DEFAULT_TENANT,
+        (text, l) => (console.warn(`[voice] lost note ${l.id}: ${text.split("\n")[0]}`), whatsapp.alert("voice-note-lost", text)),
+        Date.now(),
+        `${teamLink().replace(/\/$/, "")}/api/voice/notes`,
+      ).catch((e) => console.error("[voice] lost notes:", e));
   };
   const resumeMs = opts.voice?.resumeNotesMs ?? (process.env.VITEST ? 0 : 60_000);
   if (resumeMs > 0) setInterval(() => void resumeNotes().catch((e) => console.error("[voice] resume notes:", e)), resumeMs).unref();
@@ -4839,7 +4986,7 @@ export function createApp(
   // the hosted layer may raise a decide ask in a spine of one of its checkouts and read its answer back from the file
   // (the spine is the record; the console's one writer commits it).
   const spineAsks = {
-    raise: async (o: { repo: string; path: string; question: string; row?: string; askedBy: string; kind?: "decide" | "approve"; about?: string }) => {
+    raise: async (o: { repo: string; path: string; question: string; row?: string; askedBy: string; kind?: "do" | "decide" | "approve"; about?: string }) => {
       const home = resolveRepo(read.reposRoot, o.repo);
       if (!home) return { error: `no ${o.repo} checkout` };
       const ms = store.listMilestones().filter((m) => resolveRepo(read.reposRoot, m.repo)?.path === home.path);
@@ -4860,6 +5007,16 @@ export function createApp(
       if (new RegExp(`\\[superseded\\s+${o.code}\\b`).test(text)) return { state: "superseded" as const };
       const a = parseAsks(text).find((x) => x.code === o.code);
       return a ? { state: a.state === "open" ? ("open" as const) : ("answered" as const), answer: a.answer ?? undefined } : undefined;
+    },
+    // a spine's text as it stands (a switch line the hosted layer reads), undefined when missing
+    text: (o: { repo: string; path: string }) => {
+      const home = resolveRepo(read.reposRoot, o.repo);
+      if (!home) return undefined;
+      try {
+        return fs.readFileSync(path.join(home.path, o.path), "utf8");
+      } catch {
+        return undefined;
+      }
     },
     // one standing ask (a reply template the hosted layer waits on) found by its row and words, so the console never
     // keeps its code: a superseded line counts as gone, the newest one wins.
@@ -4931,8 +5088,31 @@ export function createApp(
   const clinicLeads = createLeads({ repoDir: () => (process.env.CONSOLE_CLINICS_DIR ? undefined : resolveRepo(read.reposRoot, homeRepo())?.path) });
   // the set-up call writes the clinic's objectives into its config file (clinicSetup.ts), one commit, pushed.
   const clinicWrite = repoFileWriter();
+  // the CRM behind Epic Leads (crm/crm.ts): agents file packets, the center classifies; a trial page opened is a click.
+  const crm = createCrm(db);
+  mountCrm(api, crm);
+  mountCrmClicks(app, crm);
+  // clinic records on their own EU server (clinicServer.ts): with the env set, every clinic route is handed there
+  // before the clinic modules below could write here, and a clinic's plan is mirrored to it.
+  const clinicDe = clinicDeFromEnv();
+  if (clinicDe) {
+    mountClinicForward(api, clinicDe, {
+      onTrialOpen: (slug, o) => {
+        const c = clinicsIn(clinicsDir)().get(slug);
+        if (c) crm.file(DEFAULT_TENANT, { kind: "page_open", page: "trial", clinic: c.clinic, clinic_slug: c.slug, city: c.city, ...(c.address ? { address: c.address } : {}), ...(c.trial?.from ? { website: c.trial.from } : {}), campaign: "Test Clinic 1", ...(o.test ? { test: true } : {}) }, "page");
+      },
+    });
+    if (!process.env.VITEST) mirrorPlans(db, clinicDe);
+  }
   const clinicDemo = createClinicDemo({
     db,
+    onTrialOpen: (c, o) => {
+      try {
+        crm.file(DEFAULT_TENANT, { kind: "page_open", page: "trial", clinic: c.clinic, clinic_slug: c.slug, city: c.city, ...(c.address ? { address: c.address } : {}), ...(c.trial?.from ? { website: c.trial.from } : {}), campaign: "Test Clinic 1", ...(o.test ? { test: true } : {}) }, "page");
+      } catch (e) {
+        console.error("crm trial open:", (e as Error).message);
+      }
+    },
     followUp: clinicFollowUp,
     leads: clinicLeads,
     writeClinic: (slug, make, msg) => {
@@ -4942,6 +5122,8 @@ export function createApp(
       return clinicWrite(repo, path.relative(repo, path.join(dir, `${slug}.json`)), make, msg);
     },
     clinics: clinicsIn(clinicsDir),
+    // Epic Clinic's product file names the clinic's chapters (docs/totems/epic-clinic.json)
+    home: () => (process.env.CONSOLE_CLINICS_DIR ? path.dirname(path.dirname(process.env.CONSOLE_CLINICS_DIR)) : resolveRepo(read.reposRoot, homeRepo())?.path),
     key: elevenKey,
     ...(opts.voice?.clinicEleven ? { eleven: opts.voice.clinicEleven } : {}),
     ...(opts.voice?.now ? { now: opts.voice.now } : {}),
@@ -5095,31 +5277,6 @@ export function createApp(
     clinic: (slug) => clinicDemo.list().find((x) => x.slug === slug), // the clinic checkout (hosted stripeClinic.ts)
     notify: cycleOpts.enabled ? (text, id) => desk.tell(text, id) : undefined,
   });
-  // (his strategy call, call_910685a3: "guide the user towards a button at the beginning"; "Hey, I'm here to assist
-  // you on your onboarding ... if you have, like, 10 minutes or so"): a new EpicTeam workspace's Home leads to one Call, the
-  // onboarding helper, which asks for their one objective and writes it with its first key result (the workspace's own Add
-  // job; an unpaid workspace gets its checkout first, its team still switched off). Up to an hour a call, its own agent.
-  const onboardingEleven: ElevenCalls | undefined =
-    opts.voice?.onboardingEleven ??
-    (process.env.VITEST || process.env.CONSOLE_VOICE_ELEVEN === "off"
-      ? undefined
-      : elevenCalls({
-          name: `${teamProduct()} onboarding helper`,
-          tags: [teamProduct().toLowerCase(), "onboarding-call"],
-          key: elevenKey,
-          prompt: () => onboardingInstructions({ owner: "there", product: teamProduct() }),
-          firstMessage: () => onboardingGreeting("there", { product: teamProduct() }),
-          tools: () => ONBOARDING_TOOLS as any,
-          // the agent's own hard stop is the call's hour, not the desk agents' 20 minutes
-          body: (...a: Parameters<typeof agentBody>) => {
-            const b = agentBody(...a);
-            return { ...b, conversation_config: { ...b.conversation_config, conversation: { max_duration_seconds: ONBOARDING_CALL_MIN * 60 } } };
-          },
-          known: {
-            get: () => (db.prepare("SELECT value FROM voice_settings WHERE key = 'eleven_onboarding_agent_id'").get() as { value: string } | undefined)?.value,
-            set: (id) => void db.prepare("INSERT INTO voice_settings (key, value) VALUES ('eleven_onboarding_agent_id', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(id),
-          },
-        }));
   /**
    * the platform owner's own logins never get a stranger's onboarding call: a personal provider login that once made its own
    * empty customer workspace must not lead him to a call that treats him as a new customer. A workspace whose owner is the
@@ -5191,34 +5348,20 @@ export function createApp(
   const vaultDue = (w: string) => vaultCallNew(w) && vaultLeft(vaultOf(w)?.stage);
   /** the call leads Home until the first objective is written and, where a guide is plugged in, its Bitwarden is given. */
   const onboardingDue = (w: string) => !!teamWorkspace(w) && !!store.getTenant(w) && (!workspaceObjectives(w).length || vaultDue(w));
-  const onboardingVoices = new Map<string, Voice>();
-  const onboardingVoice = (w: string): Voice | undefined => {
-    const t = teamWorkspace(w);
-    if (!t) return undefined;
-    let v = onboardingVoices.get(w);
-    if (v) return v;
+  /**
+   * the onboarding mode of a new workspace's Team desk manager call (worldVoice): what the call says, knows and
+   * writes while the workspace is new. Its two tools write their first objective (the workspace's own Add job; an unpaid
+   * workspace gets its checkout first, its team still switched off) and walk their Bitwarden by invite.
+   */
+  const deskOnboarding = (w: string) => {
     const owner = () => String(teamWorkspace(w)?.owner_name || teamWorkspace(w)?.owner_handle || "there");
-    v = createVoice({
-      ...voiceBase,
-      eleven: onboardingEleven,
-      // a new team's call: the owner's earlier call asks are not theirs
-      earlier: undefined,
-      mint: async () => {
-        throw new VoiceError(409, "onboarding_eleven_only", "The onboarding call runs on ElevenLabs only, and ElevenLabs calls are off on this console.");
-      },
-      scope: { world: w },
-      // on for every new team: its own world switch is the voice the workspace's people use, this one call is the platform's
-      worldOn: () => true,
-      callMaxMin: ONBOARDING_CALL_MIN,
+    return {
       // a second call picks up where the last one left off (its words come back in the call's recall window)
       instructions: () => onboardingInstructions({ owner: owner(), product: teamProduct(), again: calledBefore(w), vault: !!vaultOf(w) }),
-      roster: () => onboardingRoster(teamProduct()),
-      tools: () => ONBOARDING_TOOLS as any,
-      desk: { send: (t2, page, crid) => worldDesks.send(w, t2, page, crid), view: () => worldDesks.view(w) },
-      quickStatus: noStatus,
       context: () => onboardingKnows({ workspace: String(teamWorkspace(w)?.name || w), owner: owner(), words: signupWords(w), objectives: workspaceObjectives(w), setup: selfSetupOf(w), vault: vaultOf(w) }),
-      walkRule: () => "",
-      relay: async (callId, args, seq) => {
+      relay: async (callId: string, args: Record<string, unknown>): Promise<Record<string, unknown>> => {
+        // only the onboarding's own two tools land here (desk "objective" or "bitwarden"); a desk call keeps no relay
+        if (!teamWorkspace(w) || (args.desk !== "objective" && args.desk !== "bitwarden")) throw new VoiceError(404, "unknown_tool", "this call has no relay");
         // the call walks their Bitwarden by invite (the hosted guide; never a password or a code)
         if (args.desk === "bitwarden") {
           const g = onboardingVault();
@@ -5250,23 +5393,10 @@ export function createApp(
         console.log(`[voice] ${callId} onboarding wrote ${w}'s first objective ${job.milestoneId} (${job.commit.slice(0, 7)})`);
         return { desk: "objective", state: "written", milestoneId: job.milestoneId, result: `Written on their Home: "${r.objective}", first key result "${r.keyResult}". Tell them in one line.` };
       },
-    });
-    onboardingVoices.set(w, v);
-    return v;
+    };
   };
-  mountOnboardingVoice(
-    api,
-    (c) => {
-      const w = c.req.param("id") ?? "";
-      return store.getTenant(w) ? onboardingVoice(w) : undefined;
-    },
-    (c) => onboardingDue(c.req.param("id") ?? ""),
-    (c) => {
-      const w = c.req.param("id") ?? "";
-      // what the call is for now: the first objective, else their Bitwarden (the Home card says which)
-      return { next: !workspaceObjectives(w).length ? "objective" : vaultDue(w) ? "bitwarden" : "done" };
-    },
-  );
+  /** what a new workspace's desk call is for now: the first objective, else their Bitwarden (the Home card says which). */
+  const onboardingNow = (w: string) => (!onboardingDue(w) ? undefined : { due: true, next: !workspaceObjectives(w).length ? "objective" : vaultDue(w) ? "bitwarden" : "done" });
   // templates for the New persona picker; a customer workspace reads them with its owner's name (tenancy/workspaceText.ts)
   api.get("/persona-templates", (c) => {
     const owner = workspaceOwner(db, store.tenant);
@@ -5726,10 +5856,25 @@ export function createApp(
   // `[ask <code>: …]` line (inbox/raise.ts, through the one spine writer); the inbox reads it from the spine like any other
   // ask. The needs_jordi table is only the log of what was raised (ops): the read path never reads it.
   const raiseDeps = (): RaiseDeps => ({ db, store, reposRoot: read.reposRoot, writer: spine, invalidate: dropSpines });
+  // the fleet alarm at most once in 6 h: during an outage small wakes that need no worker host still work and would
+  // restart the streak every few minutes (replayed on a real outage: 32 alarms without the gap, 3 with it)
+  const FLEET_ALARM_GAP_MS = 6 * 3600_000;
+  let lastFleetAlarm = 0;
   // a persona whose last 3 wakes failed raises one inbox card in its milestone's spine; its next working wake takes it out.
   async function failedWakesCard(runId: string): Promise<void> {
     const run = store.getRun(runId);
     if (!run || run.kind !== "wake" || run.parentRunId) return;
+    // every persona's newest wakes failed: one alarm for the whole fleet, at once (it also stands for this persona's)
+    let fleetSent = false;
+    if (run.outcome === "failed" && opts.readModel?.drift?.alert && Date.now() - lastFleetAlarm > FLEET_ALARM_GAP_MS) {
+      const fleet = fleetStreak(store.listRuns({ limit: 40 }));
+      if (fleet) {
+        const sent = await whatsapp.alert(FAILED_WAKES_ALERT_KIND, fleetAlert(fleet, `${teamLink()}/inbox`));
+        fleetSent = !!(sent as { ok?: boolean } | undefined)?.ok;
+        if (fleetSent) lastFleetAlarm = Date.now();
+        console.warn(`[ALERT] fleet failed wakes (${fleet.runs.length} in a row, ${fleet.personas} personas): ${JSON.stringify(sent)}`);
+      }
+    }
     const a = store.getAssignment(run.assignmentId);
     const m = a && store.getMilestone(a.milestoneId);
     const p = a && store.getPersona(a.personaId);
@@ -5740,6 +5885,11 @@ export function createApp(
     if (streak.state === "failed") {
       const r = await raiseAsk(raiseDeps(), m, { question, proposedAction: failedWakesAction(streak.runs), askedBy: "the console's failed-wakes watch", runId, kind: "decide" });
       if (r.status === "written" && !r.reason) console.warn(`[ALERT] ${p.name} on ${m.title}: ${FAILED_WAKES_IN_A_ROW} failed wakes in a row, ask ${r.code}`);
+      // and one alarm per streak, at its third failure, so it reaches the owner within the hour
+      if (streak.fresh && !fleetSent && opts.readModel?.drift?.alert) {
+        const sent = await whatsapp.alert(FAILED_WAKES_ALERT_KIND, failedWakesAlert(p.name, m.title, streak.runs, `${teamLink()}/inbox`));
+        console.warn(`failed wakes alarm ${p.name} on ${m.title}: ${JSON.stringify(sent)}`);
+      }
       return;
     }
     const dir = resolveRepo(read.reposRoot, m.repo)?.path;
@@ -5747,6 +5897,71 @@ export function createApp(
     const code = f && fs.existsSync(f) ? openFailedWakesAsk(fs.readFileSync(f, "utf8"), question) : undefined;
     if (code) await retireAsk(raiseDeps(), m, m.path, code, `the ${p.name} woke again (run ${runId})`, true);
   }
+  // his urgent asks (an urgent desk note carrying his own ask): received at once by card and WhatsApp; the desk
+  // answers itself when the owner fails or is silent 10 minutes; the answer goes the same way (desk/urgentAsk.ts).
+  const urgentAsks = createUrgentAskWatch({
+    db,
+    notes: async () =>
+      deskHomes().flatMap(([dir, h]) => {
+        const repo = resolveRepo(read.reposRoot, h.repo)?.name ?? h.repo;
+        return hisUrgentNotes(dir).map((n) => ({ key: `${repo}:${n.file}`, milestoneId: h.id, team: `the ${h.title} team`, file: n.file, about: n.about, body: n.body, status: n.status, ...(n.answered ? { answered: n.answered } : {}), at: n.at, ...(n.test ? { test: true } : {}), ...(n.testFail ? { testFail: true } : {}) }));
+      }),
+    owner: (n, sinceMs) => {
+      const m = store.getMilestone(n.milestoneId);
+      if (!m) return { state: "failed", why: "its team is gone from the console" };
+      if (m.paused) return { state: "failed", why: "its team is paused" };
+      const a = store.listAssignments({ milestoneId: m.id }).find((x) => isDeliveryManager(store.getPersona(x.personaId)?.name));
+      if (!a) return { state: "failed", why: "its team has no Delivery Manager" };
+      if (!a.enabled && !(a.parkedAt && a.parkedReason !== SETTLED_REASON)) return { state: "failed", why: "its Delivery Manager is switched off" };
+      const bad = store
+        .listRuns({ assignmentId: a.id, limit: 50 })
+        .find((r) => !r.parentRunId && r.kind === "wake" && Date.parse(r.startedAt) > sinceMs && (r.outcome === "failed" || !!r.heldOn || /^(skipped|held)\b/.test(r.summary)));
+      if (bad) return { state: "failed", why: `its manager's wake ${bad.outcome === "failed" ? "failed" : "was held"}: ${(bad.summary || bad.heldOn || "no reason given").slice(0, 160)}` };
+      return { state: "working" };
+    },
+    card: async (n, question) => {
+      const m = store.getMilestone(n.milestoneId);
+      if (!m) return { error: "no milestone" };
+      const r = await raiseAsk(raiseDeps(), m, { question, askedBy: "the Team desk (urgent ask watch)", kind: "decide", about: topicOf(n.about) });
+      return r.status === "written" ? { code: r.code } : { error: r.reason };
+    },
+    retire: async (n, code, why) => {
+      const m = store.getMilestone(n.milestoneId);
+      return m?.path ? retireAsk(raiseDeps(), m, m.path, code, why, true) : undefined;
+    },
+    whatsapp: async (key, text, test) => (whatsapp.urgentAsk ? whatsapp.urgentAsk(key, text, test) : { ok: false, error: "not_configured" }),
+    rescue: async (n, text) => {
+      const home = deskHomes().find(([, h]) => resolveRepo(read.reposRoot, h.repo)?.name === homeRepo() && (store.worldOfMilestone?.(h.id) ?? DEFAULT_TENANT) === homeWorld())?.[1];
+      if (!home) return { why: "no home team" };
+      if (home.id === n.milestoneId) return { why: "the failed owner is the home manager itself" };
+      const a = store.listAssignments({ milestoneId: home.id }).find((x) => x.enabled && isDeliveryManager(store.getPersona(x.personaId)?.name));
+      if (!a) return { why: "the home Delivery Manager is off" };
+      const run = await cycle.runNow(a.id, {
+        instructions:
+          `URGENT, NOW: ${n.team} could not answer ${ownerName()}'s urgent ask, so you answer it in this wake. Its desk note: ${n.key}. ` +
+          `What he was told already: ${text.replace(/\n/g, " ")} Read the note, work out the answer, send it to him on WhatsApp first, then his inbox. ` +
+          `Then drop a note back to that team saying you answered (desk_note.py), so its manager does not answer twice.`,
+        instructionsBy: "Team desk",
+      });
+      return { run: run.id };
+    },
+    answerOf: (n) => {
+      // `answered: <owner/repo>:<path>` points at the reply note: its words are the answer
+      const m = /^([\w.-]+\/[\w.-]+):(desk\/inbox\/\S+\.md)$/.exec((n.answered ?? "").trim());
+      const dir = m ? resolveRepo(read.reposRoot, m[1])?.path : undefined;
+      if (!m || !dir) return undefined;
+      try {
+        return parseNote(m[2], fs.readFileSync(path.join(dir, m[2]), "utf8"))?.body || undefined;
+      } catch {
+        return undefined;
+      }
+    },
+  });
+  if (!process.env.VITEST && process.env.CONSOLE_URGENT_ASKS !== "0")
+    setInterval(() => void urgentAsks.tick().catch((e) => console.error("urgent asks:", e)), 60_000).unref();
+  // the watch's log: each of his urgent asks with when he was told, the card and the WhatsApp receipt of each step
+  api.get("/desk/urgent-asks", (c) => c.json({ asks: urgentAsks.list(Number(c.req.query("limit")) || 30) }));
+  api.post("/desk/urgent-asks/tick", async (c) => c.json(await urgentAsks.tick()));
   api.get("/needs-owner", (c) => {
     const status = c.req.query("status");
     if (status !== undefined && !s.needsJordiFilterStatus.safeParse(status).success)

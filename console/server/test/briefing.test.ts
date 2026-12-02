@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { Hono } from "hono";
-import { briefingDecision, mountBriefing, objectiveEpic, withBriefingWords } from "../src/briefing.js";
+import { briefingAsksOf, briefingDecision, briefingPictureOf, mountBriefing, objectiveEpic, withBriefingWords } from "../src/briefing.js";
 import { createSpineWriter } from "../src/inbox/spineWrite.js";
 import { tempCheckout } from "./helpers/gitRepo.js";
 
@@ -59,7 +59,7 @@ describe("the route writes the repo", () => {
       now: () => new Date("2026-11-16T09:00:00Z"),
     });
     const post = (body: unknown) => api.request("/briefing/answer", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
-    return { co, post };
+    return { co, post, api };
   };
 
   it("an objective: his words file and its epic's Decisions line, one commit", async () => {
@@ -84,5 +84,40 @@ describe("the route writes the repo", () => {
     expect((await post({ kind: "objective", id: "team-browser", words: "" })).status).toBe(400);
     expect((await post({ kind: "objective", id: "nope", words: "x" })).status).toBe(404);
     expect((await post({ kind: "campaign", id: "ms_9", words: "x" })).status).toBe(404);
+  });
+
+  // His note e-b2cd17, 29 Nov: "the person can ask for something special, and the system should be able to learn
+  // it"): a special ask is kept on the objective in his words file, newest first, and read back for the Briefings section.
+  it("a special ask: kept in the objective's briefingAsks, read back, never on a campaign", async () => {
+    const { co, post, api } = setup();
+    const r = await post({ kind: "objective", id: "team-browser", words: "Always show the tester count first.", ask: true });
+    expect(r.status).toBe(200);
+    const o = JSON.parse(co.onMain("docs/his-words.json")).objectives[0];
+    expect(o.briefingAsks).toEqual([{ words: "Always show the tester count first.", said: "2026-11-16T09:00:00Z" }]);
+    expect(o.briefing).toBeUndefined();
+    expect(o.after.source).toBe("Briefing ask, typed");
+    expect(co.onMain("docs/spines/epic-7.md")).toContain("Sam a special ask for the briefing of “EpicTeam: team browser fully operational” (typed, 2026-11-16T09:00:00Z): “Always show the tester count first.”");
+    expect(co.log()[0]).toBe("Briefing: Sam's special ask for the briefing of “EpicTeam: team browser fully operational”");
+    const got = (await (await api.request("/briefing/asks")).json()) as { asks: Record<string, unknown[]> };
+    expect(got.asks["team-browser"]).toHaveLength(1);
+    expect((await post({ kind: "campaign", id: "ms_1", words: "x", ask: true })).status).toBe(400);
+    expect(briefingAsksOf("not json")).toEqual({});
+  });
+
+  // the objective manager's briefing learns once whether an ask changes the picture, kept beside the ask.
+  it("a learned picture: kept on that ask in his words file, read back; an unknown ask or shape is refused", async () => {
+    const { co, post, api } = setup();
+    await post({ kind: "objective", id: "team-browser", words: "TEST: only what is not green, with what moves it", ask: true });
+    const pic = (body: unknown) => api.request("/briefing/asks/picture", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    const r = await pic({ id: "team-browser", said: "2026-11-16T09:00:00Z", picture: { redraw: true, why: "which key results", title: "Only what is not green", show: "not_green", tickets: true, progress: false, order: "colour", testers: "bogus" } });
+    expect(r.status).toBe(200);
+    const a = JSON.parse(co.onMain("docs/his-words.json")).objectives[0].briefingAsks[0];
+    expect(a.picture).toEqual({ redraw: true, why: "which key results", title: "Only what is not green", show: "not_green", order: "colour", tickets: true, learned: "2026-11-16T09:00:00Z" });
+    const got = (await (await api.request("/briefing/asks")).json()) as { asks: Record<string, Array<{ picture?: { show?: string } }>> };
+    expect(got.asks["team-browser"][0].picture?.show).toBe("not_green");
+    expect((await pic({ id: "team-browser", said: "2026-01-01T00:00:00Z", picture: { redraw: false, why: "x" } })).status).toBe(409);
+    expect((await pic({ id: "team-browser", said: "2026-11-16T09:00:00Z", picture: { why: "no redraw" } })).status).toBe(400);
+    // a no-redraw answer keeps only that: today's picture
+    expect(briefingPictureOf({ redraw: false, why: "words", show: "red" }, "t")).toEqual({ redraw: false, why: "words", learned: "t" });
   });
 });

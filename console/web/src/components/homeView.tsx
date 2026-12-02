@@ -15,6 +15,7 @@ import { homeWorld } from "@/lib/identity";
 import { knownDoor, knownWorld, worldId } from "@/lib/useSocial";
 import { Loading } from "@/components/common";
 import { useOnboardingLeads } from "@/lib/onboardingLeads";
+import { DeskCall } from "@/voice/DeskCall";
 
 // The Inbox page (and Home in a world with no goal sets) loads its script when shown.
 const TeamPage = lazyPage(() => import("@/pages/Team"), "TeamPage");
@@ -37,8 +38,9 @@ export { INBOX_PATH };
 export function HomePage() {
   const shows = useShows();
   const campaigns = !!useSkin().campaigns;
-  const fallback = campaigns ? <TeamPage only="goals" /> : <TeamPage />;
   const w = useCustomerWorld();
+  // Home's own Call (below) stands for the inbox's when Home shows the inbox: one Team desk Call on the screen
+  const fallback = campaigns ? <TeamPage only="goals" /> : <TeamPage noDeskCall={!w} />;
   const leads = useOnboardingLeads();
   // an onboarding call that wrote the first objective reads Home again at its end
   const [ended, setEnded] = useState(0);
@@ -46,12 +48,16 @@ export function HomePage() {
   return (
     <>
       {/* (call_910685a3: "guide the user towards a button at the beginning"): a new EpicTeam workspace's first screen
-          leads to one Call, its onboarding helper, until it has an objective of its own; the rest waits under it */}
+          leads to one Call, its Team desk manager running the onboarding, until it has an objective of its own;
+          the rest waits under it */}
       {!campaigns && w && (
         <div className="mb-6 max-w-3xl empty:hidden">
           <OnboardingCall world={w} onWritten={() => setEnded((n) => n + 1)} />
         </div>
       )}
+      {/* call first (his note e-c1791e): Home, in either app, opens on one tap to the Team desk manager (the inbox's own
+          Call). A customer workspace's EpicTeam Home keeps its own desk chat and its Call, so none is added there. */}
+      {(campaigns || !w) && <DeskCall home />}
       <HomeBuyLine />
       {!leads && <HomeRepoLine />}
       {/* the same page in both skins (L-62): the console skin's All objectives with its objectives, the social skin's with his

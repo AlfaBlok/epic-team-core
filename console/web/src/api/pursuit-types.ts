@@ -224,6 +224,17 @@ export interface KeyResultPlan {
   greenWhen?: string;
   ifStuck?: string;
 }
+/** each product's share of the shared engine, read from the code (docs/engine/share.json, scripts/engine_checks.py). */
+export interface EngineShare {
+  answer: string;
+  n: number;
+  of: number;
+  target: number;
+  rule: string;
+  tests: Record<string, string>;
+  measuredAt: string;
+  products: { id: string; name: string; on: number; of: number; share: number; parts: { id: string; name: string; on: boolean; why: string }[]; outside: string[]; repos: string[] }[];
+}
 /** an EpicTeam objective's Blueprint chapter, docs/scorecards/blueprints/<id>.md. */
 export interface ObjectiveBlueprint {
   path: string;
