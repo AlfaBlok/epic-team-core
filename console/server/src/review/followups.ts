@@ -153,7 +153,82 @@ export function needsHim(title: string, why?: string): NeedsHim | undefined {
   if (needsYes().test(t)) return "yes";
   return undefined;
 }
-export type FollowupRow = { ref: string; title: string; status: "ready" | "draft" | "waiting"; needs?: NeedsHim };
+export type FollowupRow = { ref: string; title: string; status: "ready" | "draft" | "waiting"; needs?: NeedsHim; on?: string[] };
+
+/**
+ * A started follow-up whose words name another row that is still open (`once E907-S3 closes`) waits on that row,
+ * never reads ready (one once sat ready over 18 hours behind a row in his review): its Deps cell names it and
+ * its status reads `waiting (on <code>: turns ready when it closes, …)`; `releaseWaiting` readies it when that row closes.
+ */
+const ROW_CODE = /(?<![\w-])[A-Z][A-Z0-9]*-[A-Z]?\d+[a-z]?(?![\w-])/g;
+const CLOSED_STATUS = /^\W*(done|superseded|dropped|cancell?ed|closed|folded|moved|dismissed)\b/i;
+export const WAIT_ON_ROW = /^waiting \(on ((?:[A-Z][A-Z0-9]*-[A-Z]?\d+[a-z]?(?:, )?)+): turns ready when/;
+
+/** The table cells of row `code` in `text` with its header names, or undefined. */
+function ledgerRow(text: string, code: string): { line: number; cells: string[]; headers: string[] } | undefined {
+  const raw = text.split("\n");
+  let inFence = false;
+  for (let i = 0; i < raw.length; i++) {
+    if (/^\s*(```|~~~)/.test(raw[i])) inFence = !inFence;
+    const l = raw[i].replace(/\r$/, "");
+    if (inFence || !l.trim().startsWith("|")) continue;
+    const cells = splitRow(l);
+    if (stripInline(cells[0] ?? "") !== code) continue;
+    let head = i;
+    while (head > 0 && !SEP.test(raw[head].replace(/\r$/, ""))) head--;
+    if (head === 0) return undefined;
+    return { line: i, cells, headers: splitRow(raw[head - 1].replace(/\r$/, "")).map((h) => stripInline(h).toLowerCase()) };
+  }
+  return undefined;
+}
+
+/** Row `code`'s Status cell in `text` (undefined when the spine has no such row). */
+export function rowStatus(text: string, code: string): string | undefined {
+  const r = ledgerRow(text, code);
+  if (!r) return undefined;
+  const c = r.headers.findIndex((h) => /^(status|state)$/.test(h));
+  return c >= 0 ? stripInline(r.cells[c] ?? "") : undefined;
+}
+
+/** The rows a follow-up's title or why names that are still open in this spine (never `ref`, the row being closed). */
+export function openDeps(text: string, ref: string, title: string, why?: string): string[] {
+  const named = [...new Set(`${title} ${why ?? ""}`.match(ROW_CODE) ?? [])].filter((c) => c !== ref);
+  return named.filter((c) => {
+    const s = rowStatus(text, c);
+    return s !== undefined && !CLOSED_STATUS.test(s);
+  });
+}
+
+/**
+ * Row `closed` just closed: every row waiting on it (`waiting (on <codes>: turns ready when …`) whose rows are all
+ * closed now reads `ready (<codes> closed <date>)` and its Next Action `worker`. Only those lines change.
+ */
+export function releaseWaiting(text: string, closed: string, date: string): { text: string; rows: string[] } {
+  const raw = text.split("\n");
+  const rows: string[] = [];
+  let inFence = false;
+  for (let i = 0; i < raw.length; i++) {
+    if (/^\s*(```|~~~)/.test(raw[i])) inFence = !inFence;
+    const l = raw[i].replace(/\r$/, "");
+    if (inFence || !l.trim().startsWith("|") || !l.includes(closed)) continue;
+    const code = stripInline(splitRow(l)[0] ?? "");
+    const r = code ? ledgerRow(text, code) : undefined;
+    if (!r || r.line !== i) continue;
+    const cs = r.headers.findIndex((h) => /^(status|state)$/.test(h));
+    const m = cs >= 0 ? WAIT_ON_ROW.exec(stripInline(r.cells[cs] ?? "")) : null;
+    if (!m) continue;
+    const on = m[1].split(", ");
+    if (!on.includes(closed)) continue;
+    if (on.some((c) => c !== closed && !CLOSED_STATUS.test(rowStatus(text, c) ?? "done"))) continue;
+    const cells = [...r.cells];
+    cells[cs] = cellText(`ready (${on.join(", ")} closed ${date})`);
+    const cn = r.headers.findIndex((h) => /^next( action| step)?$/.test(h));
+    if (cn >= 0 && cn < cells.length) cells[cn] = "worker";
+    raw[i] = joinRow(cells) + (raw[i].endsWith("\r") ? "\r" : "");
+    rows.push(code);
+  }
+  return { text: raw.join("\n"), rows };
+}
 export type FollowupEdit = { text: string; rows: FollowupRow[] } | { skip: string };
 
 const SEP = /^\s*\|?\s*:?-{3,}/;
@@ -191,7 +266,9 @@ export function writeFollowups(text: string, ref: string, picks: FollowupPick[],
   for (const p of picks) {
     const code = nextCode(text, followupBase(ref), [...taken, ...made.map((r) => r.ref)]);
     const needs = p.start ? needsHim(p.title, p.why) : undefined;
-    const status = needs ? ("waiting" as const) : p.start ? ("ready" as const) : ("draft" as const);
+    const on = openDeps(text, ref, p.title, p.why);
+    const waitsRow = p.start && !needs && on.length > 0;
+    const status = needs || waitsRow ? ("waiting" as const) : p.start ? ("ready" as const) : ("draft" as const);
     const title = cellText(`${p.title}${p.why ? ` (${p.why})` : ""}: follow-up of ${ref}`);
     const cells = headers.map((h, i) => {
       if (i === 0) return code;
@@ -203,8 +280,10 @@ export function writeFollowups(text: string, ref: string, picks: FollowupPick[],
           ? cellText(`waiting (on ${who}'s Mac: its Mac-agent ticket on his Mac list, never a ready row)`)
           : needs === "yes"
             ? cellText(`waiting (on ${who}'s yes: its one ask in his inbox, never a ready row)`)
-            : status;
-      if (/^depends/.test(h)) return ref;
+            : waitsRow
+              ? cellText(`waiting (on ${on.join(", ")}: turns ready when ${on.length > 1 ? "they close" : "it closes"}, never a ready row)`)
+              : status;
+      if (/^(depends|deps)/.test(h)) return [ref, ...on].join(", ");
       if (/^base$/.test(h)) return "main";
       if (/evidence/.test(h)) return cellText(p.start ? `${who} started it when closing ${ref} ${date}` : `parked by ${who} when closing ${ref} ${date}`);
       if (/verified/.test(h)) return date;
@@ -213,13 +292,15 @@ export function writeFollowups(text: string, ref: string, picks: FollowupPick[],
           ? "Delivery Manager: write its Mac-agent ticket (scripts/laptop_ticket.py) unless one already carries it, then it waits there"
           : needs === "yes"
             ? "Delivery Manager: post its one coded ask under Waiting on unless one already asks it, then it waits on his answer"
-            : p.start
+            : waitsRow
+              ? `worker once ${on.join(", ")} ${on.length > 1 ? "close" : "closes"} (the console readies it then; never dispatch before)`
+              : p.start
               ? "worker"
               : `${who} starts it from the goal when wanted`;
       return "none";
     });
     lines.push(joinRow(cells) + cr);
-    made.push({ ref: code, title: p.title, status, ...(needs ? { needs } : {}) });
+    made.push({ ref: code, title: p.title, status, ...(needs ? { needs } : {}), ...(waitsRow ? { on } : {}) });
   }
   if (cNext >= 0) {
     const cells = splitRow(bare(at));

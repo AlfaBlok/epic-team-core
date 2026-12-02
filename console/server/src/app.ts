@@ -5904,7 +5904,7 @@ export function createApp(
     notes: async () =>
       deskHomes().flatMap(([dir, h]) => {
         const repo = resolveRepo(read.reposRoot, h.repo)?.name ?? h.repo;
-        return hisUrgentNotes(dir).map((n) => ({ key: `${repo}:${n.file}`, milestoneId: h.id, team: `the ${h.title} team`, file: n.file, about: n.about, body: n.body, status: n.status, ...(n.answered ? { answered: n.answered } : {}), at: n.at, ...(n.test ? { test: true } : {}), ...(n.testFail ? { testFail: true } : {}) }));
+        return hisUrgentNotes(dir).map((n) => ({ key: `${repo}:${n.file}`, milestoneId: h.id, team: `the ${h.title} team`, file: n.file, about: n.about, body: n.body, ...(n.source ? { source: n.source } : {}), status: n.status, ...(n.answered ? { answered: n.answered } : {}), at: n.at, ...(n.test ? { test: true } : {}), ...(n.testFail ? { testFail: true } : {}) }));
       }),
     owner: (n, sinceMs) => {
       const m = store.getMilestone(n.milestoneId);

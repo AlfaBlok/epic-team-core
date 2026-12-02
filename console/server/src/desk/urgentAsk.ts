@@ -12,6 +12,11 @@ import type { DB } from "../db.js";
  *    of the home world is woken to answer it in full (`rescue`), when the failed one is another;
  * 3. the answer: when the note is answered, its answer goes as an urgent card and a WhatsApp too.
  * Each step once per note (table `urgent_asks`, a delivery log: the cards themselves live in the spines, root L-45).
+ *
+ * A lost answer (an answer card never written, `git fetch timed out after 45000 ms`,
+ * its WhatsApp dropped by the day's cap): a step whose card or WhatsApp failed is tried again on later ticks,
+ * URGENT_RETRY_FIRST_MS then doubling up to URGENT_RETRY_MAX_GAP_MS, for URGENT_RETRY_FOR_MS, until both went. Only the
+ * step still current is retried (a received notice is not, once the desk or the owner answered).
  */
 
 /** the owner's urgent ask with no answer after this long: the desk answers itself. */
@@ -20,6 +25,11 @@ export const URGENT_ANSWER_MS = 10 * 60_000;
 export const URGENT_SEED_MS = 2 * 3600_000;
 /** the most of the note's own words a card or a WhatsApp carries. */
 export const URGENT_EXCERPT_MAX = 700;
+/** the first retry of a failed card or WhatsApp after this long, then each gap doubles up to the max. */
+export const URGENT_RETRY_FIRST_MS = 60_000;
+export const URGENT_RETRY_MAX_GAP_MS = 30 * 60_000;
+/** retries stop this long after the step was first tried (the ask is stale by then; the log keeps the failure). */
+export const URGENT_RETRY_FOR_MS = 24 * 3600_000;
 
 export interface UrgentNoteSeen {
   /** `<repo>:<file>`, the note's one id. */
@@ -31,6 +41,8 @@ export interface UrgentNoteSeen {
   file: string;
   about: string;
   body: string;
+  /** the note's `source:` field, when it has one (where and when he said it). */
+  source?: string;
   status: string;
   /** where its answer is (`answered:`), as the receiver wrote it. */
   answered?: string;
@@ -80,6 +92,8 @@ interface Row {
   answer_at: string | null;
   answer_card: string | null;
   answer_wa: string | null;
+  retries: number;
+  retry_at: string | null;
 }
 
 export function ensureUrgentAskTable(db: DB): void {
@@ -90,6 +104,10 @@ export function ensureUrgentAskTable(db: DB): void {
     fallback_at TEXT, fallback_why TEXT, fallback_card TEXT, fallback_wa TEXT, rescue TEXT,
     answer_at TEXT, answer_card TEXT, answer_wa TEXT
   )`);
+  // how often a failed step was tried again, and when next
+  const cols = new Set((db.prepare("PRAGMA table_info(urgent_asks)").all() as { name: string }[]).map((c) => c.name));
+  if (!cols.has("retries")) db.exec("ALTER TABLE urgent_asks ADD COLUMN retries INTEGER NOT NULL DEFAULT 0");
+  if (!cols.has("retry_at")) db.exec("ALTER TABLE urgent_asks ADD COLUMN retry_at TEXT");
 }
 
 /** a field of an ask line never splits on the note's own dashes; one line, no code spans or command lines. */
@@ -113,13 +131,37 @@ export function whatWeHave(body: string): string {
   return plain(t);
 }
 
+/**
+ * The owner, vn_ab06c89c: "I didn't get anything urgent in my inbox". The ask gate held every urgent card as "it does
+ * not name what of his it answers", because a card carried only the note's topic. Each card now quotes his own words from the note and names where he said them (askGate.ts HIS_WORDS, HIS_ASK_ID).
+ */
+export const URGENT_QUOTE_MAX = 240;
+const QUOTE_RE = /"([^"\n]{12,}?)"|“([^”\n]{12,}?)”/;
+const SOURCE_RE = /\bLog\/\d{4}-\d{2}-\d{2}\.md#\^e-[0-9a-f]{6}\b|\bvn_[0-9a-f]{6,}\b|\bcall_[0-9a-f]{6,}\b|#\^e-[0-9a-f]{6}\b/i;
+
+/** his own words the note carries (its first quote) and where he said them (a Log link, voice note or call id). */
+export function hisWordsOf(n: Pick<UrgentNoteSeen, "body" | "source">): { quote?: string; source?: string } {
+  const m = QUOTE_RE.exec(n.body);
+  let quote = m ? plain(m[1] ?? m[2], 100_000).replace(/["“”]/g, "'") : undefined;
+  if (quote && quote.length > URGENT_QUOTE_MAX) quote = `${quote.slice(0, URGENT_QUOTE_MAX - 1).replace(/\s+\S*$/, "")}…`;
+  const source = SOURCE_RE.exec(n.body)?.[0] ?? (n.source ? SOURCE_RE.exec(n.source)?.[0] ?? plain(n.source, 120) : undefined);
+  return { ...(quote ? { quote } : {}), ...(source ? { source } : {}) };
+}
+
+/** the card's line of his words: `Your words: "…" (Log/…#^e-…).`; empty when the note has neither. */
+export function yourWords(n: Pick<UrgentNoteSeen, "body" | "source">): string {
+  const { quote, source } = hisWordsOf(n);
+  if (quote) return ` Your words: "${quote}"${source ? ` (${source})` : ""}.`;
+  return source ? ` Your ask: ${source}.` : "";
+}
+
 const hhmm = (iso: string) => `${iso.slice(11, 16)} UTC`;
 const testLead = (test: boolean) => (test ? "TEST. " : "");
 const OPTIONS = "options: Got it: nothing more to do | Not enough: say what you still need";
 
 export function ackQuestion(n: UrgentNoteSeen, arrivedAt: string): string {
   return (
-    `Urgent. ${testLead(!!n.test)}Your urgent ask reached ${n.team} at ${hhmm(arrivedAt)}: ${topicOf(n.about)}. ` +
+    `Urgent. ${testLead(!!n.test)}Your urgent ask reached ${n.team} at ${hhmm(arrivedAt)}: ${topicOf(n.about)}.${yourWords(n)} ` +
     `Its manager works on it now, and the answer comes here and on WhatsApp. If it cannot answer within 10 minutes, the desk answers you itself.` +
     ` — label: urgent — about: ${topicOf(n.about)} — ${OPTIONS} — context: his urgent ask, desk note ${n.file}`
   );
@@ -129,7 +171,7 @@ export const ackText = (n: UrgentNoteSeen, arrivedAt: string) =>
 
 export function fallbackQuestion(n: UrgentNoteSeen, why: string, rescued?: string): string {
   return (
-    `Urgent. ${testLead(!!n.test)}${n.team} could not answer your urgent ask in time, so the desk answers itself: ${topicOf(n.about)}. ` +
+    `Urgent. ${testLead(!!n.test)}${n.team} could not answer your urgent ask in time, so the desk answers itself: ${topicOf(n.about)}.${yourWords(n)} ` +
     `Why: ${plain(why, 200)}. What the desk has now: ${whatWeHave(n.body)}. ` +
     (rescued ? `The desk woke ${rescued} to answer it in full; that answer comes here and on WhatsApp too.` : `The desk keeps it open and tells you here and on WhatsApp when it is answered.`) +
     ` — label: urgent — about: ${topicOf(n.about)} — ${OPTIONS} — context: his urgent ask, desk note ${n.file}`
@@ -141,7 +183,7 @@ export const fallbackText = (n: UrgentNoteSeen, why: string, rescued?: string) =
 
 export function answerQuestion(n: UrgentNoteSeen, answer: string): string {
   return (
-    `Urgent. ${testLead(!!n.test)}The answer to your urgent ask: ${topicOf(n.about)}. ${plain(answer)}` +
+    `Urgent. ${testLead(!!n.test)}The answer to your urgent ask: ${topicOf(n.about)}.${yourWords(n)} ${plain(answer)}` +
     ` — label: urgent — about: ${topicOf(n.about)} — ${OPTIONS} — context: his urgent ask answered, desk note ${n.file}`
   );
 }
@@ -151,6 +193,12 @@ export const answerText = (n: UrgentNoteSeen, answer: string) => `Answer: ${topi
 const live = (code: string | null) => !!code && !/^(failed|retired)\b/.test(code);
 /** the receipt or the error, as the log keeps it. */
 const said = (r: { ok: boolean; receipt?: string; error?: string }) => (r.ok ? r.receipt ?? "sent" : `failed: ${r.error ?? "unknown"}`);
+/** a card that was not written (a fetch timeout, a push refused): tried again. */
+const cardFailed = (code: string | null) => !!code && /^failed\b/.test(code);
+/** a WhatsApp that did not go and may on a later try (`already_sent` went; an empty text never will). */
+const waFailed = (wa: string | null) => !!wa && /^failed\b/.test(wa) && !/already_sent|\bempty\b/.test(wa);
+/** the gap before retry number `n` (0-based): the first gap, doubling, at most the max. */
+export const retryGap = (n: number) => Math.min(URGENT_RETRY_FIRST_MS * 2 ** Math.min(n, 20), URGENT_RETRY_MAX_GAP_MS);
 
 export function createUrgentAskWatch(d: UrgentAskDeps) {
   ensureUrgentAskTable(d.db);
@@ -163,8 +211,8 @@ export function createUrgentAskWatch(d: UrgentAskDeps) {
   };
   let busy = false;
 
-  async function tick(): Promise<{ acked: string[]; fellBack: string[]; answered: string[]; seeded: string[] }> {
-    const out = { acked: [] as string[], fellBack: [] as string[], answered: [] as string[], seeded: [] as string[] };
+  async function tick(): Promise<{ acked: string[]; fellBack: string[]; answered: string[]; seeded: string[]; retried: string[] }> {
+    const out = { acked: [] as string[], fellBack: [] as string[], answered: [] as string[], seeded: [] as string[], retried: [] as string[] };
     if (busy) return out;
     busy = true;
     try {
@@ -189,11 +237,54 @@ export function createUrgentAskWatch(d: UrgentAskDeps) {
         if (row.seeded) continue;
         const open = n.status === "open";
 
+        // 0. the current step's card or WhatsApp failed: try again, with a growing gap, within a day
+        const step = row.answer_at ? "answer" : row.fallback_at ? "fallback" : row.ack_at ? "ack" : undefined;
+        if (step && (open || step === "answer")) {
+          const stepAt = Date.parse((row as unknown as Record<string, string>)[`${step}_at`]);
+          const cardKey = `${step}_card` as "ack_card" | "fallback_card" | "answer_card";
+          const waKey = `${step}_wa` as "ack_wa" | "fallback_wa" | "answer_wa";
+          const due = !row.retry_at || t.getTime() >= Date.parse(row.retry_at);
+          if ((cardFailed(row[cardKey]) || waFailed(row[waKey])) && due && t.getTime() - stepAt < URGENT_RETRY_FOR_MS) {
+            const f: Partial<Row> = { retries: (row.retries ?? 0) + 1, retry_at: new Date(t.getTime() + retryGap((row.retries ?? 0) + 1)).toISOString() };
+            if (cardFailed(row[cardKey])) {
+              const q =
+                step === "answer"
+                  ? answerQuestion(n, d.answerOf?.(n) ?? n.answered ?? "It was answered; the answer is in its team's inbox.")
+                  : step === "fallback"
+                    ? fallbackQuestion(n, row.fallback_why ?? "no answer in 10 minutes", row.rescue && !/^none\b/.test(row.rescue) ? "the home Delivery Manager" : undefined)
+                    : ackQuestion(n, row.arrived_at);
+              const c = await d.card(n, q).catch((e) => ({ error: (e as Error).message }) as { code?: string; error?: string });
+              f[cardKey] = c.code ?? `failed: ${c.error ?? "unknown"}`;
+              if (c.code)
+                for (const [k, old] of [["ack_card", row.ack_card], ["fallback_card", row.fallback_card]] as const)
+                  if (k !== cardKey && live(old)) {
+                    await d.retire(n, old!, `${step === "answer" ? "answered" : "the desk answered itself"} in ${c.code}`).catch(() => undefined);
+                    f[k] = `retired ${old}`;
+                  }
+            }
+            if (waFailed(row[waKey])) {
+              const text =
+                step === "answer"
+                  ? answerText(n, d.answerOf?.(n) ?? n.answered ?? "It was answered; the answer is in its team's inbox.")
+                  : step === "fallback"
+                    ? fallbackText(n, row.fallback_why ?? "no answer in 10 minutes", row.rescue && !/^none\b/.test(row.rescue) ? "the home Delivery Manager" : undefined)
+                    : ackText(n, row.arrived_at);
+              const key = `urgent-ask:${n.key}:${step === "ack" ? "received" : step === "fallback" ? "desk-answer" : "answer"}`;
+              const w = await d.whatsapp(key, text, !!n.test).catch((e) => ({ ok: false, error: (e as Error).message }));
+              f[waKey] = !w.ok && /already_sent/.test(w.error ?? "") ? "sent (on an earlier try)" : said(w);
+            }
+            set(n.key, f);
+            out.retried.push(n.key);
+            console.log(`urgent ask ${n.key}: ${step} tried again (${f.retries}), card ${f[cardKey] ?? row[cardKey]}, WhatsApp ${f[waKey] ?? row[waKey]}`);
+            row = get(n.key)!;
+          }
+        }
+
         // 1. received: the card and the WhatsApp at once
         if (open && !row.ack_at && !row.fallback_at) {
           const c = await d.card(n, ackQuestion(n, row.arrived_at)).catch((e) => ({ error: (e as Error).message }) as { code?: string; error?: string });
           const w = await d.whatsapp(`urgent-ask:${n.key}:received`, ackText(n, row.arrived_at), !!n.test).catch((e) => ({ ok: false, error: (e as Error).message }));
-          set(n.key, { ack_at: t.toISOString(), ack_card: c.code ?? `failed: ${c.error ?? "unknown"}`, ack_wa: said(w) });
+          set(n.key, { ack_at: t.toISOString(), retries: 0, retry_at: null, ack_card: c.code ?? `failed: ${c.error ?? "unknown"}`, ack_wa: said(w) });
           out.acked.push(n.key);
           console.log(`urgent ask ${n.key}: received, card ${c.code ?? c.error}, WhatsApp ${said(w)}`);
           row = get(n.key)!;
@@ -209,7 +300,7 @@ export function createUrgentAskWatch(d: UrgentAskDeps) {
             const rescued = r.run ? `the home Delivery Manager` : undefined;
             const c = await d.card(n, fallbackQuestion(n, why, rescued)).catch((e) => ({ error: (e as Error).message }) as { code?: string; error?: string });
             const w = await d.whatsapp(`urgent-ask:${n.key}:desk-answer`, fallbackText(n, why, rescued), !!n.test).catch((e) => ({ ok: false, error: (e as Error).message }));
-            set(n.key, { fallback_at: t.toISOString(), fallback_why: why, fallback_card: c.code ?? `failed: ${c.error ?? "unknown"}`, fallback_wa: said(w), rescue: r.run ?? `none: ${r.why ?? "unknown"}` });
+            set(n.key, { fallback_at: t.toISOString(), retries: 0, retry_at: null, fallback_why: why, fallback_card: c.code ?? `failed: ${c.error ?? "unknown"}`, fallback_wa: said(w), rescue: r.run ?? `none: ${r.why ?? "unknown"}` });
             if (c.code && live(row.ack_card)) {
               await d.retire(n, row.ack_card!, `the desk answered itself in ${c.code}`).catch(() => undefined);
               set(n.key, { ack_card: `retired ${row.ack_card}` });
@@ -225,7 +316,7 @@ export function createUrgentAskWatch(d: UrgentAskDeps) {
           const answer = d.answerOf?.(n) ?? n.answered ?? "It was answered; the answer is in its team's inbox.";
           const c = await d.card(n, answerQuestion(n, answer)).catch((e) => ({ error: (e as Error).message }) as { code?: string; error?: string });
           const w = await d.whatsapp(`urgent-ask:${n.key}:answer`, answerText(n, answer), !!n.test).catch((e) => ({ ok: false, error: (e as Error).message }));
-          set(n.key, { answer_at: t.toISOString(), answer_card: c.code ?? `failed: ${c.error ?? "unknown"}`, answer_wa: said(w) });
+          set(n.key, { answer_at: t.toISOString(), retries: 0, retry_at: null, answer_card: c.code ?? `failed: ${c.error ?? "unknown"}`, answer_wa: said(w) });
           for (const old of [row.ack_card, row.fallback_card])
             if (c.code && live(old)) await d.retire(n, old!, `answered in ${c.code}`).catch(() => undefined);
           out.answered.push(n.key);

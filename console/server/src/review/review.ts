@@ -25,7 +25,7 @@ import type { NoteMark } from "./noteMarks.js";
 import { CARD_FIELDS_RULE, FEATURE_LIST_RULE } from "./cardRule.js";
 import { parsePostCardId, type PostCard, type PostCardInfo, type PostReview, type PostWriteResult } from "./postCards.js";
 export { CARD_FIELDS_RULE, FEATURE_LIST_RULE };
-import { addDecisionRow, addSwitchedOnRow, closeGoalStatus, parkProposedGoal, parksPress, readyProposedGoal, reopenGoalStatus, setSwitchedCell, tickDoneMeans, writeFollowups, type FollowupPick, type FollowupRow, type Suggestion } from "./followups.js";
+import { addDecisionRow, addSwitchedOnRow, closeGoalStatus, parkProposedGoal, parksPress, readyProposedGoal, releaseWaiting, reopenGoalStatus, setSwitchedCell, tickDoneMeans, writeFollowups, type FollowupPick, type FollowupRow, type Suggestion } from "./followups.js";
 import { targetGoals } from "./face.js";
 import { AttachError, ATTACH_MAX_PER_MESSAGE } from "../desk/attachLimits.js";
 import type { Attachments } from "../desk/attachments.js";
@@ -169,13 +169,14 @@ export type RunReview = z.infer<typeof runReview>;
 /** his feedback, Not yet and Decline words are never cut or refused below this (HIS_WORDS_MAX). */
 export const RELAUNCH_MAX = HIS_WORDS_MAX;
 
-/** What the Delivery Manager does with started follow-ups that wait on his Mac or his yes (never dispatched). */
+/** What the Delivery Manager does with started follow-ups that wait on his Mac, his yes or an open row (never dispatched). */
 export function waitingLine(waits: FollowupRow[]): string {
   const mac = waits.filter((m) => m.needs === "mac");
   const yes = waits.filter((m) => m.needs === "yes");
   return [
     mac.length ? `Waiting on his Mac, never dispatch: ${mac.map((m) => `${m.ref} ${m.title}`).join("; ")}: write its Mac-agent ticket (scripts/laptop_ticket.py) unless one already carries it.` : "",
     yes.length ? `Waiting on his yes, never dispatch: ${yes.map((m) => `${m.ref} ${m.title}`).join("; ")}: post its one coded ask under Waiting on unless one already asks it.` : "",
+    ...waits.filter((m) => m.on?.length).map((m) => `Waiting on ${m.on!.join(", ")}, never dispatch: ${m.ref} ${m.title}: it turns ready when that row closes.`),
   ].filter(Boolean).join(" ");
 }
 
@@ -769,6 +770,7 @@ export function createReview(db: DB, o: ReviewOptions) {
     if (chose && pick.plan && !sug.length && !keeps && !parkPressed) picks.push({ title: decisionWords(pick.plan), why: `you chose ${chose}`, start: true });
     const by = who();
     let made: FollowupRow[] = [];
+    let released: string[] = [];
     const closesGoal = r.tag === "goal" || r.tag === "ask";
     const what = closesGoal ? (r.tag === "ask" ? "ask complete" : `goal ${r.closes.epic} closed`) : r.tag === "line" && r.line ? `${r.line.id} met` : "step complete";
     const w = await writeRow(
@@ -786,6 +788,10 @@ export function createReview(db: DB, o: ReviewOptions) {
         if ("skip" in f) return f;
         t = f.text;
         made = f.rows;
+        // rows that waited on this one turn ready now it is closed
+        const rel = releaseWaiting(t, r.ref, date);
+        t = rel.text;
+        released = rel.rows;
         if ((r.tag === "line" || closesGoal) && r.line) t = tickDoneMeans(t, r.line.id) ?? t;
         // approving a held one-pager draft makes it the owner's one-pager, in the same commit as the row.
         t = hooks.heldDraft.approve(t, r.ref, date, by) ?? t;
@@ -796,7 +802,7 @@ export function createReview(db: DB, o: ReviewOptions) {
     if (!w.ok) return landMoved(id, r, w.result, pressed);
     o.readModel?.patch({ kind: "review", id, op: "closed" });
     const done: ReviewItem = { ...item, state: "approved", status: `done (approved by ${by} ${new Date().toISOString().slice(0, 10)})`, ...(w.write.sha ? { sha: w.write.sha } : {}), followupRows: made };
-    const started = made.filter((m) => m.status === "ready");
+    const started = [...made.filter((m) => m.status === "ready"), ...released.map((ref) => ({ ref, title: `(was waiting on ${r.ref}, now ready)` }))];
     const waits = made.filter((m) => m.status === "waiting");
     const target = relaunchTarget(r);
     if ((started.length || waits.length) && target && o.cycle) {
@@ -854,6 +860,7 @@ export function createReview(db: DB, o: ReviewOptions) {
     const offs: { title: string; goal: string; why: string }[] = [];
     const newGoals: { goal: string; rel: string; title: string }[] = [];
     let made: FollowupRow[] = [];
+    let released: string[] = [];
     const plain = sug.map((s, i) => ({ s, i })).filter((x) => !x.s.target);
     const picks: FollowupPick[] = plain.map(({ s, i }) => ({ title: s.title, ...(s.why ? { why: s.why } : {}), start: start.has(i) }));
     const closesGoal = r.tag === "goal" || r.tag === "ask";
@@ -885,6 +892,9 @@ export function createReview(db: DB, o: ReviewOptions) {
           t = f.text;
           made = f.rows;
         }
+        const rel = releaseWaiting(t, r.ref, date);
+        t = rel.text;
+        released = rel.rows;
         files.set(r.path, t);
         for (const [i, s] of sug.entries()) {
           if (!s.target) continue;
@@ -957,6 +967,7 @@ export function createReview(db: DB, o: ReviewOptions) {
     const waits = made.filter((m) => m.status === "waiting");
     const wake = [
       ...made.filter((m) => m.status === "ready").map((m) => `${m.ref} ${m.title} (in ${r.path})`),
+      ...released.map((ref) => `${ref} (was waiting on ${r.ref}, now ready, in ${r.path})`),
       ...started.map((x) => `${x.ref} ${x.title} (in ${x.rel})`),
       ...newGoals.map((x) => `the new goal ${x.goal} ${x.title} (${x.rel}, now ready: dispatch a Delivery Manager on it)`),
     ];

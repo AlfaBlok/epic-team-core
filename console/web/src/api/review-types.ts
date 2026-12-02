@@ -163,7 +163,7 @@ export interface ReviewItem {
   iteration?: number;
   /** Other open cards that complete the same Done-means line (all but the last read as a step). */
   lineWith?: string[];
-  followupRows?: { ref: string; title: string; status: "ready" | "draft" | "waiting"; needs?: "mac" | "yes" }[];
+  followupRows?: { ref: string; title: string; status: "ready" | "draft" | "waiting"; needs?: "mac" | "yes"; on?: string[] }[];
   /** `card` = on the owner's list; the rest stays with the agents (closes itself, needs evidence, card needs rewriting). */
   verdict?: ReviewVerdict;
   /** the card face (the approved mockup), read from the row's card file and its spines. */
