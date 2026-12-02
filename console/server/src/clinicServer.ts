@@ -20,7 +20,7 @@ import path from "node:path";
 import Database from "better-sqlite3";
 import { Hono } from "hono";
 import type { DB } from "./db.js";
-import { clinicsIn, createClinicDemo, mountClinicDemo } from "./clinicDemo.js";
+import { clinicsIn, createClinicDemo, mountClinicDemo, sweepCallText } from "./clinicDemo.js";
 import { createClinicIntake, mountClinicIntake } from "./clinicIntake.js";
 import { createLetters, lettersIn, mountLetters } from "./clinicLetters.js";
 import { createInvites, mountInvites } from "./clinicInvites.js";
@@ -140,7 +140,9 @@ export function createClinicServer(o: ClinicServerOpts) {
     app.route("/api", api);
     return app;
   };
-  return { demo, public: make(PUBLIC_PATHS, CHECKOUT), staff: make(STAFF_PATHS) };
+  // Legal clearance row 14: each call's text is deleted after its clinic's period (default 30 days).
+  const sweep = () => sweepCallText(db, clinicsIn(o.clinicsDir)(), (o.now ?? Date.now)());
+  return { demo, sweep, public: make(PUBLIC_PATHS, CHECKOUT), staff: make(STAFF_PATHS) };
 }
 
 /** how many records of each clinic table this DB holds (the move's check and /api/clinic-de/where). */
@@ -166,6 +168,16 @@ export function startClinicServer(env: NodeJS.ProcessEnv = process.env) {
     key,
     ...(env.CONSOLE_STATIC_DIR ? { staticDir: env.CONSOLE_STATIC_DIR } : {}),
   });
+  const sweep = () => {
+    try {
+      const n = s.sweep();
+      if (n) console.log(`epic clinic (Germany): call text deleted from ${n} call(s) past their clinic's period`);
+    } catch (e) {
+      console.error("epic clinic (Germany): call text sweep:", (e as Error).message);
+    }
+  };
+  sweep();
+  setInterval(sweep, 3_600_000).unref();
   const none = new Map<string, number>();
   const pub = Number(env.CLINIC_PUBLIC_PORT || 8790);
   const staff = Number(env.CLINIC_STAFF_PORT || 8791);

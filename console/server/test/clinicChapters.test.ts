@@ -12,6 +12,8 @@ const DIR = fs.mkdtempSync(path.join(os.tmpdir(), "clinic-chapters-"));
 const base = { clinic: "Harbour Dental", city: "Galway", lang: "en", receptionist: "Aoife", hours: { lunes: ["08:30-13:00"], martes: ["08:30-13:00"], miércoles: ["08:30-13:00"], jueves: ["08:30-13:00"], viernes: ["08:30-13:00"] }, services: [{ name: "Scale and polish", price: "80 euro", minutes: 30 }] };
 fs.writeFileSync(path.join(DIR, "harbour-dental-demo.json"), JSON.stringify({ slug: "harbour-dental-demo", madeUp: true, ...base, training: [{ lesson: "Emergencies are booked the same day.", from: "Set-up meeting with the practice manager", at: "2026-11-29" }] }));
 fs.writeFileSync(path.join(DIR, "real-clinic.json"), JSON.stringify({ slug: "real-clinic", ...base, clinic: "Real Clinic" }));
+// the company's own front desk (an `ours` clinic), first customer of itself
+fs.writeFileSync(path.join(DIR, "our-desk.json"), JSON.stringify({ slug: "our-desk", clinic: "Our Co", city: "Cork", lang: "en", ours: { name: "Sam's agent", person: "Sam" }, hours: { lunes: ["10:00-18:00"] }, services: [{ name: "Front desk", price: "150 euro a month" }], sales: { company: "Our Co", what: "One AI receptionist.", price: "150 euro a month", trialDays: 30, setup: "One call.", followUp: "a call with Sam" } }));
 const HOME = fs.mkdtempSync(path.join(os.tmpdir(), "clinic-home-"));
 fs.mkdirSync(path.join(HOME, "docs", "totems"), { recursive: true });
 fs.writeFileSync(path.join(HOME, "docs", "totems", "epic-clinic.json"), JSON.stringify({ wheel: { tabs: [{ id: "table", label: "Key results", kind: "engine" }, { id: "agent", label: "Agent", kind: "data" }, { id: "customers", label: "Customers", kind: "data", holds: "One record per person." }, { id: "calls", label: "Calls", kind: "data" }, { id: "training", label: "Training", kind: "data" }] } }));
@@ -100,6 +102,28 @@ describe("Epic Clinic chapters", () => {
     const { app } = setup();
     expect(await (await app.request("/api/public/clinic/harbour-dental-demo")).text()).toContain('["find_customer","free_slots"');
     expect(await (await app.request("/api/public/clinic/real-clinic")).text()).not.toContain("find_customer");
+  });
+  it("the front desk's inbox: a call-back asked for is a task, an answered question is settled, a silent press is no card", async () => {
+    const { demo, app } = setup();
+    now = Date.parse("2026-12-02T10:00:00Z");
+    const a = await demo.start("our-desk", "10.0.0.6");
+    demo.end("our-desk", a.call, { transcript: [{ who: "voice", text: "Hi" }, { who: "caller", text: "How much is it for a small practice?" }] });
+    now += 60_000;
+    const b = await demo.start("our-desk", "10.0.0.7");
+    await demo.tool("our-desk", b.call, "book_follow_up", { name: "Mary Dale", clinic: "Dale Physio", contact: "mary@example.com", when: "Thursday morning", needs: "after-hours calls" });
+    demo.end("our-desk", b.call, { transcript: [{ who: "voice", text: "Hi" }, { who: "caller", text: "Can Sam call me?" }] });
+    now += 60_000;
+    const c = await demo.start("our-desk", "10.0.0.8");
+    demo.end("our-desk", c.call, { transcript: [{ who: "voice", text: "Hi" }] });
+    const h = await (await app.request("/api/clinic-demo/chapters/our-desk")).text();
+    expect(h).toContain('id="inbox"');
+    expect(h).toContain("1 needs you, 1 settled by Sam&#39;s agent.");
+    expect(h).toContain(`<li class="task" data-call="${b.call}">`);
+    expect(h).toContain("Call Mary Dale back, Thursday morning on mary@example.com: after-hours calls");
+    expect(h).toContain(`<li class="settled" data-call="${a.call}">`);
+    expect(h).toContain("How much is it for a small practice?");
+    expect(h).not.toContain(`data-call="${c.call}"`);
+    expect(h).toContain("Not yet: waits on a WhatsApp Business number");
   });
   it("chapters fall back to the deck's four without a product file", () => {
     expect(clinicTabs(undefined).map((t) => t.label)).toEqual(["Agent", "Customers", "Calls", "Training"]);

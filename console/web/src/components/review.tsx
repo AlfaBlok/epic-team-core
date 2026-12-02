@@ -643,17 +643,22 @@ export function decisionChoices(face: Pick<CardFace, "decision" | "options" | "n
     const said = /recommends?\s+(?:to\s+|the\s+)?["“']?([a-z0-9]+)/i.exec(decision)?.[1]?.toLowerCase();
     return said === word;
   };
+  // E948-S243: the same words the server reads (server/src/review/followups.ts parksPress): `Park: show me more first`,
+  // `Keep looking: …`, `No: …` park every next step; the console started them four times before this.
   const parks = (label: string) => {
-    const [answer, ...rest] = label.split(":");
-    const step = rest.join(":").trim();
-    return /^(?:park|drop|stop|leave|not now|keep it parked)\b/i.test(step) || /^(?:no|not now)\b/i.test(answer.trim());
+    const i = label.indexOf(":");
+    const answer = (i < 0 ? label : label.slice(0, i)).trim().replace(/^["'“]+/, "");
+    const step = i < 0 ? "" : label.slice(i + 1).trim();
+    return /^(?:park|no|not now|not yet|later|wait|hold|keep looking|drop|stop)\b/i.test(answer) || /^(?:park|drop|stop|leave|not now|not yet|keep it parked)\b/i.test(step);
   };
+  // a step the card itself marks `park:` stays parked whatever button he presses
+  const startTitles = joinSteps(next.filter((s) => s.recommend !== "park").map((s) => s.title));
   const subOf = (label: string, start: boolean) =>
     start
       ? /:\s*plan\b/i.test(label)
-        ? `The team writes a detailed plan${titles ? ` for ${titles}` : ""} and brings it to you before building.`
-        : titles
-          ? `The team starts: ${titles}.`
+        ? `The team writes a detailed plan${startTitles ? ` for ${startTitles}` : ""} and brings it to you before building.`
+        : startTitles
+          ? `The team starts: ${startTitles}.`
           : "The team takes your answer and goes on."
       : titles
         ? `${titles} ${next.length === 1 ? "stays" : "stay"} parked on the goal. Nothing new starts.`
@@ -1013,10 +1018,13 @@ function ReviewCardBody({ closedRefs, ...card }: CardProps & { closedRefs?: Set<
       return;
     }
     const idx = next.map((_, i) => i);
+    // E948-S243: a `park:` step of the card stays parked on a start button too
+    const go = idx.filter((i) => next[i].recommend !== "park");
+    const stay = idx.filter((i) => next[i].recommend === "park");
     const plain = (face.decision ?? "").split("?")[0].replace(/^(?:do|should|shall|will|can|would) (?:we|the team|i)\s+/i, "").trim();
     const plan = !next.length && c.start && plain ? `${/:\s*plan\b/i.test(c.label) ? "Plan" : "Do"}: ${plain}` : undefined;
     void act(`choice:${c.label}`, () =>
-      api.completeReviewItem(item.id, { ...(c.start ? { start: idx, park: [] } : { park: idx }), ...(switches && c.start ? { why: next.map(() => "") } : {}), choice: c.label, ...(plan ? { plan } : {}) }),
+      api.completeReviewItem(item.id, { ...(c.start ? { start: go, park: stay } : { park: idx }), ...(switches && c.start ? { why: next.map(() => "") } : {}), choice: c.label, ...(plan ? { plan } : {}) }),
     );
   };
   const spine = githubFile(item.github, item.path ?? "");

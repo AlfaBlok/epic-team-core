@@ -296,7 +296,61 @@ export interface ChaptersData {
   week: ClinicWeek;
   customers: { name: string; key: string; calls: number; firstAt: string; lastAt: string; next?: string }[];
   calls: { id: string; startedAt: string; who?: string; reason?: string; lines: number; booked: number; tickets: number; first?: string }[];
+  /** the front desk's inbox (the owner's note, 2 Dec 2026: "a reception ourselves live ... with an inbox behind it"): one
+   * card per call a caller spoke on, green when the agent settled it, a task when it needs a person. */
+  inbox: InboxCard[];
   voice: string;
+}
+export interface InboxCard {
+  call: string;
+  at: string;
+  state: "task" | "settled";
+  /** who called, in their words (a lead's "who" and clinic, a follow-up's name), or "not said". */
+  who: string;
+  /** what they wanted: a lead's asks, else the caller's first words. */
+  asked: string;
+  /** what the agent did (settled) or what the team must do (task), one line each. */
+  lines: string[];
+}
+
+/** how many calls the inbox reads, newest first. */
+export const INBOX_CALLS = 30;
+
+/** the inbox of one clinic's front desk: each call with caller words is one card; a ticket still open or a call-back
+ * someone asked for makes it a task, everything else the agent settled on the call. */
+export function inboxCards(db: DB, slug: string, tickets?: (slug: string, call: string) => ClinicTicket[]): InboxCard[] {
+  const rows = db.prepare("SELECT id, started_at, transcript FROM clinic_calls WHERE slug = ? AND kind = 'reception' ORDER BY started_at DESC LIMIT ?").all(slug, INBOX_CALLS) as {
+    id: string;
+    started_at: string;
+    transcript: string | null;
+  }[];
+  const out: InboxCard[] = [];
+  for (const r of rows) {
+    const said = (r.transcript ? (JSON.parse(r.transcript) as { who: string; text: string }[]) : []).filter((l) => l.who === "caller" && one(l.text));
+    const books = (db.prepare("SELECT kind, date, time, data FROM clinic_bookings WHERE call_id = ? ORDER BY at").all(r.id) as { kind: string; date?: string; time?: string; data: string }[]).map((b) => ({
+      ...b,
+      d: JSON.parse(b.data) as Record<string, string | undefined>,
+    }));
+    if (!said.length && !books.length) continue; // a press nobody spoke on is no message
+    const lead = books.find((b) => b.kind === "lead")?.d;
+    const follow = books.filter((b) => b.kind === "follow_up").map((b) => b.d);
+    const open = (tickets?.(slug, r.id) ?? []).filter((t) => !/^(hecho|done)/i.test(t.status));
+    const real = (v?: string) => (v && !/^(not said|no lo dijo|none|n\/a)$/i.test(v.trim()) ? one(v) : "");
+    const who = [real(follow[0]?.name) || real(lead?.who), real(follow[0]?.clinic) || real(lead?.clinic)].filter(Boolean).join(", ") || "not said";
+    const asked = cut(real(lead?.asks) || one(said[0]?.text ?? ""), 160) || "no words";
+    const lines: string[] = [
+      ...follow.map((f) => `Call ${real(f.name) || "them"} back${real(f.when) ? `, ${real(f.when)}` : ""}${real(f.contact) ? ` on ${real(f.contact)}` : ""}${real(f.needs) ? `: ${cut(real(f.needs), 120)}` : ""}`),
+      ...open.map((t) => `Answer: ${cut(one(t.need), 140)}${t.due ? `, promised by ${sayDay(t.due)}` : ""}`),
+    ];
+    const state = lines.length ? "task" : "settled";
+    if (!lines.length) {
+      for (const b of books.filter((x) => x.kind === "appointment")) lines.push(`Booked ${b.d.service || "an appointment"} for ${b.d.name ?? "them"}, ${sayDay(b.date ?? "")} at ${b.time}`);
+      if (real(lead?.answer)) lines.push(`Their answer: ${cut(real(lead?.answer), 80)}`);
+      if (!lines.length) lines.push("Answered on the call");
+    }
+    out.push({ call: r.id, at: r.started_at, state, who, asked, lines });
+  }
+  return out;
 }
 
 /** the customers and the last calls of a clinic, for its chapters page. */
@@ -323,7 +377,7 @@ export function chaptersData(db: DB, c: Clinic, now: number, tabs: ChapterTab[],
       first: lines.find((l) => l.who === "caller")?.text,
     };
   });
-  return { tabs, week: clinicWeek(db, c.slug, now, tickets), customers, calls, voice };
+  return { tabs, week: clinicWeek(db, c.slug, now, tickets), customers, calls, inbox: inboxCards(db, c.slug, tickets), voice };
 }
 
 const PAGE_CSS = `
@@ -357,21 +411,38 @@ td.n{font-variant-numeric:tabular-nums}
 .brief h3{font-size:1rem}
 .brief p.small{margin-top:4px}
 .empty{margin-top:16px;color:var(--muted)}
+.inbox{list-style:none;padding:0;margin:20px 0 0;display:grid;gap:10px}
+.inbox li{border:1px solid var(--rule);border-left:4px solid var(--rule);border-radius:var(--radius);padding:12px 16px;background:var(--paper)}
+.inbox li.task{border-left-color:var(--signal)}
+.inbox li.settled{border-left-color:#2f7d4f}
+.inbox .st{font-size:.75rem;letter-spacing:.06em;text-transform:uppercase;font-weight:600}
+.inbox li.task .st{color:var(--signal)}
+.inbox li.settled .st{color:#2f7d4f}
+.inbox b{display:block;margin-top:4px;font-weight:600}
+.inbox p{margin:4px 0 0}
+.inbox span.meta{display:block;font-size:.8125rem;color:var(--muted);margin-top:4px}
 :target{outline:2px solid var(--signal);outline-offset:6px;border-radius:4px}
 @media (max-width:40rem){.flow i{display:none}.flow div{flex-basis:100%}th:nth-child(3),td:nth-child(3){display:none}}
 `;
 
 /** one clinic's chapters, one page: the answer, the loop drawn in one line, then each chapter of its product file. */
 export function chaptersPage(c: Clinic, d: ChaptersData): string {
-  const who = c.receptionist ?? "Your receptionist";
+  const who = c.receptionist ?? c.ours?.name ?? "Your receptionist";
+  const tasks = d.inbox.filter((x) => x.state === "task").length;
   const w = d.week;
   const b = briefingLines(c, w);
   const answer = `${who} answered ${w.answered} of ${w.calls} call${w.calls === 1 ? "" : "s"} this week, remembered ${w.remembered} returning caller${w.remembered === 1 ? "" : "s"} and could not answer ${w.couldNot.length} question${w.couldNot.length === 1 ? "" : "s"}.`;
   const section: Record<string, () => string> = {
     agent: () => `<table><tbody>
 <tr><th scope="row">Receptionist</th><td>${esc(who)}, ${c.lang === "en" ? "English" : c.lang === "ca" ? "Catalan" : "Spanish"}</td></tr>
-<tr><th scope="row">Phone</th><td>On: every call on the practice's line</td></tr>
-<tr><th scope="row">WhatsApp</th><td>Coming</td></tr>
+${
+  c.ours
+    ? `<tr><th scope="row">Web</th><td>On: the call button on the landing page, open to anyone</td></tr>
+<tr><th scope="row">Phone</th><td>Not yet: no number on the line</td></tr>
+<tr><th scope="row">WhatsApp</th><td>Not yet: waits on a WhatsApp Business number</td></tr>`
+    : `<tr><th scope="row">Phone</th><td>On: every call on the practice's line</td></tr>
+<tr><th scope="row">WhatsApp</th><td>Coming</td></tr>`
+}
 <tr><th scope="row">Email</th><td>Coming</td></tr>
 <tr><th scope="row">Remembers callers</th><td>${remembers(c) ? "On" : "Off"}</td></tr>
 ${(c.objectives ?? []).map((o, i) => `<tr><th scope="row">Objective ${i + 1}</th><td>${esc(o.goal)}${o.target ? `, ${esc(o.target)}` : ""}</td></tr>`).join("\n")}
@@ -403,6 +474,14 @@ ${
 <h3 style="margin-top:28px">To teach her next</h3>
 ${w.couldNot.length ? `<ul class="list">${w.couldNot.map((n) => `<li>${esc(n)}<span>She could not answer it, so the team got a task</span></li>`).join("")}</ul>` : `<p class="empty">Nothing: she answered every question this week.</p>`}`,
   };
+  const inbox = d.inbox.length
+    ? `<ul class="inbox">${d.inbox
+        .map(
+          (x) => `<li class="${x.state}" data-call="${esc(x.call)}"><span class="st">${x.state === "task" ? "Needs you" : `Settled by ${esc(who)}`}</span>
+<b>${esc(x.asked)}</b>${x.lines.map((l) => `<p>${esc(l)}</p>`).join("")}<span class="meta">${esc(x.who)} · ${esc(when(x.at))}</span></li>`,
+        )
+        .join("\n")}</ul>`
+    : `<p class="empty">Nothing yet. Every call a caller speaks on lands here as one card.</p>`;
   const tabs = d.tabs.filter((t) => section[t.id]);
   return `<!doctype html>
 <html lang="en"><head>${brandHead(`${c.clinic} · chapters`, PAGE_CSS)}</head><body>
@@ -417,7 +496,8 @@ ${brandNav(c.sales?.company ?? "Epic Clinic")}
 <div><b>Training</b><span>${(c.training ?? []).length} lessons, measured weekly</span></div><i>→</i>
 <div><b>Monday briefing</b><span>Her week, to you on WhatsApp</span></div>
 </div>
-<nav class="tabs" aria-label="Chapters">${tabs.map((t) => `<a href="#${esc(t.id)}">${esc(t.label)}</a>`).join("")}<a href="#briefing">Briefing</a></nav>
+<nav class="tabs" aria-label="Chapters"><a href="#inbox">Inbox</a>${tabs.map((t) => `<a href="#${esc(t.id)}">${esc(t.label)}</a>`).join("")}<a href="#briefing">Briefing</a></nav>
+<section class="ch" id="inbox"><h2>Inbox</h2><p class="holds" data-testid="inbox-count">${tasks} need${tasks === 1 ? "s" : ""} you, ${d.inbox.length - tasks} settled by ${esc(who)}. Every call is one card: green when ${esc(who)} settled it, a task when it needs a person.</p>${inbox}</section>
 ${tabs.map((t) => `<section class="ch" id="${esc(t.id)}"><h2>${esc(t.label)}</h2>${t.holds ? `<p class="holds">${esc(t.holds)}</p>` : ""}${section[t.id]()}</section>`).join("\n")}
 <section class="ch" id="briefing"><h2>Monday briefing</h2><p class="holds">Every Monday morning her week reaches you on WhatsApp, as this card.</p>
 <div class="brief"><h3>${esc(b.title)}</h3><p class="small">${esc(sayDay(w.from))} to ${esc(sayDay(w.to))}</p>

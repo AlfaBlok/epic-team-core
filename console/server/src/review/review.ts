@@ -25,7 +25,7 @@ import type { NoteMark } from "./noteMarks.js";
 import { CARD_FIELDS_RULE, FEATURE_LIST_RULE } from "./cardRule.js";
 import { parsePostCardId, type PostCard, type PostCardInfo, type PostReview, type PostWriteResult } from "./postCards.js";
 export { CARD_FIELDS_RULE, FEATURE_LIST_RULE };
-import { addDecisionRow, addSwitchedOnRow, closeGoalStatus, parkProposedGoal, readyProposedGoal, reopenGoalStatus, setSwitchedCell, tickDoneMeans, writeFollowups, type FollowupPick, type FollowupRow, type Suggestion } from "./followups.js";
+import { addDecisionRow, addSwitchedOnRow, closeGoalStatus, parkProposedGoal, parksPress, readyProposedGoal, reopenGoalStatus, setSwitchedCell, tickDoneMeans, writeFollowups, type FollowupPick, type FollowupRow, type Suggestion } from "./followups.js";
 import { targetGoals } from "./face.js";
 import { AttachError, ATTACH_MAX_PER_MESSAGE } from "../desk/attachLimits.js";
 import type { Attachments } from "../desk/attachments.js";
@@ -751,6 +751,12 @@ export function createReview(db: DB, o: ReviewOptions) {
     const all = [...start, ...park];
     if (all.some((i) => !Number.isInteger(i) || i < 0 || i >= sug.length) || [...start].some((i) => park.has(i)) || new Set(all).size !== sug.length)
       return { error: 422, code: "followups_incomplete", message: `every suggested follow-up must be started or parked, none dropped (${sug.length} suggested); nothing changed`, item };
+    // E948-S243: the press is his word, read here whatever the page sent. A Park-like decision button parks every next
+    // step; on any decision button a step the card itself marks `park:` stays parked (only the per-step switch of a
+    // review card can start it).
+    const parkPressed = !!pick.choice && parksPress(decisionWords(pick.choice));
+    if (pick.choice)
+      for (const i of [...start]) if (parkPressed || sug[i]?.recommend === "park") (start.delete(i), park.add(i));
     if (sug.some((s) => s.target)) return completeSwitches(id, r, item, sug, start, pick.why ?? []);
     // E948-S69: a decision card's button carries his pick (`Yes: plan it`): the started steps are planned first, and a
     // decision with no next step starts its plan as a new row; the pick is written on the row's status.
@@ -760,7 +766,7 @@ export function createReview(db: DB, o: ReviewOptions) {
     // a choice that keeps or closes what is live ("Yes: keep it", "Yes: close it") has no next step, so it starts no row
     // (a row "Do: Is this …? (you chose Yes: keep it)" had nothing to build)
     const keeps = !!chose && /:\s*(keep|close)\b/i.test(chose);
-    if (chose && pick.plan && !sug.length && !keeps) picks.push({ title: decisionWords(pick.plan), why: `you chose ${chose}`, start: true });
+    if (chose && pick.plan && !sug.length && !keeps && !parkPressed) picks.push({ title: decisionWords(pick.plan), why: `you chose ${chose}`, start: true });
     const by = who();
     let made: FollowupRow[] = [];
     const closesGoal = r.tag === "goal" || r.tag === "ask";

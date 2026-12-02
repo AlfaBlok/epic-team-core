@@ -119,7 +119,7 @@ describe("the Catalan call-me page", () => {
     // the new clinic loads, its page answers, and its receptionist speaks Catalan on its try days
     const c = loadClinics(dir).get("clinica-dental-montseny-girona")!;
     expect(c).toBeTruthy();
-    expect(clinicGreeting(c)).toBe("Hola, Clínica Dental Montseny, l'atén Laia. En què el puc ajudar?");
+    expect(clinicGreeting(c)).toBe("Hola, Clínica Dental Montseny, l'atén Laia, la recepcionista d'intel·ligència artificial de la clínica. La clínica guarda una nota escrita d'aquesta trucada, i el seu avís de privacitat, al seu web, n'explica més. En què el puc ajudar?");
     expect(clinicPrompt(c)).toMatch(/^# Idioma: parles sempre en català/);
     expect(clinicPrompt(c)).toMatch(/la recepcionista por voz de Clínica Dental Montseny, una clínica dental en Girona/);
     expect(clinicPrompt(c)).toMatch(/No perdre cap trucada a l'hora de dinar/);

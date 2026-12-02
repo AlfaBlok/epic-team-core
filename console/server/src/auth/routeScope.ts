@@ -93,6 +93,9 @@ const OPEN: [string, RegExp][] = [
   // a trial clinic's magic link: its own receptionist page, the link's key the credential; its calls ride the
   // calls route above with the same key.
   ["GET", /^\/api\/public\/clinic\/[a-z0-9-]{2,41}\/trial$/],
+  // the two-sided demo's private page (clinicBoss.ts): the link's key is the credential; its calls ride the
+  // calls route above with the same key.
+  ["GET", /^\/api\/public\/clinic\/[a-z0-9-]{2,41}\/demo$/],
   // a tracked link from an email (crm/routes.ts): the click is filed as an event, then the browser goes on to the
   // address stored when the link was made (never one from the request, so no open redirect).
   ["GET", /^\/l\/[A-Za-z0-9_-]{8,40}$/],

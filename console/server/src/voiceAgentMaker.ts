@@ -4,6 +4,7 @@ import { agentBody, elevenCalls, type CallLang, type ElevenCalls } from "./voice
 import { CLINIC_CALL_MAX_S, CLINIC_TOOLS, SALES_TOOLS_EN, clinicAgentName, clinicGreeting, clinicLang, clinicPrompt, salesAgentName, salesGreeting, salesPromptEn, type Clinic, type ClinicCallKind } from "./clinicDemo.js";
 import { CLINIC_SETUP_MAX_S, SETUP_TOOLS, setupAgentName, setupGreeting, setupPrompt } from "./clinicSetup.js";
 import { oursAgentName, oursGreeting, oursPromptEn } from "./clinicOurs.js";
+import { BOSS_CALL_MAX_S, BOSS_TOOLS, bossAgentName, bossGreeting, bossPromptEn } from "./clinicBoss.js";
 
 /**
  * The one way to make a voice agent from a workspace's chapters. Every agent other people call (a practice's
@@ -114,6 +115,24 @@ export function clinicAgentBody(c: Pick<Clinic, "voiceId"> & { lang?: Clinic["la
  * `reception` is the company's own agent when the file has `ours`. `other`: the id of the other agent of a two-agent line.
  */
 export function clinicAgentSpec(c: Clinic, kind: ClinicCallKind = "reception", other?: string): AgentSpec {
+  // boss mode: a second agent with the receptionist's name, voice and practice facts, talking to the owner
+  // and driving the inbox screen with its page's client tools; no hand-over, its own id kept apart
+  if (kind === "boss" && c.boss)
+    return {
+      role: "boss",
+      workspace: c,
+      name: bossAgentName(c),
+      tags: ["clinic-boss", c.slug],
+      lang: clinicLang(c),
+      prompt: () => bossPromptEn(c),
+      firstMessage: () => bossGreeting(c),
+      tools: () => BOSS_TOOLS as any,
+      voiceId: c.voiceId,
+      maxS: BOSS_CALL_MAX_S,
+      endCall: "End the call when your boss says goodbye, after a short goodbye and without asking anything.",
+      transfers: [],
+      keptAs: `eleven_clinic_boss_${c.slug}_agent_id`,
+    };
   const setup = kind === "setup";
   const sales = kind === "sales" && !!c.rep && !!c.sales;
   // the company's own agent: one agent, our own, in its person's cloned voice; no receptionist, no hand-over

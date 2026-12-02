@@ -6,7 +6,7 @@ import { openDb, type DB } from "../src/db.js";
 import { createSpineWriter } from "../src/inbox/spineWrite.js";
 import { createStore } from "../src/store.js";
 import { createReview, type ReviewItem } from "../src/review/review.js";
-import { closeGoalStatus, parseFollowups, reopenGoalStatus, tickDoneMeans } from "../src/review/followups.js";
+import { closeGoalStatus, parksPress, parseFollowups, reopenGoalStatus, tickDoneMeans } from "../src/review/followups.js";
 import { computeReviewRows } from "../src/review/rows.js";
 import { makeRepo, spineText, web } from "./reviewFixture.js";
 
@@ -78,6 +78,15 @@ const byRef = async (review: ReturnType<typeof setup>["review"], ref: string) =>
   await review.list({ wait: true });
   return (await review.list()).find((i) => i.ref === ref) as ReviewItem;
 };
+
+describe("E948-S243 parksPress reads his real buttons", () => {
+  it("parks on every not-now button he pressed, starts on the yes ones", () => {
+    for (const l of ["Keep looking: more Dutch homes, further out", "Park: show me more first", "Park: keep the year as a plan", "Park it: the page stays, nothing is built", "Park: stop the Dutch house search", "No: park it", "Not yet", "Yes: park it"])
+      expect(parksPress(l), l).toBe(true);
+    for (const l of ["Yes: plan a town viewing day", "Yes: we find winter lets in the coast", "Try it: the partner tests it with 10 builders", "Yes: keep it", "Yes: plan it", "Answered: day 6 learns from my picks"])
+      expect(parksPress(l), l).toBe(false);
+  });
+});
 
 describe("E948-S24 followups in the row", () => {
   it("parses started, start / park suggestions, confirm and completes", () => {
@@ -256,17 +265,18 @@ describe("E948-S24 closing a goal hides its open items until it is reopened (acc
 // E948-S69 (the owner 2026-11-13, vn_9e6f5fa4: "when we have decisions, then the buttons need to be the decisions ... what
 // I'm clicking is what's the next step"): a decision button closes the card with his pick written on the row.
 describe("E948-S69 a decision button writes his pick", () => {
-  it("Yes: plan it starts every next step as a plan, and the row says what he chose", async () => {
+  it("Yes: plan it starts every next step as a plan, a step the card parks stays parked, and the row says what he chose", async () => {
     const { review, woke } = setup();
     const s3 = await byRef(review, "E959-S3");
+    // the page sends both as started (the 1 Dec press); the card's own `park` step stays parked (E948-S243)
     const r = await review.complete(s3.id, { start: [0, 1], park: [], choice: "Yes: plan it" });
     if ("error" in r) throw new Error(r.message);
     expect(r.item.followupRows?.map((x) => [x.title, x.status])).toEqual([
       ["Plan: Confirm and fix leads N1-N4", "ready"],
-      ["Plan: Isolated box per customer", "ready"],
+      ["Isolated box per customer", "draft"],
     ]);
     expect(repo.rowLine(EPIC, "E959-S3")).toContain(`| done (approved by Sam ${today()}, chose Yes: plan it) |`);
-    expect(repo.originLog()[0]).toBe('Review E959-S3: Sam chose "Yes: plan it", step complete, 2 started, 0 parked (Sam, via console)');
+    expect(repo.originLog()[0]).toBe('Review E959-S3: Sam chose "Yes: plan it", step complete, 1 started, 1 parked (Sam, via console)');
     expect(woke).toHaveLength(1);
   });
 
@@ -277,6 +287,31 @@ describe("E948-S69 a decision button writes his pick", () => {
     if ("error" in r) throw new Error(r.message);
     expect(r.item.followupRows?.map((x) => x.status)).toEqual(["draft", "draft"]);
     expect(repo.rowLine(EPIC, "E959-S3")).toContain(`| done (approved by Sam ${today()}, chose No: park it) |`);
+    expect(woke).toEqual([]);
+  });
+
+  // E948-S243: the five real presses that started steps his card meant parked (five cards in two worlds). The page sent them as started; the console now parks them whatever the page sends.
+  it.each([
+    ["Keep looking: more Dutch homes, further out"],
+    ["Park: show me more first"],
+    ["Park: keep the year as a plan"],
+    ["Park it: the page stays, nothing is built"],
+  ])("a Park press parks every next step even when the page sent them as started: %s", async (choice) => {
+    const { review, woke } = setup();
+    const s3 = await byRef(review, "E959-S3");
+    const r = await review.complete(s3.id, { start: [0, 1], park: [], choice });
+    if ("error" in r) throw new Error(r.message);
+    expect(r.item.followupRows?.map((x) => x.status)).toEqual(["draft", "draft"]);
+    expect(repo.originLog()[0]).toBe(`Review E959-S3: Sam chose "${choice}", step complete, 0 started, 2 parked (Sam, via console)`);
+    expect(woke).toEqual([]);
+  });
+
+  it("a Park press on a card with no next step starts no plan row", async () => {
+    const { review, woke } = setup();
+    const s5 = await byRef(review, "E959-S5");
+    const r = await review.complete(s5.id, { choice: "Park: show me more first", plan: "Do: book the viewings" });
+    if ("error" in r) throw new Error(r.message);
+    expect(r.item.followupRows ?? []).toEqual([]);
     expect(woke).toEqual([]);
   });
 

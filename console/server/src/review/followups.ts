@@ -51,6 +51,20 @@ const WHY = /\s+(?:—|--|–)\s+/;
 const CODE_COVERS = /\b([A-Z][A-Za-z0-9]*(?:-[A-Za-z]*\d+[a-z]?)+)\b(?:\s*\(([^)]*)\))?/g;
 
 /** The follow-ups written in one cell (Next Action), or none. */
+/**
+ * E948-S243 (four presses in one world and one in another started steps his card meant parked): a decision button
+ * parks when its answer (the words before the first colon, or the whole label) says not now (`Park: show me more
+ * first`, `Park it: …`, `Keep looking: …`, `No: …`, `Not yet`), or its next step does (`Yes: park it`).
+ */
+export const PARK_ANSWER = /^(?:park|no|not now|not yet|later|wait|hold|keep looking|drop|stop)\b/i;
+export const PARK_STEP = /^(?:park|drop|stop|leave|not now|not yet|keep it parked)\b/i;
+export function parksPress(label: string): boolean {
+  const i = label.indexOf(":");
+  const answer = (i < 0 ? label : label.slice(0, i)).trim().replace(/^["'“]+/, "");
+  const step = i < 0 ? "" : label.slice(i + 1).trim();
+  return PARK_ANSWER.test(answer) || PARK_STEP.test(step);
+}
+
 export function parseFollowups(cell: string | undefined): FollowupsCell {
   const out: FollowupsCell = { started: [], suggested: [] };
   const m = cell ? LABEL.exec(cell) : null;
