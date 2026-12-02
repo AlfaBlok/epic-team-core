@@ -97,6 +97,26 @@ describe("Sidebar never shows old goals in place of his objectives (the owner, 1
   });
 });
 
+describe("a new customer workspace's sidebar", () => {
+  it("lists its goals, never 'Objectives did not load', when the console keeps no objectives for it (403 world_scope)", async () => {
+    await api.createMilestone({ title: "Get set up", repo: "et-fresh", path: "docs/spines/root.md", owner: "Sam" });
+    const refused = Object.assign(new Error("this part of the console is not available in this world yet"), { status: 403, code: "world_scope" });
+    const spy = vi.spyOn(api, "listScorecards").mockRejectedValue(refused);
+    try {
+      render(
+        <MemoryRouter>
+          <SidebarNav />
+        </MemoryRouter>,
+      );
+      expect(await screen.findByText("Get set up")).toBeTruthy();
+      expect(screen.getByTestId("sidebar-milestones")).toBeTruthy();
+      expect(screen.queryByTestId("sidebar-objectives-pending")).toBeNull();
+    } finally {
+      spy.mockRestore();
+    }
+  });
+});
+
 describe("Sidebar draws whole, the Messages entry in its first frame", () => {
   it("keeps one skeleton while the chats are not read, then draws the menu", async () => {
     let answer!: (v: never) => void;

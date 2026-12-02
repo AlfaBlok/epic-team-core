@@ -70,6 +70,14 @@ export interface UrgentAskDeps {
   rescue?(n: UrgentNoteSeen, text: string): Promise<{ run?: string; why?: string }>;
   /** the answer's words, read from where `answered:` points (a reply note), else the field itself. */
   answerOf?(n: UrgentNoteSeen): string | undefined;
+  /** an FYI line in the note's home spine (an answer already sent to him): its code, or why it was not written. */
+  fyi?(n: UrgentNoteSeen, about: string, answer: string, why: string): Promise<{ code?: string; error?: string }>;
+  /**
+   * the result's page, when it answers (2xx/3xx): its own one-line answer (the page shell's punchline, else its
+   * description or first paragraph). Undefined while it is not live. The answer card waits for it when the note only
+   * placed the work, and carries that answer, not only the link.
+   */
+  resultOf?(url: string): Promise<{ answer?: string } | undefined>;
   now?: () => Date;
 }
 
@@ -94,6 +102,9 @@ interface Row {
   answer_wa: string | null;
   retries: number;
   retry_at: string | null;
+  answer_wait: string | null;
+  answer_wait_at: string | null;
+  answer_check_at: string | null;
 }
 
 export function ensureUrgentAskTable(db: DB): void {
@@ -108,6 +119,8 @@ export function ensureUrgentAskTable(db: DB): void {
   const cols = new Set((db.prepare("PRAGMA table_info(urgent_asks)").all() as { name: string }[]).map((c) => c.name));
   if (!cols.has("retries")) db.exec("ALTER TABLE urgent_asks ADD COLUMN retries INTEGER NOT NULL DEFAULT 0");
   if (!cols.has("retry_at")) db.exec("ALTER TABLE urgent_asks ADD COLUMN retry_at TEXT");
+  // an answered note that holds no answer yet (a placement, a worker running): why, since when, next look
+  for (const c of ["answer_wait", "answer_wait_at", "answer_check_at"]) if (!cols.has(c)) db.exec(`ALTER TABLE urgent_asks ADD COLUMN ${c} TEXT`);
 }
 
 /** a field of an ask line never splits on the note's own dashes; one line, no code spans or command lines. */
@@ -181,13 +194,72 @@ export const fallbackText = (n: UrgentNoteSeen, why: string, rescued?: string) =
   `${topicOf(n.about)}\n${n.team} could not answer in time (${plain(why, 160)}), so the desk answers itself. What we have now: ${whatWeHave(n.body)}\n` +
   (rescued ? `${rescued} is answering it in full now.` : `The desk tells you when it is answered.`);
 
-export function answerQuestion(n: UrgentNoteSeen, answer: string): string {
+/**
+ * The owner, on an urgent answer card: "I don't see the actual analysis or answer". The watch raised "The answer to your urgent
+ * ask" from a reply that only said a worker was running (the result landed later on its page), turned placement notes
+ * into decide asks, and asked him to decide on answers already sent to him by WhatsApp and email. Now the answer step
+ * first judges what the reply holds:
+ * - `answer`: the answer itself, or (for a note that only placed the work) its result's link once that page is live;
+ *   the card shows the result's link;
+ * - `sent`: it says it was already sent to him on WhatsApp or email: an FYI `[answered …]` line, never a decide ask,
+ *   and no second WhatsApp;
+ * - `wait`: a placement or "worker running" note whose result is not live yet, or no readable answer: nothing is
+ *   raised; the watch looks again every URGENT_WAIT_CHECK_MS for URGENT_RETRY_FOR_MS.
+ */
+export const URGENT_WAIT_CHECK_MS = 5 * 60_000;
+const URL_RE = /\bhttps?:\/\/[^\s)"'<>\]]+/g;
+/** the links a reply holds, in order, once each. */
+export const linksIn = (s: string) => [...new Set((s.match(URL_RE) ?? []).map((u) => u.replace(/[.,;:!?]+$/, "")))];
+/** a reply that only says where the work went or that it is under way. */
+export const PLACED_RE =
+  /\b(?:placed|filed|queued|dispatched)\s*:|\b(?:worker|run|agent)s?\s+(?:is\s+|are\s+)?(?:running|started|working)\b|\bdue\s+(?:today|tomorrow|tonight|by|at|before|in)\b|\bwill\s+(?:land|be\s+(?:ready|live|done|at))\b|\bunder\s+way\b|\bin\s+progress\b/i;
+/** a reply that says the answer already reached him on WhatsApp or by email. */
+export const SENT_RE =
+  /\balready\s+(?:sent|delivered|answered)\b|\b(?:sent|delivered|answered|done)\b[^.;\n]{0,60}?\b(?:on|by|via|over|in|to)\s+(?:his\s+|your\s+|him\s+(?:on|by|via)\s+)?(?:whatsapp|e-?mail)\b|\bwhatsapp:[0-9A-Za-z]{6,}:sent\b/i;
+/** an `answered:` field that only points at a reply note (`owner/repo:desk/inbox/….md`): no words of its own. */
+const REF_RE = /^[\w.-]+\/[\w.-]+:\S+\.md$/;
+
+export type AnswerVerdict =
+  | { kind: "answer"; text: string; links: string[]; result?: string }
+  | { kind: "sent"; text: string; links: string[] }
+  | { kind: "wait"; why: string; links: string[] };
+
+/** what the reply holds (see above); `live` are its links whose page answers now, each with the page's own answer. */
+export function judgeAnswer(text: string | undefined, live: Array<{ url: string; answer?: string }> = []): AnswerVerdict {
+  const t = text?.trim();
+  if (!t) return { kind: "wait", why: "no answer to read yet (its reply note is not readable)", links: [] };
+  const links = linksIn(t);
+  if (SENT_RE.test(t)) return { kind: "sent", text: t, links };
+  if (PLACED_RE.test(t)) {
+    // a live page with its answer in it: a page that answers but says nothing yet is not the answer
+    const up = live.filter((l) => links.includes(l.url) && !!l.answer?.trim());
+    if (up.length) return { kind: "answer", text: t, links: up.map((l) => l.url), result: up.map((l) => l.answer!.trim()).join(" ") };
+    return { kind: "wait", why: !links.length ? "the note only placed the work, with no result link" : live.some((l) => links.includes(l.url)) ? "its result page is live but holds no answer yet" : "the work is placed and its result is not live yet", links };
+  }
+  return { kind: "answer", text: t, links };
+}
+
+/** a placement's own words once its result is live: no "worker running, due today at" left in them. */
+const unplaced = (t: string) =>
+  t
+    .replace(/\b(?:placed|filed|queued|dispatched)\s*:\s*/gi, "")
+    .replace(/,?\s*(?:a\s+)?(?:worker|run|agent)s?\s+(?:is\s+|are\s+)?(?:running|started|working)\b/gi, "")
+    .replace(/,?\s*due\s+(?:today|tomorrow|tonight)?\s*(?:by|at|before|in)?\s*/gi, " ");
+
+/** the page found: "The answer: <its answer>." then the reply's own words, without the placement words. */
+const withResult = (answer: string, links: string[], result?: string) =>
+  `${result ? `The answer: ${plain(result, 400).replace(/[.\s]+$/, "")}. ` : ""}${links.length && PLACED_RE.test(answer) ? `What the page holds: ${unplaced(answer)}` : answer}`;
+
+export function answerQuestion(n: UrgentNoteSeen, answer: string, links: string[] = [], result?: string): string {
+  const res = links.length ? ` The result: ${links.join(" , ")} .` : "";
+  const words = plain(withResult(answer, links, result));
   return (
-    `Urgent. ${testLead(!!n.test)}The answer to your urgent ask: ${topicOf(n.about)}.${yourWords(n)} ${plain(answer)}` +
+    `Urgent. ${testLead(!!n.test)}The answer to your urgent ask: ${topicOf(n.about)}.${yourWords(n)}${res} ${words}` +
     ` — label: urgent — about: ${topicOf(n.about)} — ${OPTIONS} — context: his urgent ask answered, desk note ${n.file}`
   );
 }
-export const answerText = (n: UrgentNoteSeen, answer: string) => `Answer: ${topicOf(n.about)}\n${plain(answer, 3000)}`;
+export const answerText = (n: UrgentNoteSeen, answer: string, links: string[] = [], result?: string) =>
+  `Answer: ${topicOf(n.about)}\n${links.length ? `The result: ${links.join(" ")}\n` : ""}${plain(withResult(answer, links, result), 3000)}`;
 
 /** a card of this watch still open (not failed to write, not taken out already). */
 const live = (code: string | null) => !!code && !/^(failed|retired)\b/.test(code);
@@ -210,6 +282,25 @@ export function createUrgentAskWatch(d: UrgentAskDeps) {
     d.db.prepare(`UPDATE urgent_asks SET ${ks.map((k) => `${k} = ?`).join(", ")} WHERE key = ?`).run(...ks.map((k) => (f as Record<string, unknown>)[k] ?? null), key);
   };
   let busy = false;
+  /** the reply's words: its note, else the `answered:` field unless that only points at a note. */
+  const replyOf = (n: UrgentNoteSeen) => d.answerOf?.(n) ?? (n.answered && !REF_RE.test(n.answered.trim()) ? n.answered : undefined);
+  async function verdictOf(n: UrgentNoteSeen): Promise<AnswerVerdict> {
+    const text = replyOf(n);
+    const links = text && PLACED_RE.test(text) && !SENT_RE.test(text) ? linksIn(text) : [];
+    const live: Array<{ url: string; answer?: string }> = [];
+    for (const url of links) {
+      const r = await d.resultOf?.(url).catch(() => undefined);
+      if (r) live.push({ url, ...r });
+    }
+    return judgeAnswer(text, live);
+  }
+  /** the FYI line for an answer already sent to him. */
+  const fyiOf = async (n: UrgentNoteSeen, v: AnswerVerdict & { kind: "sent" }) => {
+    const answer = `${plain(v.text)}${yourWords(n)}`;
+    const why = "your urgent ask, already answered on WhatsApp or by email; nothing to decide";
+    if (!d.fyi) return { error: "no FYI writer" };
+    return d.fyi(n, `The answer to your urgent ask: ${topicOf(n.about)}`, answer, why).catch((e) => ({ error: (e as Error).message }) as { code?: string; error?: string });
+  };
 
   async function tick(): Promise<{ acked: string[]; fellBack: string[]; answered: string[]; seeded: string[]; retried: string[] }> {
     const out = { acked: [] as string[], fellBack: [] as string[], answered: [] as string[], seeded: [] as string[], retried: [] as string[] };
@@ -246,15 +337,22 @@ export function createUrgentAskWatch(d: UrgentAskDeps) {
           const due = !row.retry_at || t.getTime() >= Date.parse(row.retry_at);
           if ((cardFailed(row[cardKey]) || waFailed(row[waKey])) && due && t.getTime() - stepAt < URGENT_RETRY_FOR_MS) {
             const f: Partial<Row> = { retries: (row.retries ?? 0) + 1, retry_at: new Date(t.getTime() + retryGap((row.retries ?? 0) + 1)).toISOString() };
-            if (cardFailed(row[cardKey])) {
-              const q =
-                step === "answer"
-                  ? answerQuestion(n, d.answerOf?.(n) ?? n.answered ?? "It was answered; the answer is in its team's inbox.")
-                  : step === "fallback"
-                    ? fallbackQuestion(n, row.fallback_why ?? "no answer in 10 minutes", row.rescue && !/^none\b/.test(row.rescue) ? "the home Delivery Manager" : undefined)
-                    : ackQuestion(n, row.arrived_at);
-              const c = await d.card(n, q).catch((e) => ({ error: (e as Error).message }) as { code?: string; error?: string });
-              f[cardKey] = c.code ?? `failed: ${c.error ?? "unknown"}`;
+            const v = step === "answer" ? await verdictOf(n) : undefined;
+            if (cardFailed(row[cardKey]) && v?.kind !== "wait") {
+              const c =
+                v?.kind === "sent"
+                  ? await fyiOf(n, v)
+                  : await d
+                      .card(
+                        n,
+                        v?.kind === "answer"
+                          ? answerQuestion(n, v.text, v.links, v.result)
+                          : step === "fallback"
+                            ? fallbackQuestion(n, row.fallback_why ?? "no answer in 10 minutes", row.rescue && !/^none\b/.test(row.rescue) ? "the home Delivery Manager" : undefined)
+                            : ackQuestion(n, row.arrived_at),
+                      )
+                      .catch((e) => ({ error: (e as Error).message }) as { code?: string; error?: string });
+              f[cardKey] = c.code ? `${v?.kind === "sent" ? "fyi " : ""}${c.code}` : `failed: ${c.error ?? "unknown"}`;
               if (c.code)
                 for (const [k, old] of [["ack_card", row.ack_card], ["fallback_card", row.fallback_card]] as const)
                   if (k !== cardKey && live(old)) {
@@ -262,10 +360,10 @@ export function createUrgentAskWatch(d: UrgentAskDeps) {
                     f[k] = `retired ${old}`;
                   }
             }
-            if (waFailed(row[waKey])) {
+            if (waFailed(row[waKey]) && (v === undefined || v.kind === "answer")) {
               const text =
-                step === "answer"
-                  ? answerText(n, d.answerOf?.(n) ?? n.answered ?? "It was answered; the answer is in its team's inbox.")
+                v?.kind === "answer"
+                  ? answerText(n, v.text, v.links, v.result)
                   : step === "fallback"
                     ? fallbackText(n, row.fallback_why ?? "no answer in 10 minutes", row.rescue && !/^none\b/.test(row.rescue) ? "the home Delivery Manager" : undefined)
                     : ackText(n, row.arrived_at);
@@ -312,11 +410,24 @@ export function createUrgentAskWatch(d: UrgentAskDeps) {
         }
 
         // 3. the owner's answer: an urgent card and a WhatsApp too
-        if (!open && !row.answer_at) {
-          const answer = d.answerOf?.(n) ?? n.answered ?? "It was answered; the answer is in its team's inbox.";
-          const c = await d.card(n, answerQuestion(n, answer)).catch((e) => ({ error: (e as Error).message }) as { code?: string; error?: string });
-          const w = await d.whatsapp(`urgent-ask:${n.key}:answer`, answerText(n, answer), !!n.test).catch((e) => ({ ok: false, error: (e as Error).message }));
-          set(n.key, { answer_at: t.toISOString(), retries: 0, retry_at: null, answer_card: c.code ?? `failed: ${c.error ?? "unknown"}`, answer_wa: said(w) });
+        // only a reply that holds the answer (or its live result) raises "the answer"; one already sent to him
+        // is an FYI line; a placement or "worker running" reply waits for its result, looked at every few minutes
+        const due = !row.answer_check_at || t.getTime() >= Date.parse(row.answer_check_at);
+        const waited = row.answer_wait_at ? t.getTime() - Date.parse(row.answer_wait_at) : 0;
+        if (!open && !row.answer_at && due && waited < URGENT_RETRY_FOR_MS) {
+          const v = await verdictOf(n);
+          if (v.kind === "wait") {
+            set(n.key, { answer_wait: v.why, answer_wait_at: row.answer_wait_at ?? t.toISOString(), answer_check_at: new Date(t.getTime() + URGENT_WAIT_CHECK_MS).toISOString() });
+            if (!row.answer_wait) console.log(`urgent ask ${n.key}: answered, but nothing to send yet (${v.why}); waiting for the result`);
+            continue;
+          }
+          const c = v.kind === "sent" ? await fyiOf(n, v) : await d.card(n, answerQuestion(n, v.text, v.links, v.result)).catch((e) => ({ error: (e as Error).message }) as { code?: string; error?: string });
+          // an answer already sent to him is not sent again
+          const w =
+            v.kind === "sent"
+              ? { ok: true, receipt: "not sent: it already reached him on WhatsApp or by email" }
+              : await d.whatsapp(`urgent-ask:${n.key}:answer`, answerText(n, v.text, v.links, v.result), !!n.test).catch((e) => ({ ok: false, error: (e as Error).message }));
+          set(n.key, { answer_at: t.toISOString(), retries: 0, retry_at: null, answer_wait: null, answer_card: c.code ? `${v.kind === "sent" ? "fyi " : ""}${c.code}` : `failed: ${c.error ?? "unknown"}`, answer_wa: said(w) });
           for (const old of [row.ack_card, row.fallback_card])
             if (c.code && live(old)) await d.retire(n, old!, `answered in ${c.code}`).catch(() => undefined);
           out.answered.push(n.key);
@@ -334,3 +445,29 @@ export function createUrgentAskWatch(d: UrgentAskDeps) {
   return { tick, list };
 }
 export type UrgentAskWatch = ReturnType<typeof createUrgentAskWatch>;
+
+/** the text of an HTML fragment: tags out, entities read. */
+const textOf = (h: string) =>
+  h
+    .replace(/<(script|style)\b[\s\S]*?<\/\1>/gi, " ")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&#x([0-9a-f]+);/gi, (_m, x: string) => String.fromCodePoint(parseInt(x, 16)))
+    .replace(/&#(\d+);/g, (_m, x: string) => String.fromCodePoint(Number(x)))
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&nbsp;/g, " ")
+    .replace(/&amp;/g, "&")
+    .replace(/\s+/g, " ")
+    .trim();
+
+/** a result page's own one-line answer: the page shell's punchline, else its description, else its first paragraph. */
+export function pageAnswer(html: string): string | undefined {
+  const punch = /<p\b[^>]*class="[^"]*\bps-punch\b[^"]*"[^>]*>([\s\S]*?)<\/p>/i.exec(html)?.[1];
+  const desc = /<meta\b[^>]*name="description"[^>]*content="([^"]*)"/i.exec(html)?.[1] ?? /<meta\b[^>]*property="og:description"[^>]*content="([^"]*)"/i.exec(html)?.[1];
+  const body = html.slice(Math.max(0, html.search(/<body\b/i)));
+  const para = [...body.matchAll(/<p\b[^>]*>([\s\S]*?)<\/p>/gi)].map((m) => textOf(m[1])).find((t) => t.length >= 30);
+  const t = textOf(punch ?? "") || textOf(desc ?? "") || para;
+  return t ? plain(t, 400) : undefined;
+}

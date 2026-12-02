@@ -1,8 +1,8 @@
 import { useCallback, useMemo, useSyncExternalStore } from "react";
-import { api } from "@/api";
 import type { OwnerPriority } from "@/api/inbox-types";
 import type { ScorecardNode, ScorecardsBody } from "@/api/pursuit-types";
 import { useSharedQuery } from "@/lib/data";
+import { listGoalSets } from "@/lib/goalSetsRead";
 
 /**
  * (the owner 26 Nov 00:02Z, vn_b5b6f567: "whatever ... has a pill, is contributing to a pill count, I would like
@@ -92,7 +92,7 @@ export const useShownGoals = (): ReadonlySet<string> | null => useSyncExternalSt
 
 /** the same goal sets fetch the menu reads. */
 export function useGoalIndex(): GoalIndex {
-  const { data } = useSharedQuery<ScorecardsBody>("sb:scorecards", () => api.listScorecards(), { tag: "inbox" });
+  const { data } = useSharedQuery<ScorecardsBody>("sb:scorecards", listGoalSets, { tag: "inbox" });
   const nodes = data?.nodes;
   return useMemo(() => goalIndex(nodes), [nodes]);
 }

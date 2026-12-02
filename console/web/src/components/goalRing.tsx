@@ -3,13 +3,14 @@
 // re-exports them; the sidebar's objectives list loads with that script (components/Layout).
 import type { KeyboardEvent, MouseEvent } from "react";
 import { useNavigate } from "react-router-dom";
-import { api } from "@/api";
 import { type ScorecardNode, type ScorecardRow, type ScorecardRowState, type ScorecardsBody } from "@/api/pursuit-types";
 import { CountPill, PILL_TITLES } from "@/components/homeSection";
 import { useSharedQuery } from "@/lib/data";
+import { listGoalSets } from "@/lib/goalSetsRead";
+export { listGoalSets, noObjectivesHere } from "@/lib/goalSetsRead";
 
 export function useGoalSets() {
-  return useSharedQuery<ScorecardsBody>("sb:scorecards", () => api.listScorecards(), { tag: "inbox" });
+  return useSharedQuery<ScorecardsBody>("sb:scorecards", listGoalSets, { tag: "inbox" });
 }
 
 export const STATE_FILL: Record<ScorecardRowState, string> = {

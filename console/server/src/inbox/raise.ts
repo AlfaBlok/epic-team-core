@@ -67,6 +67,12 @@ export interface RaisedAsk {
   about?: string;
   /** a step in his own signed-in browser: one plain prompt he pastes into Claude in Chrome (its `browser:` field). */
   browser?: string;
+  /**
+   * An FYI, not an ask: the line is written already answered (`[answered <code> <date> @Delivery-Manager] … —
+   * answer: … — why: …`), so it reaches him as a "decided for you" line with nothing to press (an urgent answer that
+   * was already sent to him on WhatsApp or email).
+   */
+  answered?: { answer: string; why: string };
 }
 
 /**
@@ -78,6 +84,12 @@ export const fieldsApart = (question: string) => question.replace(FLAT_FIELD, " 
 
 /** The ask line (human-asks v6 grammar; `approve` when an action is proposed, else the kind the question says, else `decide`). */
 export function askLine(code: string, a: RaisedAsk, date: string, owner: string = DEFAULT_OWNER): string {
+  if (a.answered) {
+    const about = aboutOf({ about: a.about, question: a.question })?.about ?? oneLine(a.question).slice(0, 120);
+    const by = `${oneLine(a.askedBy)}${a.runId ? ` (run ${a.runId})` : ""}`;
+    const flat = (t: string) => oneLine(t).replace(/\s+[—–]\s+/g, ", ");
+    return `- [answered ${code} ${date} @Delivery-Manager] ${flat(about)} — answer: ${flat(a.answered.answer)} — why: ${flat(a.answered.why)} — rollback: none needed — context: raised by ${by} through the console API; the console wrote this line`;
+  }
   // A proposed action is what the owner approves or denies (the Needs the owner contract); a bare question is read for its kind.
   const k = askKindOf(a.question);
   const kind = a.kind ?? (a.proposedAction?.trim() ? "approve" : k === "unknown" ? "decide" : k);
@@ -147,8 +159,8 @@ export async function raiseAsk(d: RaiseDeps, m: Milestone, a: RaisedAsk, rel?: s
       const put = appendUnderWaiting(text, askLine(code, a, date, owner.handle));
       line = put.line;
       return {
-        text: addToWaitingField(put.text, code, owner.name),
-        msg: `Ask ${code}: raised by ${oneLine(a.askedBy).slice(0, 60)} (via console API)`,
+        text: a.answered ? put.text : addToWaitingField(put.text, code, owner.name),
+        msg: a.answered ? `FYI ${code}: written by ${oneLine(a.askedBy).slice(0, 60)} (via console API)` : `Ask ${code}: raised by ${oneLine(a.askedBy).slice(0, 60)} (via console API)`,
         body:
           `${oneLine(a.question).slice(0, 300)}\n\nThe agent-team console wrote this ask into ${path} under ## Waiting on (an ask raised through ` +
           `POST /api/needs-owner lives in the spine, not in console.db)${a.runId ? `.\n\nRun: ${a.runId}` : "."}`,

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
+import { listGoalSets } from "@/lib/goalSetsRead";
 import { ChevronRight, ExternalLink, Pencil, Pin, PinOff, RefreshCw, Search } from "lucide-react";
 import { api } from "@/api";
 import type { PageGroup, PagesBody, PageView, PinnedStatus } from "@/api/pages-types";
@@ -359,7 +360,7 @@ function PinnedPages({ pages }: { pages: PageView[] }) {
 export function PagesIndexPage() {
   const { data, error, loading } = usePages();
   // where each page sits: the objective its row (or its epic) is in, from the objectives' tree.
-  const sets = useQuery<ScorecardsBody>(() => api.listScorecards(), []);
+  const sets = useQuery<ScorecardsBody>(listGoalSets, []);
   const placed = useMemo(() => (data && sets.data ? placePages(data, sets.data, indexScorecards(sets.data)) : undefined), [data, sets.data]);
   const wheelOf = useMemo(() => (placed ? new Map(placed.map((p) => [p.url, p.wheel ?? null])) : undefined), [placed]);
   const { hash } = useLocation();

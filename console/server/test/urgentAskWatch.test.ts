@@ -1,7 +1,7 @@
 import Database from "better-sqlite3";
 import { describe, expect, it } from "vitest";
 import { parseNote } from "../src/desk/inbox.js";
-import { createUrgentAskWatch, hisWordsOf, plain, topicOf, URGENT_ANSWER_MS, URGENT_QUOTE_MAX, yourWords, type OwnerState, type UrgentNoteSeen } from "../src/desk/urgentAsk.js";
+import { createUrgentAskWatch, hisWordsOf, judgeAnswer, pageAnswer, plain, topicOf, URGENT_ANSWER_MS, URGENT_WAIT_CHECK_MS, URGENT_QUOTE_MAX, yourWords, type OwnerState, type UrgentNoteSeen } from "../src/desk/urgentAsk.js";
 import { askGateProblem } from "../src/inbox/askGate.js";
 import { parseAsks } from "../src/inbox/asks.js";
 import { askLine } from "../src/inbox/raise.js";
@@ -11,7 +11,7 @@ import { sizeProblem } from "../src/inbox/askRepeat.js";
 // told at once by card and WhatsApp; the desk answers itself when the owner fails or is silent 10 min.
 
 const T0 = Date.parse("2026-11-30T12:00:00Z");
-function rig(o: { owner?: OwnerState; note?: Partial<UrgentNoteSeen> } = {}) {
+function rig(o: { owner?: OwnerState; note?: Partial<UrgentNoteSeen>; live?: Record<string, string> } = {}) {
   const db = new Database(":memory:");
   let t = T0;
   const note: UrgentNoteSeen = {
@@ -29,6 +29,9 @@ function rig(o: { owner?: OwnerState; note?: Partial<UrgentNoteSeen> } = {}) {
   const retired: string[] = [];
   const sent: Array<{ key: string; text: string; test: boolean }> = [];
   const rescues: string[] = [];
+  const fyis: Array<{ about: string; answer: string; why: string }> = [];
+  const looked: string[] = [];
+  const live: Record<string, string> = o.live ?? {};
   let owner: OwnerState = o.owner ?? { state: "working" };
   const w = createUrgentAskWatch({
     db,
@@ -38,9 +41,11 @@ function rig(o: { owner?: OwnerState; note?: Partial<UrgentNoteSeen> } = {}) {
     retire: async (_n, code) => void retired.push(code),
     whatsapp: async (key, text, test) => (sent.push({ key, text, test }), { ok: true, receipt: `whatsapp:${sent.length}:sent` }),
     rescue: async (n) => (rescues.push(n.key), { run: "run_rescue" }),
+    fyi: async (_n, about, answer, why) => (fyis.push({ about, answer, why }), { code: `TR-A${cards.length + fyis.length}` }),
+    resultOf: async (u) => (looked.push(u), u in live ? { answer: live[u] || undefined } : undefined),
     now: () => new Date(t),
   });
-  return { w, note, cards, retired, sent, rescues, at: (ms: number) => (t = T0 + ms), setOwner: (s: OwnerState) => (owner = s) };
+  return { w, db, note, cards, retired, sent, rescues, fyis, looked, live, at: (ms: number) => (t = T0 + ms), setOwner: (s: OwnerState) => (owner = s), row: () => db.prepare("SELECT * FROM urgent_asks").get() as Record<string, string | number | null> };
 }
 
 describe("his urgent ask reaches him at once, and the desk answers when its owner cannot", () => {
@@ -286,5 +291,123 @@ describe("an urgent answer survives a fetch timeout and a refused WhatsApp", () 
     await r.w.tick();
     expect(r.row().ack_card).toBe("HD-A1");
     expect(r.cards[0]).toMatch(/^Urgent\. Your urgent ask reached the House team/);
+  });
+});
+
+// the owner, on an urgent answer card: "I don't see the actual analysis or answer". "The answer to your urgent ask" is raised
+// only from a reply that holds the answer or its live result; an answer already sent to him is an FYI line.
+describe("an urgent-ask card reaches him only with the answer in it", () => {
+  const PAGE = "https://pages.example.com/yield-wow/";
+  // the real reply that raised the empty card
+  const PLACED = `Placed: example E907-S3, worker running, due today at ${PAGE} : Europe's wealth-tax map with his yearly cost per country, and the smart long-term move in one line.`;
+
+  it('a "worker running" reply raises no answer card and no WhatsApp while its result is not live', async () => {
+    const r = rig();
+    await r.w.tick(); // received
+    r.note.status = "answered";
+    r.note.answered = PLACED;
+    const out = await r.w.tick();
+    expect(out.answered).toEqual([]);
+    expect(r.cards).toHaveLength(1); // only the received card
+    expect(r.cards.some((c) => /The answer to your urgent ask/.test(c))).toBe(false);
+    expect(r.sent.map((s) => s.key.split(":").pop())).toEqual(["received"]);
+    expect(r.row().answer_wait).toMatch(/not live yet/);
+    expect(r.looked).toEqual([PAGE]);
+    // looked at again only after a few minutes, never every tick
+    r.at(60_000);
+    await r.w.tick();
+    expect(r.looked).toHaveLength(1);
+  });
+
+  it("a placement with no result link at all raises nothing", async () => {
+    const r = rig({ note: { status: "answered", answered: "Placed: example E907-S3, worker running, due today." } });
+    const out = await r.w.tick();
+    expect(out.answered).toEqual([]);
+    expect(r.cards).toEqual([]);
+    expect(r.sent).toEqual([]);
+  });
+
+  it("a reply that only points at a reply note the console cannot read yet raises nothing (a card once showed that path as the answer)", async () => {
+    const r = rig({ note: { status: "answered", answered: "Acme/example:desk/inbox/2026-12-02-example-re-yield-and-wow.md" } });
+    expect((await r.w.tick()).answered).toEqual([]);
+    expect(r.cards).toEqual([]);
+  });
+
+  it("once the result's page is live, the answer card carries the page's own answer and its link, without the 'worker running' words", async () => {
+    const r = rig();
+    await r.w.tick();
+    r.note.status = "answered";
+    r.note.answered = PLACED;
+    await r.w.tick();
+    r.live[PAGE] = "Keep your tax home where your wealth tax is EUR 0, and buy a sea-view flat you can let.";
+    r.at(URGENT_WAIT_CHECK_MS);
+    const out = await r.w.tick();
+    expect(out.answered).toEqual([r.note.key]);
+    const card = r.cards[1];
+    expect(card).toMatch(/^Urgent\. The answer to your urgent ask: R-1: which train do I take to Northtown\./);
+    expect(card).toContain(`The result: ${PAGE}`);
+    expect(card).toContain("The answer: Keep your tax home where your wealth tax is EUR 0, and buy a sea-view flat you can let.");
+    expect(card).not.toMatch(/worker running|due today/);
+    expect(r.sent[1].text).toContain(`The result: ${PAGE}`);
+    expect(r.sent[1].text).toContain("The answer: Keep your tax home");
+    expect(r.retired).toEqual(["TR-A1"]);
+  });
+
+  it("a result page that is live but holds no answer yet: still nothing", async () => {
+    const r = rig({ note: { status: "answered", answered: PLACED }, live: { [PAGE]: "" } });
+    await r.w.tick();
+    expect(r.cards).toEqual([]);
+    expect(r.row().answer_wait).toMatch(/holds no answer yet/);
+  });
+
+  it("a result page's own answer: the page shell's punchline, else its description, else its first paragraph", () => {
+    expect(pageAnswer('<html><body><h1>Yield</h1><p class="ps-punch">Keep Spain as your tax home &amp; buy wow you can let.</p><p>more</p></body></html>')).toBe("Keep Spain as your tax home & buy wow you can let.");
+    expect(pageAnswer('<head><meta name="description" content="Three places to own and let, ranked by net yield."></head><body></body>')).toBe("Three places to own and let, ranked by net yield.");
+    expect(pageAnswer("<body><p>hi</p><p>The best place to own and let is the first city, at 4.1% net.</p></body>")).toBe("The best place to own and let is the first city, at 4.1% net.");
+    expect(pageAnswer("<body><div>loading</div></body>")).toBeUndefined();
+  });
+
+  it("a reply that holds the answer and a result link: the card goes at once and shows the link", async () => {
+    const r = rig({ note: { status: "answered", answered: `Wealth tax a year: the first country EUR 9.5k, the second 3.5k, the third EUR 0 at your size. Page: ${PAGE}#move` } });
+    const out = await r.w.tick();
+    expect(out.answered).toEqual([r.note.key]);
+    expect(r.cards[0]).toContain(`The result: ${PAGE}#move`);
+    expect(r.cards[0]).toContain("the first country EUR 9.5k");
+    expect(r.looked).toEqual([]); // an answer is not held on its page
+  });
+
+  it("an answer already sent to him on WhatsApp and email becomes an FYI line, never a decide card, and no second WhatsApp", async () => {
+    const r = rig();
+    await r.w.tick();
+    r.note.status = "answered";
+    r.note.answered = "Northtown walk now: Google Maps links, already sent to him on WhatsApp and email.";
+    const out = await r.w.tick();
+    expect(out.answered).toEqual([r.note.key]);
+    expect(r.cards).toHaveLength(1); // the received card only
+    expect(r.fyis).toHaveLength(1);
+    expect(r.fyis[0].about).toBe("The answer to your urgent ask: R-1: which train do I take to Northtown");
+    expect(r.fyis[0].answer).toContain("Northtown walk now");
+    expect(r.fyis[0].why).toMatch(/nothing to decide/);
+    expect(r.sent.map((s) => s.key.split(":").pop())).toEqual(["received"]);
+    expect(r.row().answer_card).toBe("fyi TR-A2");
+    expect(r.retired).toEqual(["TR-A1"]);
+  });
+
+  it("the FYI line is written answered, by the Delivery Manager, with no open ask and nothing in Waiting on", () => {
+    const line = askLine("E907-A40", { question: "The answer to your urgent ask: Northtown walk", about: "The answer to your urgent ask: Northtown walk", askedBy: "the Team desk (urgent ask watch)", answered: { answer: "Google Maps links — sent on WhatsApp", why: "already answered; nothing to decide" } }, "2026-12-02");
+    expect(line).toMatch(/^- \[answered E907-A40 2026-12-02 @Delivery-Manager\] The answer to your urgent ask: Northtown walk — answer: Google Maps links - sent on WhatsApp — why: already answered; nothing to decide — rollback: none needed/);
+    const [a] = parseAsks(`## Waiting on\n${line}`);
+    expect(a.state).toBe("answered");
+  });
+
+  it("judges the shapes a team sent", () => {
+    expect(judgeAnswer(PLACED).kind).toBe("wait");
+    expect(judgeAnswer(PLACED, [{ url: PAGE, answer: "Keep your tax home." }])).toMatchObject({ kind: "answer", links: [PAGE], result: "Keep your tax home." });
+    expect(judgeAnswer(PLACED, [{ url: PAGE }]).kind).toBe("wait");
+    // done by WhatsApp, one part placed: already sent, an FYI
+    expect(judgeAnswer("Done, by WhatsApp to him (whatsapp:3EB00F2892DB65AF65C4A8:sent): (1) the first city goes on the back burner; (3) example E907-S3, worker run_1").kind).toBe("sent");
+    expect(judgeAnswer("dropped, already sent to him on WhatsApp and email").kind).toBe("sent");
+    expect(judgeAnswer("Take the 14:25 from platform 5.").kind).toBe("answer");
+    expect(judgeAnswer(undefined).kind).toBe("wait");
   });
 });

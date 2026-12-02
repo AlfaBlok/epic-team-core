@@ -275,7 +275,7 @@ import { createChatUnread } from "./desk/unread.js";
 import { DeskError, TEAM_KEY, type DeskMessage } from "./desk/session.js";
 import { mountCounts } from "./counts.js";
 import { deskInboxSection, hisUrgentNotes, mountDeskInbox, parseNote, readInbox, urgentOpenNotes } from "./desk/inbox.js";
-import { createUrgentAskWatch, topicOf } from "./desk/urgentAsk.js";
+import { createUrgentAskWatch, pageAnswer, topicOf } from "./desk/urgentAsk.js";
 import { deskNoteLines, serverWheelReader, wheelFaults } from "./cycle/wakeNews.js";
 import { createNoteCross, type NoteCross } from "./desk/noteCross.js";
 import { citeOf, handImprovement, improvementsOutSection, improvementsTakenSection, resolveImprovementTarget, type WorldRow } from "./inbox/improvement.js";
@@ -2203,9 +2203,14 @@ export function createApp(
     const skin = worldSkinOf(w);
     return isOwnProduct(product, o.name) || (!!skin && (o.apps ?? []).includes(skin));
   };
+  // a world that is neither the home world nor one of the owner's own (plan internal): a customer's or a tester's. With no
+  // repo connected it has no objectives file yet, so it reads an empty list, never the home world's.
+  const customerWorld = (w: string | undefined) =>
+    !!w && w !== DEFAULT_TENANT && (db.prepare("SELECT plan FROM tenants WHERE id = ?").get(w) as { plan?: string } | undefined)?.plan !== "internal";
   api.get("/pursuits", async (c) => {
     const w = connectedWorld();
     if (w) return c.json(withMilestones(await worldPursuits(w).get(), forTenant(db, w)));
+    if (customerWorld(credentialWorld())) return c.json({ pursuits: [], staleDays: (await pursuits.get()).staleDays });
     const body = withMilestones(await pursuits.get(), store, pursuitEffort);
     const product = ownProductOf(credentialWorld());
     if (product === undefined) return c.json(body);
@@ -2278,6 +2283,7 @@ export function createApp(
   api.get("/scorecards", async (c) => {
     const w = connectedWorld();
     if (w) return c.json(await worldScorecards(w));
+    if (customerWorld(credentialWorld())) return c.json({ nodes: [], spineInfo: {}, retired: [] } satisfies ScorecardsBody);
     const product = ownProductOf(credentialWorld());
     if (product === undefined) return sendPrepared(c, await keptScorecards.get());
     const body = JSON.parse((await keptScorecards.get()).json.toString("utf8")) as ScorecardsBody;
@@ -5944,6 +5950,26 @@ export function createApp(
       if (!m) return { error: "no milestone" };
       const r = await raiseAsk(raiseDeps(), m, { question, askedBy: "the Team desk (urgent ask watch)", kind: "decide", about: topicOf(n.about) });
       return r.status === "written" ? { code: r.code } : { error: r.reason };
+    },
+    // an answer already sent to him on WhatsApp or by email is an FYI line, never a decide ask
+    fyi: async (n, about, answer, why) => {
+      const m = store.getMilestone(n.milestoneId);
+      if (!m) return { error: "no milestone" };
+      const r = await raiseAsk(raiseDeps(), m, { question: about, about, askedBy: "the Team desk (urgent ask watch)", answered: { answer, why } });
+      return r.status === "written" ? { code: r.code } : { error: r.reason };
+    },
+    // a placement's result counts once its page answers, and its card carries the page's own answer
+    resultOf: async (url) => {
+      try {
+        const res = await fetch(url, { method: "GET", redirect: "follow", signal: AbortSignal.timeout(8000) });
+        if (res.status < 200 || res.status >= 400) {
+          await res.body?.cancel().catch(() => undefined);
+          return undefined;
+        }
+        return { answer: pageAnswer((await res.text()).slice(0, 2_000_000)) };
+      } catch {
+        return undefined;
+      }
     },
     retire: async (n, code, why) => {
       const m = store.getMilestone(n.milestoneId);

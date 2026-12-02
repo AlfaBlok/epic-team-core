@@ -1,5 +1,6 @@
 import { whoAnswers } from "@/voice/whoAnswers";
 import { MilestonePath } from "@/components/bootstrap";
+import { listGoalSets } from "@/lib/goalSetsRead";
 import { useOwnCall } from "@/voice/OwnCall";
 import { NeverOnBadge } from "@/components/neverOn";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -143,7 +144,7 @@ export function MilestonePage() {
   const { id = "" } = useParams();
   const [params] = useSearchParams();
   const camps = useCampaigns();
-  const { data: sets, error } = useQuery(() => api.listScorecards(), []);
+  const { data: sets, error } = useQuery(listGoalSets, []);
   const campaign = campaignsByMilestone(camps.data?.campaigns).has(id);
   if (!sets && !error) return <Loading />;
   if (camps.loading && !camps.data) return <Loading />;
