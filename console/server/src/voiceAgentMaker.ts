@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import type { DB } from "./db.js";
-import { agentBody, elevenCalls, type CallLang, type ElevenCalls } from "./voice/elevenAgent.js";
+import { ELEVEN_LLM, agentBody, elevenCalls, type CallLang, type ElevenCalls } from "./voice/elevenAgent.js";
 import { CLINIC_CALL_MAX_S, CLINIC_TOOLS, SALES_TOOLS_EN, clinicAgentName, clinicGreeting, clinicLang, clinicPrompt, salesAgentName, salesGreeting, salesPromptEn, type Clinic, type ClinicCallKind } from "./clinicDemo.js";
 import { CLINIC_SETUP_MAX_S, SETUP_TOOLS, setupAgentName, setupGreeting, setupPrompt } from "./clinicSetup.js";
 import { oursAgentName, oursGreeting, oursPromptEn } from "./clinicOurs.js";
@@ -83,6 +83,9 @@ export function clinicAgentBody(c: Pick<Clinic, "voiceId"> & { lang?: Clinic["la
     delete (b.conversation_config.tts as { speed?: number }).speed;
     delete (b.conversation_config.turn as { turn_eagerness?: string }).turn_eagerness;
     const agent = b.conversation_config.agent;
+    // the model every clinic voice thinks with, pinned here, never the account's default: the same model as the owner's
+    // call agents, tested daily on one voice of each kind by the routine tool test
+    (agent.prompt as { llm?: string }).llm = ELEVEN_LLM;
     agent.prompt.tools = agent.prompt.tools.map((t: any) =>
       t.type === "system" ? { ...t, description: endCall } : { ...t, response_timeout_secs: 20 },
     ) as typeof agent.prompt.tools;

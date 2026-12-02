@@ -101,7 +101,7 @@ export const ELEVEN_TURN_EAGERNESS = "patient";
  * real calls' instructions, twice each, missed 1 of 30 (Gemini 3 Flash 1, Gemini 3.8 Flash 2, Haiku 5.5 6, Gemini 3.5
  * Flash Lite 6, each saying "switching you" or "goodbye" without the call), and it speaks first fastest (0.56 s; Gemini
  * 3.5 Flash Lite 0.79, Haiku 5.5 2.5, Sonnet 5.5 4.1). the routine tool test runs it daily and after each
- * change. The clinic lines (voiceAgentMaker.ts) keep their own model.
+ * change. The clinic lines (voiceAgentMaker.ts clinicAgentBody) are pinned to the same model and tested the same way.
  */
 export const ELEVEN_LLM = "deepseek-v41-flash";
 const ownCallAgent = (name: string) => [ELEVEN_AGENT_NAME, OBJECTIVE_AGENT_NAME].some((n) => name === n || name.startsWith(`${n} · `));

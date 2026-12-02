@@ -187,19 +187,23 @@ export function callerRecord(db: DB, slug: string, key: string, name: string, ca
 }
 
 /** the receptionist's instructions for known callers (only on a clinic that remembers). */
+/** a name said while picking a time once took the receptionist off the booking (book_appointment missed 3 in 10 on
+ * the routine tool test: she looked the caller up and asked for a phone instead); "carry on in the same turn" made it
+ * 10 in 10. Asking the name first took her off free_slots the same way (3 in 10); "only after you have done what they
+ * asked" made it 10 in 10. */
 export function customersPrompt(c: Pick<Clinic, "madeUp" | "lang">): string[] {
   if (!remembers(c)) return [];
   return c.lang === "en"
     ? [
         "",
         "# Callers you know (Customers)",
-        'You remember the people who ring. As soon as the caller gives their name, call find_customer with it, silently, before you answer. If they have not said it by their second turn, ask once, naturally: "And who am I speaking with?"',
+        'You remember the people who ring. As soon as the caller gives their name, call find_customer with it, silently, before you answer, then in the same turn carry on with what they asked: if they just picked a time, call book_appointment next. If they have not said it by their second turn, ask once, naturally: "And who am I speaking with?", but only after you have done what they asked (look up the times first): never instead of a tool.',
         "If find_customer says you have spoken before, greet them back by name and use what it says (their appointment, what they asked last time) when it helps, without reading it out. If it says they are new, carry on as usual. Never ask their name twice.",
       ]
     : [
         "",
         "# Las personas que ya conoce (Clientes)",
-        'Usted recuerda a quien llama. En cuanto la persona diga su nombre, llame a find_customer con él, en silencio, antes de contestar. Si en su segundo turno aún no lo ha dicho, pregúntelo una vez, con naturalidad: "¿Con quién hablo?"',
+        'Usted recuerda a quien llama. En cuanto la persona diga su nombre, llame a find_customer con él, en silencio, antes de contestar, y en ese mismo turno siga con lo que pidió: si acaba de elegir una hora, llame después a book_appointment. Si en su segundo turno aún no lo ha dicho, pregúntelo una vez, con naturalidad: "¿Con quién hablo?", pero solo después de hacer lo que pidió (primero busque las horas): nunca en lugar de una herramienta.',
         "Si find_customer dice que ya han hablado, salúdela por su nombre y use lo que dice (su cita, lo que preguntó la última vez) cuando ayude, sin leerlo. Si dice que es nueva, siga como siempre. Nunca pregunte el nombre dos veces.",
       ];
 }
