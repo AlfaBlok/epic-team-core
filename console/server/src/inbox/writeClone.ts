@@ -62,6 +62,8 @@ export interface CloneWriter extends SpineWriter {
   lagging(): SharedLag[];
   /** Writes that fell back to the shared checkout because no clone could be made (since start). */
   fallbacks(): { dir: string; reason: string; at: string }[];
+  /** Checkouts with no origin remote at all (a local-only test world): nowhere to push, so no clone and no fallback. */
+  localOnly(): { dir: string; at: string }[];
   enabled: boolean;
   /** the background push of this clone landed: its shared checkout follows. */
   pushedFrom(cloneDir: string): void;
@@ -89,6 +91,7 @@ export interface CloneWriterOptions {
  * (the daily press test fails on any fallback). Only git's own "No such remote" answer is taken at once.
  */
 export const ORIGIN_RETRY_MS = [1_000, 4_000];
+const NO_ORIGIN = "the shared checkout has no origin remote";
 
 const env = (): NodeJS.ProcessEnv => ({
   ...process.env,
@@ -141,6 +144,22 @@ export function createCloneWriter(inner: SpineWriter, o: CloneWriterOptions): Cl
   const made = new Map<string, string>();
   const lag = new Map<string, SharedLag>();
   const fell: { dir: string; reason: string; at: string }[] = [];
+  /**
+   * A checkout git says has no origin (a local-only test world on production 2026-12-02: 13
+   * writes 01:03Z to 04:03Z, one per 15 min, failed the daily press test) has nowhere to push: the writer below skips
+   * it as before, and it is kept apart from the fallbacks, which count only a clone that should have been made.
+   */
+  const lone = new Map<string, string>();
+  const noClone = (shared: string, c: { error: string; local?: true }) => {
+    if (c.local) {
+      if (!lone.has(path.resolve(shared))) log(`spine write: ${shared} has no origin remote (local only); writing there as before, not a fallback`);
+      lone.set(path.resolve(shared), now().toISOString());
+      return;
+    }
+    fell.push({ dir: shared, reason: c.error, at: now().toISOString() });
+    if (fell.length > 50) fell.shift();
+    log(`spine write: no own clone of ${shared} (${c.error}); writing in the shared checkout as before`);
+  };
   /** clones checked in full (when), and their sparse sets as last read or set. */
   const checked = new Map<string, number>();
   const sparse = new Map<string, Set<string>>();
@@ -166,7 +185,7 @@ export function createCloneWriter(inner: SpineWriter, o: CloneWriterOptions): Cl
   }
 
   /** origin's URL in the shared checkout: a failed git call is retried; only git's "No such remote" is final. */
-  async function originUrl(s: ReturnType<typeof runner>): Promise<{ url: string } | { error: string }> {
+  async function originUrl(s: ReturnType<typeof runner>): Promise<{ url: string } | { error: string; local?: true }> {
     const waits = o.originRetryMs ?? ORIGIN_RETRY_MS;
     let last = "";
     for (let i = 0; ; i++) {
@@ -175,7 +194,7 @@ export function createCloneWriter(inner: SpineWriter, o: CloneWriterOptions): Cl
         if (i) log(`spine write: origin URL read on try ${i + 1} (before: ${last})`);
         return { url: r.out };
       }
-      if (/no such remote/i.test(r.stderr ?? r.err)) return { error: "the shared checkout has no origin remote" };
+      if (/no such remote/i.test(r.stderr ?? r.err)) return { error: NO_ORIGIN, local: true };
       last = r.err || "git gave no URL";
       if (i >= waits.length) return { error: `the shared checkout's origin URL could not be read after ${i + 1} tries: ${last}` };
       await new Promise((res) => setTimeout(res, waits[i]));
@@ -183,7 +202,7 @@ export function createCloneWriter(inner: SpineWriter, o: CloneWriterOptions): Cl
   }
 
   /** Make the clone (first write) or put it back to a clean main at origin's URL; undefined + reason when it cannot be. */
-  async function ensure(shared: string): Promise<{ dir: string } | { error: string }> {
+  async function ensure(shared: string): Promise<{ dir: string } | { error: string; local?: true }> {
     const dir = cloneDirFor(o.root, shared);
     return withRepoLock(dir, async () => {
       // checked a moment ago and every write since ended clean: no git call
@@ -411,13 +430,11 @@ export function createCloneWriter(inner: SpineWriter, o: CloneWriterOptions): Cl
     async (i: I): Promise<SpineWrite> => {
       if (!enabled) return call(i);
       const shared = i.repoDir;
-      const c = await ensure(shared).catch((e: Error) => ({
+      const c: { dir: string } | { error: string; local?: true } = await ensure(shared).catch((e: Error) => ({
         error: e.message,
       }));
       if ("error" in c) {
-        fell.push({ dir: shared, reason: c.error, at: now().toISOString() });
-        if (fell.length > 50) fell.shift();
-        log(`spine write: no own clone of ${shared} (${c.error}); writing in the shared checkout as before`);
+        noClone(shared, c);
         return call(i);
       }
       made.set(path.resolve(shared), c.dir);
@@ -451,11 +468,9 @@ export function createCloneWriter(inner: SpineWriter, o: CloneWriterOptions): Cl
     const run = inner.edits ? (l: EditInput[]) => inner.edits!(l) : (l: EditInput[]) => Promise.all(l.map((i) => inner.edit(i)));
     if (!enabled || !list.length) return run(list);
     const shared = list[0].repoDir;
-    const c = await ensure(shared).catch((e: Error) => ({ error: e.message }));
+    const c: { dir: string } | { error: string; local?: true } = await ensure(shared).catch((e: Error) => ({ error: e.message }));
     if ("error" in c) {
-      fell.push({ dir: shared, reason: c.error, at: now().toISOString() });
-      if (fell.length > 50) fell.shift();
-      log(`spine write: no own clone of ${shared} (${c.error}); writing in the shared checkout as before`);
+      noClone(shared, c);
       return run(list);
     }
     made.set(path.resolve(shared), c.dir);
@@ -522,5 +537,6 @@ export function createCloneWriter(inner: SpineWriter, o: CloneWriterOptions): Cl
     cloneOf: (shared) => made.get(path.resolve(shared)),
     lagging: () => [...lag.values()],
     fallbacks: () => [...fell],
+    localOnly: () => [...lone].map(([dir, at]) => ({ dir, at })),
   };
 }

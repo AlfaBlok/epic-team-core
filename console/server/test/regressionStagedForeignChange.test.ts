@@ -502,7 +502,7 @@ describe("T72-S1 own clone", () => {
     expect(fs.readFileSync(path.join(repo.dir, "a.md"), "utf8")).toBe("a2\n"); // the shared checkout followed
     expect(logs.join("\n")).toMatch(/cleaned leftovers/);
 
-    // no origin: no clone can be made, the write goes to the shared checkout as before (and is counted)
+    // no origin: no clone can be made, the write goes to the shared checkout as before (kept apart, never a fallback)
     const lone = path.join(root, "lone");
     fs.mkdirSync(lone);
     git(lone, "init", "-q", "-b", "main");
@@ -516,7 +516,36 @@ describe("T72-S1 own clone", () => {
         })
       ).reason,
     ).toMatch(/no origin remote/);
-    expect(w.fallbacks().map((f) => f.dir)).toEqual([lone]);
+    expect(w.fallbacks()).toEqual([]);
+    expect(w.localOnly().map((f) => f.dir)).toEqual([path.resolve(lone)]);
+  });
+
+  it("a local-only checkout written every 15 min never counts as a fallback; a broken origin still does", async () => {
+    // production 2026-12-02: a local-only test world (no origin remote, by design) was written 13 times 01:03Z..04:03Z
+    // and each write was counted as 'fell back to the shared checkout', so the daily press test failed with 7 of 7 landed
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "console-local-only-"));
+    cleanup.push(() => fs.rmSync(root, { recursive: true, force: true }));
+    const lines: string[] = [];
+    const w = createCloneWriter(createSpineWriter(), { checkTtlMs: 0, root: path.join(root, "_write"), log: (m) => lines.push(m), originRetryMs: [5, 5] });
+    const world = path.join(root, "es-test-customer-x");
+    fs.mkdirSync(world);
+    git(world, "init", "-q", "-b", "main");
+    for (let n = 0; n < 13; n++)
+      await w.edit({ repoDir: world, path: "x.md", label: "t", edit: () => ({ text: `x${n}\n`, msg: "m", body: "b" }) });
+    expect(w.fallbacks()).toEqual([]);
+    expect(w.localOnly().map((f) => f.dir)).toEqual([path.resolve(world)]);
+    expect(lines.filter((l) => /local only/.test(l))).toHaveLength(1); // said once, not every 15 min
+    expect(fs.existsSync(path.join(root, "_write"))).toBe(false); // no clone made for it
+    // the batch path too
+    await w.edits!([{ repoDir: world, path: "y.md", label: "t", edit: () => ({ text: "y\n", msg: "m", body: "b" }) }]);
+    expect(w.fallbacks()).toEqual([]);
+    // a checkout with an origin URL git cannot use is still a fallback (the press test must still catch it)
+    const bad = path.join(root, "bad");
+    fs.mkdirSync(bad);
+    git(bad, "init", "-q", "-b", "main");
+    git(bad, "remote", "add", "origin", path.join(root, "missing.git"));
+    await w.edit({ repoDir: bad, path: "b.md", label: "t", edit: () => ({ text: "b\n", msg: "m", body: "b" }) });
+    expect(w.fallbacks().map((f) => f.dir)).toEqual([bad]);
   });
 
   it("a leftover that only appended lines origin already has (the old path's stranded desk chat copy) is kept as a diff and restored, so the shared checkout follows", async () => {

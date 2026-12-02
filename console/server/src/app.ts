@@ -1867,7 +1867,7 @@ export function createApp(
     written: (dir) => dropSpines(dir),
     ...(opts.people?.tickMs ? { tickMs: opts.people.tickMs } : {}),
   });
-  cloneStatus = () => (clones ? { enabled: clones.enabled, root: opts.writeClones!.root, lagging: clones.lagging(), fallbacks: clones.fallbacks() } : { enabled: false });
+  cloneStatus = () => (clones ? { enabled: clones.enabled, root: opts.writeClones!.root, lagging: clones.lagging(), fallbacks: clones.fallbacks(), localOnly: clones.localOnly() } : { enabled: false });
   // the Unblocker rubric lives in the repo: the global settings in the team repo's
   // state/unblocker-rubric.json, a milestone's override on its spine's `Unblocker rubric:` line (cycle/rubric.ts).
   const teamDir = () => {
