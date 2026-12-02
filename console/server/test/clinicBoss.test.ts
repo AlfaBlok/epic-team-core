@@ -89,8 +89,8 @@ describe("the two-sided demo", () => {
     const b = await call({ demo: k, mode: "boss" });
     expect(b.status).toBe(201);
     expect((db.prepare("SELECT kind FROM clinic_calls ORDER BY rowid").all() as { kind: string }[]).map((x) => x.kind)).toEqual(["reception", "boss"]);
-    // boss calls count apart from the patient side's three an hour
-    for (let i = 0; i < 2; i++) expect((await call({ demo: k })).status).toBe(201);
+    // boss calls count apart from the patient side's; the private link allows ten an hour a side
+    for (let i = 0; i < 9; i++) expect((await call({ demo: k })).status).toBe(201);
     expect((await call({ demo: k })).status).toBe(429);
     expect((await call({ demo: k, mode: "boss" })).status).toBe(201);
   });

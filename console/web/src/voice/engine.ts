@@ -15,6 +15,7 @@
 import { callMediaSession, stickyWakeLock } from "./keepAwake";
 import { ownerName } from "@/lib/identity";
 import { getCallLang, type CallLang } from "./callLang";
+import { spokenToolCalls, withoutToolMarkup } from "./spokenTools";
 import { lostFor, CLOCK_MARK, callLimitLine, clockNote, quietLine, spanWords } from "./timeLeft";
 
 export interface Limits {
@@ -1414,6 +1415,15 @@ export class CallEngine {
       onLine: (who, text) => {
         // a second check-in (or anything) the agent starts in a silence it already checked in on: kept silent, off the screen
         if (who === "voice" && this.repeatInSilence()) return void this.hushEleven();
+        // a tool the voice wrote as words instead of calling it (his call_e3dcf74d): run it now, tell the voice
+        if (who === "voice") {
+          const spoken = spokenToolCalls(text, [...Object.keys(counted), "end_call"]);
+          if (spoken.length) {
+            text = withoutToolMarkup(text);
+            void this.runSpoken(spoken, counted);
+          }
+          if (!text) return;
+        }
         this.lastActivity = this.clock.now();
         if (who === "owner") {
           this.lastOwnerAt = this.lastActivity;
@@ -1636,6 +1646,24 @@ export class CallEngine {
         () => undefined,
       );
     }
+  }
+
+  /**
+   * Tools the voice said as words instead of calling (his call_e3dcf74d): each runs now as if called, the voice is told what ran
+   * and to call tools only through the tool interface (one leak in his call_e3dcf74d made every later tool a leak), and
+   * a spoken end_call hangs up after the others ran.
+   */
+  private async runSpoken(spoken: { name: string; args: Record<string, string> }[], tools: Record<string, (a: Record<string, unknown>) => Promise<string>>): Promise<void> {
+    const ran: string[] = [];
+    for (const s of spoken) {
+      if (s.name === "end_call" || !tools[s.name]) continue;
+      this.line("tool", `${s.name.replace(/_/g, " ")} was said aloud, not called: run now`);
+      ran.push(`${s.name}: ${await tools[s.name](s.args).catch((e) => `failed (${(e as Error).message.slice(0, 80)})`)}`);
+    }
+    this.el?.context(
+      `Your last reply wrote ${spoken.map((s) => s.name).join(", ")} as words, and he heard them: that is not a call. ${ran.length ? `The page ran it for you now: ${ran.join(" | ").slice(0, 600)}. ` : ""}Call every tool only through the tool interface; never say a tool's name or write angle-bracket tags.`,
+    );
+    if (spoken.some((s) => s.name === "end_call")) setTimeout(() => void this.hangup("bye"), 4000);
   }
 
   async hangup(reason = "hangup"): Promise<void> {

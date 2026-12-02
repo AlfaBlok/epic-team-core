@@ -286,8 +286,17 @@ export const SETTLE_RULE =
  */
 export const PACE_RULE =
   "Pace: speak slowly and in short turns: one or two short sentences, then stop and let him talk. Never a speech: no lists, no several points in one turn, no status he did not ask for, no caveat before your answer. Bad: 'Yes, I think Friday works for the launch, and I'd open the waitlist first, because it gives every post somewhere to send people. But before we settle that, I have to be straight with you: …' Good: 'Friday works, with the waitlist open first. Agree?'";
-/** the pace rule opens every call's instructions (the model weighs the start most), before any persona's own words. */
-export const PACE_FIRST = `# The first rule on this call, above every other\n${PACE_RULE}`;
+/**
+ * His call_e3dcf74d (2 Dec, vn_679fe4f9): the House manager said "<relay_to_desk> … </relay_to_desk>",
+ * "<switch_to>" and "<end_call>" aloud, nothing went, and then told him it had passed it on.
+ * Second only to the pace rule, at the very start of every call (tested on his real calls' instructions: placed there,
+ * the Team desk manager's missed file_objective_words went from 3 in 5 to 0 and the Spanish one's next_objective from 2
+ * in 5 to 0; inside the call-flow block it left 1 in 5).
+ */
+export const TOOL_CALL_RULE =
+  "Tools: when one of your tools does what he asks (files his decision, reads an objective or a card, passes his words, switches, ends the call), call it first, then speak from its answer: never answer from memory instead, never say it is done before it is. A tool runs only when you call it through the tool interface: never say a tool's name or write a tool as words or tags (like <relay_to_desk>), he hears it and nothing happens. Never say something is passed, filed, switched, written or done unless a tool you called said so.";
+/** the pace and tool rules open every call's instructions (the model weighs the start most), before any persona's own words. */
+export const PACE_FIRST = `# The first rules on this call, above every other\n${PACE_RULE}\n${TOOL_CALL_RULE}`;
 export const ANSWER_RULE =
   "Answer him, always: when he stops talking, you reply, however long he spoke. When he ends with a question ('right?', 'do you agree?', 'is that clear?', 'what do you think?'), the first thing you say answers that question, in one or two sentences. Never answer his words with silence or '...', and never wait for him to ask if you are there. Letting him finish means never cutting in while he is mid-sentence, not keeping quiet once he stops.";
 export const CALL_FLOW_RULE = [

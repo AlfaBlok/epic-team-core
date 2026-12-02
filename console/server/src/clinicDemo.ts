@@ -264,6 +264,9 @@ const MONTHS = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", 
 export const CLINIC_CALL_MAX_S = 6 * 60;
 /** calls one visitor may start in an hour. */
 export const CLINIC_STARTS_PER_HOUR = 3;
+/** the two-sided demo's private link: the owner tries it again and again while it is built, so its key allows more an hour
+ * a side (the clinic's day cap still holds). */
+export const DEMO_STARTS_PER_HOUR = 10;
 
 /**
  * A clinic's spend stops at its cap (the owner's call, 29 Nov: "the capped service is live ... you set it once and then
@@ -1256,7 +1259,7 @@ export function createClinicDemo(d: ClinicDeps) {
       const bucket = kind === "setup" ? "setup" : kind === "boss" ? "boss" : "call";
       const mine = (db.prepare("SELECT COUNT(*) n FROM clinic_calls WHERE visitor = ? AND started_at > ? AND (CASE WHEN kind = 'setup' THEN 'setup' WHEN kind = 'boss' THEN 'boss' ELSE 'call' END) = ?").get(v, hourAgo, bucket) as { n: number }).n;
       const enMsg = c.lang === "en";
-      if (mine >= CLINIC_STARTS_PER_HOUR) throw new VoiceError(409, "too_many", enMsg ? "You have made several calls in a row. Please try again in an hour." : "Ha hecho varias llamadas seguidas. Vuelva a probar dentro de una hora.");
+      if (mine >= (demoOk ? DEMO_STARTS_PER_HOUR : CLINIC_STARTS_PER_HOUR)) throw new VoiceError(409, "too_many", enMsg ? "You have made several calls in a row. Please try again in an hour." : "Ha hecho varias llamadas seguidas. Vuelva a probar dentro de una hora.");
       const all = (db.prepare("SELECT COUNT(*) n FROM clinic_calls WHERE slug = ? AND started_at > ?").get(slug, dayAgo) as { n: number }).n;
       if (kind === "setup") {
         const setups = (db.prepare("SELECT COUNT(*) n FROM clinic_calls WHERE slug = ? AND kind = 'setup' AND started_at > ?").get(slug, dayAgo) as { n: number }).n;

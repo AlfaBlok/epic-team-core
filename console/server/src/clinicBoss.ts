@@ -191,7 +191,7 @@ button{font:inherit;cursor:pointer}
 .stage .team{display:block;width:100%;aspect-ratio:16/10;object-fit:cover}
 .stage .team-cap{position:absolute;left:12px;top:12px;font-size:12px;background:rgba(0,0,0,.45);padding:3px 10px;border-radius:999px}
 .who{display:flex;align-items:center;gap:14px;padding:16px}
-#ava{--lv:0;flex:none;width:64px;height:64px;border-radius:50%;display:grid;place-items:center;background:#fff;color:var(--brand);font-size:26px;font-weight:600;box-shadow:0 0 0 calc(4px + var(--lv)*14px) rgba(255,255,255,.28);transition:box-shadow 70ms}
+#ava{--lv:0;flex:none;width:64px;height:64px;border-radius:50%;display:grid;place-items:center;background:#fff;color:var(--brand);font-size:26px;font-weight:600;outline:calc(4px + var(--lv)*14px) solid rgba(255,255,255,.28);transition:outline-width 70ms}
 #who-name{font-size:20px;font-weight:600;line-height:1.2}
 #who-role{font-size:14px;opacity:.85}
 #clock{margin-left:auto;font-variant-numeric:tabular-nums;font-size:15px;opacity:.9}
@@ -218,7 +218,7 @@ body.boss .switch .knob{background:var(--brand)}
 body.boss .switch .knob::after{left:21px}
 .desk{max-width:1120px;margin:0 auto;padding:0 16px 32px}
 .bar{display:flex;align-items:center;gap:12px;padding:12px 14px;border:1px solid var(--line);border-radius:14px;background:var(--card)}
-.bar .mini{--lv:0;width:40px;height:40px;border-radius:50%;display:grid;place-items:center;background:var(--brand);color:#fff;font-weight:600;box-shadow:0 0 0 calc(2px + var(--lv)*10px) rgba(255,255,255,.14)}
+.bar .mini{--lv:0;width:40px;height:40px;border-radius:50%;display:grid;place-items:center;background:var(--brand);color:#fff;font-weight:600;outline:calc(2px + var(--lv)*10px) solid rgba(255,255,255,.14)}
 .bar .t{line-height:1.25}.bar .t small{display:block;color:var(--muted);font-size:13px}
 .bar .end{margin-left:auto;display:flex;gap:8px;flex:none}
 .pill{border:1px solid var(--line);background:transparent;color:var(--fg);border-radius:999px;padding:8px 14px;font-size:14px;white-space:nowrap}
@@ -233,7 +233,7 @@ body.boss .switch .knob::after{left:21px}
 .tabs button b{font-weight:600;margin-left:4px}
 .panel{margin-top:14px;border:1px solid var(--line);border-radius:16px;background:var(--card);padding:6px 16px 16px}
 .panel.flash{animation:flash 1.2s}
-@keyframes flash{0%{border-color:var(--brand);box-shadow:0 0 0 3px var(--brand)}100%{box-shadow:0 0 0 0 transparent}}
+@keyframes flash{0%{border-color:var(--brand);outline:3px solid var(--brand)}100%{outline:0 solid transparent}}
 .panel h2{font-size:15px;font-weight:600;margin:14px 0 6px;color:var(--muted);text-transform:uppercase;letter-spacing:.06em}
 .item{display:grid;grid-template-columns:10px 1fr auto;gap:12px;align-items:start;padding:12px 0;border-top:1px solid var(--line)}
 .item:first-of-type{border-top:0}

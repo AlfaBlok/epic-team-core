@@ -30,7 +30,7 @@ describe("calls slow down, let him finish and answer his long questions", () => 
 
   it("his words always get a reply: silence only after the clock's check-in, never after he spoke", () => {
     expect(CALL_FLOW_RULE.split("\n")[1]).toBe(`- ${ANSWER_RULE}`);
-    expect(PACE_FIRST.endsWith(PACE_RULE)).toBe(true);
+    expect(PACE_FIRST.split("\n")[1]).toBe(PACE_RULE); // still first; the tool rule comes after it
     expect(ANSWER_RULE).toMatch(/the first thing you say answers that question/);
     expect(ANSWER_RULE).toMatch(/Never answer his words with silence or '\.\.\.'/);
     expect(PACE_RULE).toMatch(/one or two short sentences, then stop and let him talk/);

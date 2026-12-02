@@ -92,6 +92,19 @@ export const SKIP_TURN_WHEN = "Only when the call clock wakes you and he is stil
  */
 export const ELEVEN_SPEED = 0.9;
 export const ELEVEN_TURN_EAGERNESS = "patient";
+/**
+ * The LLM his own call agents think with (Team desk manager, Objective manager, each language), set here, never left to
+ * the account's default. DeepSeek V4.1 Flash now and then writes a tool call as text in its own markup, and ElevenLabs
+ * speaks it: his call_e3dcf74d (2 Dec, the House manager) said "<relay_to_desk> <desk>team</desk> … </｜DSML｜ calls>",
+ * "<switch_to>" and "<end_call>" aloud and nothing went (vn_679fe4f9); the call page now runs such a tool and tells the
+ * voice (engine.ts runSpoken). It stays the model because it calls tools best: the tool test of every tool on his
+ * real calls' instructions, twice each, missed 1 of 30 (Gemini 3 Flash 1, Gemini 3.8 Flash 2, Haiku 5.5 6, Gemini 3.5
+ * Flash Lite 6, each saying "switching you" or "goodbye" without the call), and it speaks first fastest (0.56 s; Gemini
+ * 3.5 Flash Lite 0.79, Haiku 5.5 2.5, Sonnet 5.5 4.1). the routine tool test runs it daily and after each
+ * change. The clinic lines (voiceAgentMaker.ts) keep their own model.
+ */
+export const ELEVEN_LLM = "deepseek-v41-flash";
+const ownCallAgent = (name: string) => [ELEVEN_AGENT_NAME, OBJECTIVE_AGENT_NAME].some((n) => name === n || name.startsWith(`${n} · `));
 
 interface ToolDef {
   name: string;
@@ -142,6 +155,7 @@ export function agentBody(prompt: string, firstMessage: string, tools: ToolDef[]
         language: lang,
         prompt: {
           prompt,
+          ...(ownCallAgent(name) ? { llm: ELEVEN_LLM } : {}),
           tools: [...tools.filter((t) => t.name !== "hang_up").map(clientTool), { type: "system", name: "end_call", description: "End the call when he clearly says he is done, after one short goodbye.", params: { system_tool_type: "end_call" } }, { type: "system", name: "skip_turn", description: SKIP_TURN_WHEN, params: { system_tool_type: "skip_turn" } }],
         },
       },
