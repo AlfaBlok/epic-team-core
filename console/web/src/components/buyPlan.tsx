@@ -248,7 +248,7 @@ export function PayNote({ world }: { world: string | undefined }) {
       ) : (
         <div className="flex flex-col gap-2">
           <p className="min-w-0">
-            {plan?.line === "leads" ? `Welcome to Epic Leads. Your workspace is ready. ${LEADS_WORDS}` : plan?.line === "clinic" ? `Welcome to Epic Clinic. Your workspace is ready. ${CLINIC_WORDS}` : <>Welcome to EpicTeam. Your account is ready. Your team starts working once your plan is paid. {PLAN_WORDS}</>}
+            {plan?.line === "leads" ? `Welcome to Epic Leads. Your workspace is ready. ${LEADS_WORDS}` : plan?.line === "clinic" ? `Welcome to Epic Desk. Your workspace is ready. ${CLINIC_WORDS}` : <>Welcome to EpicTeam. Your account is ready. Your team starts working once your plan is paid. {PLAN_WORDS}</>}
           </p>
           {plan && <BundleButtons plan={plan} size="sm" testid="billing-pay" />}
         </div>

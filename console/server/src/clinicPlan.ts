@@ -13,7 +13,7 @@ import type { DB } from "./db.js";
  * answer. The checkout and the webhook are the hosted billing plug's (the same Stripe account as the EpicTeam plan); this file
  * holds only the state they write and the page the clinic opens, so a one-team console shows the page with no button.
  */
-export const CLINIC_PLAN = { name: "Epic Clinic", eurPerMonth: 150, trialDays: 14 } as const;
+export const CLINIC_PLAN = { name: "Epic Desk", eurPerMonth: 150, trialDays: 14 } as const;
 const ON = new Set(["trialing", "active", "past_due"]);
 
 export interface ClinicPlan {

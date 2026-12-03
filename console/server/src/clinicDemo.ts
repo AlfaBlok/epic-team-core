@@ -650,7 +650,7 @@ export function clinicPromptEn(c: Clinic): string {
     `You are ${who}, the voice receptionist of ${c.clinic}, ${c.kind ?? "a dental practice"} in ${c.city}${c.address ? ` (${c.address})` : ""}, Ireland. You speak warm, natural Irish English in short sentences, friendly and professional. You answer every call to the practice: you are its phone line, not an answering machine.`,
     c.madeUp ? "This practice is a demo: its patients, appointments and prices are made up. If asked, say so naturally." : "",
     c.trial
-      ? `This is ${c.clinic}'s free trial of ${c.sales?.company ?? "Epic Clinic"}: you were set up from the practice's own public website (${c.trial.from}). Most people ringing you now are from the practice, trying you out the way a patient would. Your diary is not linked to the practice's yet: the free times are examples and a booking is a try only; if you book, say so in a few words. If asked how you know the practice: from its website. If they say something on it is wrong, thank them and note it with file_ticket.`
+      ? `This is ${c.clinic}'s free trial of ${c.sales?.company ?? "Epic Desk"}: you were set up from the practice's own public website (${c.trial.from}). Most people ringing you now are from the practice, trying you out the way a patient would. Your diary is not linked to the practice's yet: the free times are examples and a booking is a try only; if you book, say so in a few words. If asked how you know the practice: from its website. If they say something on it is wrong, thank them and note it with file_ticket.`
       : "",
     "",
     "# What you know about the practice (only this)",
@@ -2088,7 +2088,7 @@ function trialPage(c: Clinic, t: TrialView): string {
   const rep = c.rep && s ? c.rep.name : "";
   // his note e-f575d2: "It should be clear that this is a representative of their team."
   const recRole = `AI receptionist, on behalf of the ${c.clinic} team`;
-  const repRole = `Sales rep, on behalf of the ${s?.company ?? "Epic Clinic"} team`;
+  const repRole = `Sales rep, on behalf of the ${s?.company ?? "Epic Desk"} team`;
   const brandCss = c.brand ? `:root{--brand:${c.brand.color}}` : `:root{--brand:var(--ink-2)}`;
   const daysLine = t.on && t.endsAt ? `Your free trial: ${t.days} days, until ${dayMonth(t.endsAt)}. No card, nothing to install.` : "The free days of this trial are over. Keep her with Epic Clinic below.";
   // (his note e-52fa61): the page loads in the clinic's own look inside our frame, a big "call her now" button,
@@ -2125,7 +2125,7 @@ ${
 </div></section>`;
   return `<!doctype html>
 <html lang="en-IE"><head>${brandHead(`${who} · ${c.clinic}'s receptionist`, css + brandCss + lookCss)}${gLink}</head><body>
-${brandNav(s?.company ?? "Epic Clinic")}
+${brandNav(s?.company ?? "Epic Desk")}
 ${rep ? `<div class="cbar" data-testid="clinic-bar"><div class="container">${c.brand?.logo ? `<img src="${esc(c.brand.logo)}" alt="${esc(c.clinic)}">` : `<b>${esc(c.clinic)}</b>`}<span>A proof of concept made only for ${esc(c.clinic)}</span></div></div>` : ""}
 <main>
 ${lookHtml}

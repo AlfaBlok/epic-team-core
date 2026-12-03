@@ -134,10 +134,10 @@ export const LOGIN_PAGE = (): string => `<!doctype html>
   // a start at /clinic is the Epic Clinic line, the same way
   const clinic = next === "/clinic" || ["/clinic/", "/clinic?", "/clinic#"].some((p) => next.startsWith(p));
   if (clinic) {
-    document.title = "Start Epic Clinic";
-    for (const id of ["oauthTitle", "loginTitle"]) if ($(id)) $(id).textContent = "Start Epic Clinic";
+    document.title = "Start Epic Desk";
+    for (const id of ["oauthTitle", "loginTitle"]) if ($(id)) $(id).textContent = "Start Epic Desk";
     if ($("oauthNote")) { $("oauthNote").textContent = "A receptionist for your clinic that answers every patient. Log in with your EpicTeam account, or sign up: 150 euros a month."; $("oauthNote").hidden = false; }
-    document.querySelectorAll("[data-brand-name]").forEach((n) => { n.textContent = "Epic Clinic"; });
+    document.querySelectorAll("[data-brand-name]").forEach((n) => { n.textContent = "Epic Desk"; });
   }
   // the sign-up steps, told to the first-party page counter when one is set (sites().pageCounter): the step's name and
   // this site's host only, no cookie, nothing about the visitor; ?s=TEST marks a test (kept apart, never counted).

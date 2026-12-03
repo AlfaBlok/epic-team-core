@@ -1,5 +1,5 @@
 import { repoRowIds } from "../status/rowIds.js";
-import { stampCompact, type CompactFile } from "../inbox/compactGroups.js";
+import { isMergedId, mergeCompact, mergedMembers, type CompactFile, type MergedInfo } from "../inbox/compactGroups.js";
 import { HIS_WORDS_MAX } from "../hisWords.js";
 import { execFile } from "../spawnHost.js";
 import { secureDeep } from "../steps/secureLinks.js";
@@ -154,6 +154,10 @@ export interface ReviewItem {
   social?: PostWriteResult;
   /** a long voice note of the owner's touched this card (updated, or stale) and its owner has not acted yet. */
   noteMark?: NoteMark;
+  /** E948-S245: the topic's ONE card (id `cg~<topic>`): the cards it stands for; a press on it reaches each of them. */
+  merged?: MergedInfo;
+  /** E948-S245: after a press on a topic's one card, which member cards it reached and which refused. */
+  fanned?: { done: string[]; failed: { ref: string; message: string }[] };
 }
 
 /** What a run PATCH may still carry (workers): only a hint that the row changed; nothing is stored. */
@@ -1459,6 +1463,40 @@ export function mountReview(
       }
     });
   const fail = (r: Extract<ActionResult, { error: number }>) => ({ error: { code: r.code, message: r.message, ...(r.item ? { item: r.item } : {}) } });
+  /**
+   * E948-S245: a press on a topic's ONE card (`cg~<topic>`) is the same press on each card it stands for, one after the
+   * other, as if he had pressed each (a Yes closes each approved, his feedback goes to each, Park parks each). A member
+   * that refuses stays his own card (the next list shows it), never a lost answer; all refusing is the first refusal.
+   */
+  const fanOut = async (id: string, act: (memberId: string, member: ReviewItem) => Promise<ActionResult>): Promise<ActionResult> => {
+    const found = mergedMembers(id, await review.list({ state: "review" }), compact?.());
+    if (!found || !found.members.length)
+      return { error: 404, code: "not_found", message: "that topic card is gone (its cards were answered, or the compaction pass changed); your inbox shows its cards again; nothing changed" };
+    const done: string[] = [];
+    const failed: { ref: string; message: string }[] = [];
+    let first: ReviewItem | undefined;
+    let refusal: Extract<ActionResult, { error: number }> | undefined;
+    for (const m of found.members) {
+      const r = await act(m.id, m);
+      if ("error" in r) {
+        failed.push({ ref: m.ref || m.id, message: r.message });
+        refusal ??= r;
+      } else {
+        done.push(m.ref || m.id);
+        first ??= r.item;
+      }
+    }
+    if (!first) return refusal!;
+    return { item: { ...first, id, ref: `cg-${found.group.id}`, title: found.group.card?.title ?? first.title, fanned: { done, failed } } };
+  };
+  /** a Yes on the one card, on a member: what that member's own Yes starts (the steps it recommends), the rest parked. */
+  const memberPick = (m: ReviewItem, pick: Parameters<Review["complete"]>[1] = {}) => {
+    const sug = m.suggested ?? [];
+    const idx = sug.map((_, i) => i);
+    const parkAll = !!pick.park?.length && !pick.start?.length;
+    const start = parkAll ? [] : idx.filter((i) => sug[i].recommend === "start");
+    return { ...pick, start, park: idx.filter((i) => !start.includes(i)), ...(sug.some((s) => s.target) ? { why: idx.map(() => "") } : {}) };
+  };
   // ?state=review (default: what waits on the owner, not snoozed, not backlog) | snoozed | pending (not live yet) | backlog | all
   api.get("/review-items", async (c) => {
     const q = c.req.query("state");
@@ -1470,7 +1508,8 @@ export function mountReview(
     // the owner's level (high, normal, low) first, each card with its why.
     // a card's links to a steps page (or a page beside it on its host) open its secure copy: Voice records at once
     return c.json(
-      stampCompact(byMilestonePriority(items, storeRanks(store), priorities?.()), state === "review" ? compact?.() : undefined).map((i) => {
+      // E948-S245: a topic's cards are its ONE card (`?compact=off`: every card, for the compaction pass itself)
+      mergeCompact(byMilestonePriority(items, storeRanks(store), priorities?.()), state === "review" && c.req.query("compact") !== "off" ? compact?.() : undefined).map((i) => {
         const j = { ...i, links: secureDeep(i.links), ...(i.face ? { face: secureDeep(i.face) } : {}) };
         return i.milestoneId && titles.has(i.milestoneId) ? { ...j, milestoneTitle: titles.get(i.milestoneId) } : j;
       }),
@@ -1482,7 +1521,8 @@ export function mountReview(
     if (!p.success) return c.json({ error: { code: "validation_error", message: "send hours (3), days (3, 7 or 30), until (YYYY-MM-DD or YYYY-MM-DDTHH:MMZ) or until: null to unsnooze" } }, 400);
     const until = p.data.until === null ? undefined : (p.data.until ?? snoozeMinute((p.data.hours ?? 0) + (p.data.days ?? 0) * 24));
     if (until && !snoozedNow(until)) return c.json({ error: { code: "validation_error", message: "until must be later than now" } }, 400);
-    const r = await review.snooze(c.req.param("id"), until, p.data.park === true);
+    const id = c.req.param("id");
+    const r = isMergedId(id) ? await fanOut(id, (mid) => review.snooze(mid, until, p.data.park === true)) : await review.snooze(id, until, p.data.park === true);
     if ("error" in r) return c.json(fail(r), r.error);
     return c.json({ ...r.item, snoozedUntil: r.item.snoozedUntil ?? null });
   });
@@ -1523,12 +1563,14 @@ export function mountReview(
   api.post("/review-items/:id/complete", async (c) => {
     const p = completeIn.safeParse((await c.req.json().catch(() => ({}))) ?? {});
     if (!p.success) return c.json({ error: { code: "validation_error", message: `send start and park (arrays of next-step indices), or for a held post slot, feedback or now: ${p.error.issues.map((i) => `${i.path.join(".") || "body"}: ${i.message}`).join("; ")}` } }, 400);
-    const r = await review.complete(c.req.param("id"), p.data);
+    const id = c.req.param("id");
+    const r = isMergedId(id) ? await fanOut(id, (mid, m) => review.complete(mid, memberPick(m, p.data))) : await review.complete(id, p.data);
     if ("error" in r) return c.json(fail(r), r.error);
     return c.json(r.item);
   });
   api.post("/review-items/:id/approve", async (c) => {
-    const r = await review.approve(c.req.param("id"));
+    const id = c.req.param("id");
+    const r = isMergedId(id) ? await fanOut(id, (mid, m) => review.complete(mid, memberPick(m))) : await review.approve(id);
     if ("error" in r) return c.json(fail(r), r.error);
     return c.json(r.item);
   });
@@ -1544,7 +1586,8 @@ export function mountReview(
       if (!f) throw e;
       return c.json({ error: f.error }, f.status);
     }
-    const r = await review.deny(c.req.param("id"), reason, { duplicate: p.data.duplicate === true });
+    const id = c.req.param("id");
+    const r = isMergedId(id) ? await fanOut(id, (mid) => review.deny(mid, reason, { duplicate: p.data.duplicate === true })) : await review.deny(id, reason, { duplicate: p.data.duplicate === true });
     if ("error" in r) return c.json(fail(r), r.error);
     return c.json(r.item);
   });
@@ -1559,7 +1602,8 @@ export function mountReview(
       if (!f) throw e;
       return c.json({ error: f.error }, f.status);
     }
-    const r = await review.relaunch(c.req.param("id"), feedback);
+    const id = c.req.param("id");
+    const r = isMergedId(id) ? await fanOut(id, (mid) => review.relaunch(mid, feedback)) : await review.relaunch(id, feedback);
     if ("error" in r) return c.json(fail(r), r.error);
     return c.json(r.item);
   });

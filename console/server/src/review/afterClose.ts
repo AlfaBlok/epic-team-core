@@ -31,6 +31,7 @@ import { readArchiveOf } from "../adapters/spineArchive.js";
  *   the undo window the press itself is taken back instead (`POST /presses/:id/undo`, `/owner-responses/:id/undo`).
  */
 export const COMMENT_MAX = HIS_WORDS_MAX;
+import { isMergedId, type CompactFile } from "../inbox/compactGroups.js";
 const SPINE = /^(?!\/)[\w.-]+(?:\/[\w.-]+)*\.md$/;
 const REF = /^[A-Za-z][\w.-]{0,60}$/;
 
@@ -349,7 +350,7 @@ export interface ClosedCard {
 
 export type AfterClose = ReturnType<typeof createAfterClose>;
 
-export function mountAfterClose(api: Hono, a: AfterClose) {
+export function mountAfterClose(api: Hono, a: AfterClose, compact?: () => CompactFile | undefined) {
   const send = async (c: import("hono").Context, r: Promise<Fail | object>) => {
     const out = await r;
     if ("error" in out && typeof (out as Fail).error === "number") {
@@ -365,5 +366,19 @@ export function mountAfterClose(api: Hono, a: AfterClose) {
     return c.json(a.recent({ days, limit, world: whoPressed().tenant, test: c.req.query("state") === "test" }));
   });
   api.post("/closed-cards/comment", async (c) => send(c, a.comment(await c.req.json().catch(() => undefined))));
-  api.post("/review-items/reopen", async (c) => send(c, a.reopen(await c.req.json().catch(() => undefined))));
+  // E948-S245: Bring it back on a topic's ONE card brings back every member row his one press closed
+  api.post("/review-items/reopen", async (c) => {
+    const b = (await c.req.json().catch(() => undefined)) as { id?: unknown } | undefined;
+    const g = typeof b?.id === "string" && isMergedId(b.id) ? compact?.()?.groups.find((x) => x.card?.id === b.id) : undefined;
+    if (!g) return send(c, a.reopen(b));
+    const back = g.members.filter((m) => m.repo && m.path && m.ref);
+    if (!back.length) return c.json({ error: { code: "not_found", message: "that topic card's rows are not known any more; nothing changed" } }, 404);
+    let last: Awaited<ReturnType<AfterClose["reopen"]>> | undefined;
+    let ok: Awaited<ReturnType<AfterClose["reopen"]>> | undefined;
+    for (const m of back) {
+      last = await a.reopen({ kind: "review", repo: m.repo, path: m.path, ref: m.ref, ...(m.title ? { title: m.title } : {}), id: m.id });
+      if (!("error" in last)) ok ??= last;
+    }
+    return send(c, Promise.resolve(ok ?? last!));
+  });
 }

@@ -2032,7 +2032,7 @@ export function createApp(
   cardOfPress = (id) => review.card(id) ?? cardFromPresses(db, id);
   // after a card closes: Add comment (a last thought, any time later) and Bring it back once the press landed.
   const afterClose = createAfterClose({ db, showTest: process.env.REVIEW_SHOW_TEST_CARDS === "1", store, reposRoot: read.reposRoot, writer: spine, cycle: cycle.enabled ? cycle : undefined, wrote: dropSpines, ...(attachments ? { attachments } : {}), who: () => (currentAuth()?.identity?.kind === "legacy" && (currentAuth()?.identity as { peer?: string }).peer === PRESS_TEST_RUN ? "the daily press test" : ownerName()) });
-  mountAfterClose(api, afterClose);
+  mountAfterClose(api, afterClose, () => worldCompact(store, read.reposRoot));
   flagHeldRow = async (p) => {
     const card = heldCard(p, (id) => review.cardFresh(id));
     if (!card) return undefined;

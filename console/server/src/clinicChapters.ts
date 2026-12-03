@@ -512,9 +512,9 @@ ${w.couldNot.length ? `<ul class="list">${w.couldNot.map((n) => `<li>${esc(n)}<s
   const tabs = d.tabs.filter((t) => section[t.id]);
   return `<!doctype html>
 <html lang="en"><head>${brandHead(`${c.clinic} · chapters`, PAGE_CSS)}</head><body>
-${brandNav(c.sales?.company ?? "Epic Clinic")}
+${brandNav(c.sales?.company ?? "Epic Desk")}
 <main class="container">
-<span class="tag">Epic Clinic${c.madeUp ? " · demo clinic, made-up calls" : ""}</span>
+<span class="tag">Epic Desk${c.madeUp ? " · demo clinic, made-up calls" : ""}</span>
 <h1>${esc(c.clinic)}</h1>
 <p class="answer" id="answer">${esc(answer)}</p>
 <div class="flow" aria-label="How it works">
@@ -531,6 +531,6 @@ ${tabs.map((t) => `<section class="ch" id="${esc(t.id)}"><h2>${esc(t.label)}</h2
 <table><tbody>${b.rows.map(([k, v]) => `<tr><td>${esc(k)}</td><td class="n">${esc(v)}</td></tr>`).join("")}</tbody></table></div>
 </section>
 </main>
-${brandFoot({ company: c.sales?.company ?? "Epic Clinic", contact: c.sales?.contact, legal: c.sales?.legal, note: c.madeUp ? "A demo clinic: its patients and calls are made up or test calls. Only the clinic's owner sees this page." : "Only the clinic's owner sees this page." })}
+${brandFoot({ company: c.sales?.company ?? "Epic Desk", contact: c.sales?.contact, legal: c.sales?.legal, note: c.madeUp ? "A demo clinic: its patients and calls are made up or test calls. Only the clinic's owner sees this page." : "Only the clinic's owner sees this page." })}
 </body></html>`;
 }
