@@ -61,7 +61,7 @@ describe("the set-up call", () => {
     const h = await ok.text();
     expect(h).toMatch(/Puesta en marcha/);
     expect(h).toMatch(/Aún ninguno/);
-    expect(h).toContain('"add_objective","confirm_objectives","file_ticket"');
+    expect(h).toContain('"add_objective","confirm_objectives","set_greeting","file_ticket"');
     expect((await app.request("/api/public/clinic/demo-setup/puesta-en-marcha?k=nope")).status).toBe(404);
     expect((await post(app, "/api/public/clinic/demo-setup/setup/calls?k=nope")).status).toBe(404);
   });
@@ -144,7 +144,7 @@ describe("the set-up call", () => {
     expect(p).toMatch(/3\. Conectar/);
     expect(p).toMatch(/Solo con su sí, llama a confirm_objectives/);
     expect(p).toMatch(/Nunca digas que lo apuntas sin llamar a add_objective/);
-    expect(SETUP_TOOLS.map((t) => t.name)).toEqual(["add_objective", "confirm_objectives", "file_ticket"]);
+    expect(SETUP_TOOLS.map((t) => t.name)).toEqual(["add_objective", "confirm_objectives", "set_greeting", "file_ticket"]);
     // the file write keeps unknown fields and ends in a newline
     const out = withObjectives(JSON.stringify({ slug: "x", extra: 1 }), [{ goal: "Una cosa" }], "cc_1", "t");
     expect(JSON.parse(out)).toEqual({ slug: "x", extra: 1, objectives: [{ goal: "Una cosa" }], objectivesFromCall: "cc_1", objectivesAt: "t" });

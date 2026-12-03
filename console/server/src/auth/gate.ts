@@ -4,7 +4,7 @@ import { DEFAULT_TENANT, type DB } from "../db.js";
 import { forTenant, type Store } from "../store.js";
 import { hooks } from "../plug/hooks.js";
 import { AuthError, createAuth, currentAuth, runWithAuth, SESSION_COOKIE, SESSION_DAYS, type Auth, type AuthMode, type Identity } from "./identity.js";
-import { judge, ownerOfPath } from "./routeScope.js";
+import { isSignInPage, judge, ownerOfPath } from "./routeScope.js";
 import { apiPathRefusal } from "./pathGuard.js";
 import { LOGIN_PAGE } from "./loginPage.js";
 import { SOCIAL_HEAD, socialHead, TEAM_HEAD } from "../brand.js";
@@ -333,6 +333,8 @@ export function mountAuth(
       if (mode === "on") {
         // the whole link survives sign-in (a card's ?call=1&focus=call); the browser keeps its #hash on the login page
         if (!path.startsWith("/api/") && v.status === 401) return c.redirect(`/login?next=${encodeURIComponent(path + new URL(c.req.url).search)}`, 302);
+        // a page served under /api (a clinic's calendars, the owner's workspace list), opened signed out from a link
+        if (v.status === 401 && isSignInPage(c.req.method, path) && (c.req.header("accept") ?? "").includes("text/html")) return c.redirect(`/login?next=${encodeURIComponent(path)}`, 302);
         // a link to another world's page this same login belongs to (the owner's Google login on the social site,
         // a campaign of his social world) names that world, so the page switches there and opens it; anyone else still
         // gets the plain 404, so no world is revealed to a login outside it.

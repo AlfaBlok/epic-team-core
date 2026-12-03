@@ -5,6 +5,7 @@ import { LEFT_READY_RULE } from "./cycle/followUp.js";
 import { childVerdict, type ChildEpic } from "./cycle/children.js";
 import { BLOCKER_RULE, READY_ACCOUNT_RULE } from "./cycle/movement.js";
 import { homeRepo, ownerName } from "./identity.js";
+import { agentSlug, learningsSection, readLearnings, type AgentLearnings } from "./learnings.js";
 
 /** the console's state card reads these lines, so every wake leaves them current. */
 export const STATE_RULE =
@@ -299,7 +300,8 @@ export function deckSection(deckUrl: string): string {
  * comes from persona.remit; everything milestone-specific from the milestone pointer.
  */
 export function buildWakePrompt(
-  persona: Pick<Persona, "name" | "remit" | "skills"> & Partial<Pick<Persona, "mayWrite">>,
+  /** `learnings`: the persona's Learnings chapter (learnings.ts); unset reads its file, missing is an empty chapter. */
+  persona: Pick<Persona, "name" | "remit" | "skills"> & Partial<Pick<Persona, "mayWrite">> & { learnings?: AgentLearnings },
   milestone: Pick<Milestone, "title" | "repo" | "path" | "owner">,
   assignment?: Pick<Assignment, "writeEnabled" | "writeScope"> & { objective?: string | null },
   instructions?: string,
@@ -335,6 +337,9 @@ export function buildWakePrompt(
     ...(brief?.trim() ? [brief.trim(), ""] : []),
     "## Your remit",
     persona.remit.trim(),
+    "",
+    // every agent is born with a Learnings chapter and reads it each wake
+    learningsSection(persona.learnings ?? readLearnings(agentSlug(persona.name))),
     "",
     "## Milestone",
     `- Title: ${milestone.title}`,

@@ -12,9 +12,11 @@ import { VoiceError } from "./voice/voice.js";
 import { sites } from "./identity.js";
 import { tracePage, type FollowUp } from "./clinicFollowUp.js";
 import { questionsIn, whoAnswered, type Leads } from "./clinicLeads.js";
+import { placeObjective } from "./clinicObjective.js";
 import { activationPage, clinicPlan, ensureClinicPlans, planOn } from "./clinicPlan.js";
 import { brandFoot, brandHead, brandNav } from "./clinicBrand.js";
 import { oursPage } from "./clinicOurs.js";
+import { freeCalendars, googleCalendar, type CalendarLiveStore } from "./clinicCalendar.js";
 import { demoKey, twoSidedPage, validDemoKey, type ClinicBoss } from "./clinicBoss.js";
 import { briefingLines, callerRecord, chaptersData, chaptersPage, clinicTabs, clinicWeek, customersPrompt, ensureCustomerTables, findCustomerTool, knowCaller, remembers, trainingPrompt } from "./clinicChapters.js";
 import { INVITE_CALLS_PER_DAY, fromInternet, gated, invitePage, type Invites } from "./clinicInvites.js";
@@ -22,10 +24,10 @@ import {
   CLINIC_SETUP_MAX_S,
   SETUP_CALLS_PER_DAY,
   SETUP_OBJECTIVES_MAX,
-  objectiveIn,
   sayObjective,
   setupKey,
   validSetupKey,
+  withGreeting,
   withObjectives,
   type ClinicObjective,
   SAY_NOT_READ_EN,
@@ -429,7 +431,7 @@ const toMin = (hm: string) => Number(hm.slice(0, 2)) * 60 + Number(hm.slice(3, 5
 const toHm = (m: number) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
 
 /** the clinic's free half hours on a date: its hours, less a made-up 60% that are taken, less what the demo booked. */
-export function freeSlots(c: Clinic, date: string, taken: Set<string>, now: number): string[] {
+export function freeSlots(c: Clinic, date: string, taken: Set<string>, now: number, real = false): string[] {
   const wd = new Date(`${date}T12:00:00Z`).getUTCDay();
   const ranges = c.hours[WEEKDAYS[wd]] ?? [];
   const today = madridToday(now);
@@ -444,7 +446,7 @@ export function freeSlots(c: Clinic, date: string, taken: Set<string>, now: numb
       const hm = toHm(m);
       if (date === today.iso && m <= nowMin + 60) continue;
       const h = crypto.createHash("sha256").update(`${c.slug}|${date}|${hm}`).digest()[0];
-      if (h < 154 || taken.has(hm)) continue; // about 60% taken
+      if ((!real && h < 154) || taken.has(hm)) continue; // about 60% taken in a demo; a real calendar says itself
       out.push(hm);
     }
   }
@@ -903,6 +905,10 @@ export { CLINIC_PRIVACY, CLINIC_RETENTION_DAYS, CLINIC_TTS_MODEL, clinicAgentBod
 
 export interface ClinicDeps {
   db: DB;
+  /** the clinic's own Google calendars, handed over by the main console (clinicCalendar.ts); unset or empty: its own list. */
+  calendar?: CalendarLiveStore;
+  /** tests fake Google Calendar. */
+  google?: ReturnType<typeof googleCalendar>;
   /** every clinic config, read again when a page or call asks (a new file needs no release). */
   clinics: () => Map<string, Clinic>;
   key: () => Promise<string | undefined>;
@@ -1069,14 +1075,12 @@ export function createClinicDemo(d: ClinicDeps) {
     (db.prepare("SELECT data FROM clinic_setup WHERE call_id = ? ORDER BY n").all(id) as { data: string }[]).map((r) => JSON.parse(r.data));
   const setupTool = async (c: Clinic, id: string, name: string, args: Record<string, unknown>): Promise<{ result: string }> => {
     if (name === "add_objective") {
-      const o = objectiveIn(args);
-      if (!o) return { result: "Falta el objetivo. Pregúntalo y vuelve a llamar a add_objective." };
-      const have = saved(id).length;
-      const asked = Number(String(args.number ?? "").replace(/\D/g, ""));
-      const n = asked >= 1 && asked <= have ? asked : have + 1;
-      if (n > SETUP_OBJECTIVES_MAX) return { result: `Ya hay ${SETUP_OBJECTIVES_MAX} objetivos apuntados, el máximo. Léelos y pregunta si los deja así.` };
-      db.prepare("INSERT INTO clinic_setup (call_id, slug, n, data, at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(call_id, n) DO UPDATE SET data = excluded.data, at = excluded.at").run(id, c.slug, n, JSON.stringify(o), iso());
-      return { result: `Apuntado el objetivo ${n}: ${sayObjective(o)}. Si hay más, pregunta por el siguiente; si no, léelos todos y pregunta si los deja así en la ficha.` };
+      // the same placeObjective the Catalan intake call uses (clinicObjective.ts), never a second copy
+      const p = placeObjective(saved(id).length, args);
+      if ("missing" in p) return { result: "Falta el objetivo. Pregúntalo y vuelve a llamar a add_objective." };
+      if ("full" in p) return { result: `Ya hay ${SETUP_OBJECTIVES_MAX} objetivos apuntados, el máximo. Léelos y pregunta si los deja así.` };
+      db.prepare("INSERT INTO clinic_setup (call_id, slug, n, data, at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(call_id, n) DO UPDATE SET data = excluded.data, at = excluded.at").run(id, c.slug, p.n, JSON.stringify(p.objective), iso());
+      return { result: `Apuntado el objetivo ${p.n}: ${sayObjective(p.objective)}. Si hay más, pregunta por el siguiente; si no, léelos todos y pregunta si los deja así en la ficha.` };
     }
     if (name === "confirm_objectives") {
       const list = saved(id);
@@ -1089,6 +1093,18 @@ export function createClinicDemo(d: ClinicDeps) {
       const done = await Promise.race([w, new Promise<undefined>((r) => setTimeout(() => r(undefined), d.writeWaitMs ?? 12_000))]);
       if (done && done.state === "failed") return { result: "No se pudo escribir en la ficha. Dilo en una frase y pon un file_ticket con los objetivos para que el equipo los apunte." };
       return { result: `Escrito: ${list.length} objetivo${list.length === 1 ? "" : "s"} en la ficha de ${c.clinic}. Dilo en una frase: desde ahora ${c.receptionist ?? "la recepcionista"} trabaja con ellos en mente. Después pasa a conectar.` };
+    }
+    if (name === "set_greeting") {
+      const said = String(args.greeting ?? "").replace(/[\r\n\t|`<>]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 300);
+      if (said.length < 8) return { result: "Falta la frase. Pregúntala, léela y vuelve a llamar a set_greeting." };
+      if (!d.writeClinic) return { result: "No puedo escribir en la ficha ahora. Apúntalo con file_ticket." };
+      // the privacy line stays in every greeting (the legal station's safeguard), whatever was taught
+      const notice = CALL_TEXT_NOTICE[clinicLang(c)];
+      const greeting = said.includes(notice) ? said : `${said.replace(/[.?!]?$/, (m) => m || ".")} ${notice}`;
+      const w = d.writeClinic(c.slug, (cur) => withGreeting(cur ?? "{}", greeting, id, iso()), `Clinic set-up: ${c.slug}'s greeting taught on its set-up call ${id} (via console)`).catch((e) => ({ state: "failed", detail: (e as Error).message }));
+      const done = await Promise.race([w, new Promise<undefined>((r) => setTimeout(() => r(undefined), d.writeWaitMs ?? 12_000))]);
+      if (done && done.state === "failed") return { result: "No se pudo escribir en la ficha. Dilo en una frase y apúntalo con file_ticket." };
+      return { result: `Escrito. Desde la próxima llamada ${c.receptionist ?? "la recepcionista"} se presenta así, y añade la frase de privacidad. Dilo en una frase.` };
     }
     if (name === "file_ticket") {
       if (!d.followUp) return { result: "No puedo apuntar pendientes ahora. Di que el equipo lo verá." };
@@ -1290,11 +1306,33 @@ export function createClinicDemo(d: ClinicDeps) {
       const L = (es: string, e: string) => (en ? e : es);
       const s = (k: string) => String(args[k] ?? "").replace(/\s+/g, " ").trim().slice(0, 160);
       const booked = () => (db.prepare("SELECT COUNT(*) n FROM clinic_bookings WHERE call_id = ?").get(id) as { n: number }).n;
+      // a connected Google calendar: a time is free when one of the picked calendars is free for the whole visit
+      const cal = d.calendar?.get(slug);
+      const gcal = d.google ?? googleCalendar();
+      const minutesOf = (svc: string) => c.services.find((x) => x.minutes && svc && plain(x.name).includes(plain(svc)))?.minutes ?? 30;
+      const calFree = async (date: string, mins: number): Promise<{ slots: string[]; who: Map<string, string[]> } | undefined> => {
+        if (!cal) return undefined;
+        try {
+          const from = Date.parse(`${date}T00:00:00Z`) - 3 * 3_600_000;
+          const busy = await gcal.busy(cal.access, cal.calendars.map((x) => x.id), from, from + 30 * 3_600_000);
+          const who = new Map<string, string[]>();
+          const slots = freeSlots(c, date, taken(slug, date), now(), true).filter((hm) => {
+            const f = freeCalendars(cal.calendars, busy, date, hm, mins, cal.tz);
+            if (f.length) who.set(hm, f.map((x) => x.name));
+            return f.length > 0;
+          });
+          return { slots, who };
+        } catch (e) {
+          console.error(`clinic ${slug} calendar: ${(e as Error).message}`);
+          return undefined;
+        }
+      };
       if (name === "free_slots") {
         const date = parseDay(s("day"), now());
         if (!date) return { result: L(`No he entendido el día "${s("day")}". Pide el día de la semana o la fecha.`, `I did not understand the day "${s("day")}". Ask for the weekday or the date.`) };
         if (date < madridToday(now()).iso) return { result: L("Ese día ya ha pasado. Pide otro día.", "That day has passed. Ask for another day.") };
-        let slots = freeSlots(c, date, taken(slug, date), now());
+        const live = await calFree(date, 30);
+        let slots = live ? live.slots : freeSlots(c, date, taken(slug, date), now());
         const part = fromEnglish(plain(s("part")));
         if (/tarde/.test(part)) slots = slots.filter((h) => h >= "14:00");
         else if (/manana/.test(part)) slots = slots.filter((h) => h < "14:00");
@@ -1315,19 +1353,39 @@ export function createClinicDemo(d: ClinicDeps) {
         const time = (s("time").match(/^(\d{1,2})[:.h ]?(\d{2})?/) ?? []).slice(1);
         const hm = time[0] ? `${time[0].padStart(2, "0")}:${time[1] ?? "00"}` : "";
         if (!date || !hm || !s("name")) return { result: L("Faltan el nombre, la fecha o la hora. Pídelos y vuelve a llamar a book_appointment.", "The name, date or time is missing. Ask for it and call book_appointment again.") };
-        if (!freeSlots(c, date, taken(slug, date), now()).includes(hm)) return { result: L(`Las ${hm} del ${sayDate(date)} no están libres. Llama a free_slots y ofrece otra hora.`, `${hm} on ${sayDate(date, true)} is not free. Call free_slots and offer another time.`) };
+        const mins = minutesOf(s("service"));
+        const live = await calFree(date, mins);
+        if (!(live ? live.slots : freeSlots(c, date, taken(slug, date), now())).includes(hm)) return { result: L(`Las ${hm} del ${sayDate(date)} no están libres. Llama a free_slots y ofrece otra hora.`, `${hm} on ${sayDate(date, true)} is not free. Call free_slots and offer another time.`) };
+        // into the first picked calendar free at that time (the person asked for, when the caller named one)
+        let withWhom = "";
+        if (live && cal) {
+          const names = live.who.get(hm) ?? [];
+          const want = plain(s("with") || s("dentist") || "");
+          const name = (want && names.find((n) => plain(n).includes(want) || want.includes(plain(n)))) || names[0];
+          const pick = cal.calendars.find((x) => x.name === name);
+          if (pick) {
+            try {
+              await gcal.insert(cal.access, pick.id, { summary: `${s("service") || L("Cita", "Appointment")}: ${s("name")}`, description: L(`Reservada por ${c.receptionist ?? "la recepcionista"} en una llamada.`, `Booked by ${c.receptionist ?? "the receptionist"} on a call.`), date, time: hm, minutes: mins, tz: cal.tz });
+              withWhom = pick.name;
+            } catch (e) {
+              console.error(`clinic ${slug} calendar insert: ${(e as Error).message}`);
+              return { result: L("No he podido escribir en la agenda. Pide disculpas, toma su nombre y teléfono con file_ticket y di que la clínica le confirma la hora.", "I could not write to the calendar. Apologise, take their name and phone with file_ticket, and say the practice will confirm the time.") };
+            }
+          }
+        }
         db.prepare("INSERT INTO clinic_bookings (id, call_id, slug, kind, date, time, data, at) VALUES (?, ?, ?, 'appointment', ?, ?, ?, ?)").run(
           `cb_${crypto.randomBytes(6).toString("hex")}`,
           id,
           slug,
           date,
           hm,
-          JSON.stringify({ name: s("name"), service: s("service") }),
+          JSON.stringify({ name: s("name"), service: s("service"), ...(withWhom ? { calendar: withWhom } : {}) }),
           iso(),
         );
         // the booking points at the practice's own record of that name when it has one; a call never makes a record
         if (remembers(c) && !r.customer) knowCaller(db, slug, id, s("name"));
-        return { result: L(`Reservado: ${s("service") || "cita"} para ${s("name")}, el ${sayDate(date)} a las ${hm}. Confírmalo en una frase.`, `Booked: ${s("service") || "appointment"} for ${s("name")}, ${sayDate(date, true)} at ${hm}. Confirm it in one sentence.`) };
+        const con = withWhom ? L(` con ${withWhom}`, ` with ${withWhom}`) : "";
+        return { result: L(`Reservado: ${s("service") || "cita"} para ${s("name")}${con}, el ${sayDate(date)} a las ${hm}. Confírmalo en una frase.`, `Booked: ${s("service") || "appointment"} for ${s("name")}${con}, ${sayDate(date, true)} at ${hm}. Confirm it in one sentence.`) };
       }
       if (name === "file_ticket") {
         if (!d.followUp) return { result: L("No puedo apuntar pendientes ahora. Di que llamen a la clínica en horario de recepción.", "I cannot note tasks right now. Ask them to ring the practice during opening hours.") };
@@ -2309,7 +2367,7 @@ ${
 </section>
 <p class="small" style="margin-top:24px">${c.madeUp ? "Clínica de demostración, inventada. " : ""}Necesita micrófono. No guardamos el audio, solo el texto de la llamada. Este enlace es solo para su clínica: no lo comparta.</p>
 </main>
-${callScript(c.slug, `/setup/calls?k=${encodeURIComponent(k)}`, ["add_objective", "confirm_objectives", "file_ticket"], "Asistente")}</body></html>`;
+${callScript(c.slug, `/setup/calls?k=${encodeURIComponent(k)}`, ["add_objective", "confirm_objectives", "set_greeting", "file_ticket"], "Asistente")}</body></html>`;
 }
 
 /**

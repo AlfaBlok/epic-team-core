@@ -8,7 +8,8 @@ import { makeVoiceAgent, type AgentSpec } from "./voiceAgentMaker.js";
 import { VoiceError } from "./voice/voice.js";
 import { clinicFonts } from "./clinicDirect.js";
 import { CALL_UI_CA, CALL_UI_ES, PAGE_CSS, WEEKDAYS, callScript, clinicIn, esc, madridToday, type Clinic, type ClinicService } from "./clinicDemo.js";
-import { objectiveIn, sayObjective, SETUP_OBJECTIVES_MAX, type ClinicObjective } from "./clinicSetup.js";
+import { sayObjective, SETUP_OBJECTIVES_MAX, type ClinicObjective } from "./clinicSetup.js";
+import { placeObjective } from "./clinicObjective.js";
 
 /**
  * Your virtual agent in Catalan (the owner's live call 27 Nov, call_065c7b6e: does ElevenLabs speak Catalan? if so, a
@@ -418,14 +419,12 @@ export function createClinicIntake(d: IntakeDeps) {
         return { result: `Apuntat.${left(dr)}` };
       }
       if (name === "add_objective") {
-        const o = objectiveIn(args);
-        if (!o) return { result: "Falta l'objectiu. Pregunta'l i torna a cridar add_objective." };
-        const asked = Number(String(args.number ?? "").replace(/\D/g, ""));
-        if (asked >= 1 && asked <= dr.objectives.length) dr.objectives[asked - 1] = o;
-        else if (dr.objectives.length >= SETUP_OBJECTIVES_MAX) return { result: `Ja hi ha ${SETUP_OBJECTIVES_MAX} objectius, el màxim. Crida read_back.` };
-        else dr.objectives.push(o);
+        const p = placeObjective(dr.objectives.length, args);
+        if ("missing" in p) return { result: "Falta l'objectiu. Pregunta'l i torna a cridar add_objective." };
+        if ("full" in p) return { result: `Ja hi ha ${SETUP_OBJECTIVES_MAX} objectius, el màxim. Crida read_back.` };
+        dr.objectives[p.n - 1] = p.objective;
         save(id, dr);
-        return { result: `Apuntat l'objectiu ${asked >= 1 && asked <= dr.objectives.length ? asked : dr.objectives.length}: ${sayObjective(o)}.${left(dr)}` };
+        return { result: `Apuntat l'objectiu ${p.n}: ${sayObjective(p.objective)}.${left(dr)}` };
       }
       if (name === "read_back") {
         const m = missing(dr);

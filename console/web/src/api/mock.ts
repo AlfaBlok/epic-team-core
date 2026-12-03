@@ -1634,6 +1634,18 @@ const mockMail = () => ({
         personas: [{ persona: "Ticket worker", ofTotal: 0.112, ofUsed: 0.243, ofWheel: 0.73, runs: 420, outcomes: 560, madeTrue: 0.9 }, { persona: "Delivery Manager", ofTotal: 0.025, ofUsed: 0.053, ofWheel: 0.16, runs: 200, outcomes: 30, madeTrue: 0.3 }] };
       return ok({ at: "2026-11-25T15:00:00Z", seats: 16, usedOfTotal: 0.46, wheel: wheel === "all" ? null : w, rank: wheel === "all" ? null : 1, of: 30, wheels: wheel === "all" ? [w] : undefined, personas: wheel === "all" ? w.personas : undefined, file: "docs/consumption/latest.json" });
     },
+    async getLearnings(wheel: string) {
+      return ok({
+        wheel,
+        dir: "docs/learnings/agents",
+        born: 2,
+        lines: 1,
+        agents: [
+          { agent: "delivery-manager", name: "Delivery Manager", kind: "persona" as const, file: "docs/learnings/agents/delivery-manager.md", born: true, onWheel: true, lines: [{ at: "2026-12-03", text: "Ask the clinic before promising a Friday slot", from: "E907-S3" }] },
+          { agent: "north-receptionist", name: "Sam · North Dental (reception)", kind: "voice" as const, file: "docs/learnings/agents/north-receptionist.md", born: true, onWheel: false, lines: [] },
+        ],
+      });
+    },
     async getPersonaLog(wheel: string, days?: number) {
       const steps = [
         { id: "run_mock0001-0000-0000-0000-000000000001", at: "2026-11-24T04:25:00Z", persona: "Delivery Manager", worker: false, objective: wheel, kr: "No card of mine was lost", row: "E907-S3", from: "Cards that wait over 2 h reach his inbox", did: "plan written and worker started for key result 1", why: "moves 'No card of mine was lost'", asked: false, outcome: "progressed" },

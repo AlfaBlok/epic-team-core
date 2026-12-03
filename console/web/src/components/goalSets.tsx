@@ -49,6 +49,7 @@ import { MadeOfLink } from "@/pages/MadeOf";
 import type { Totem } from "@/api/totem-types";
 import { TrackersTab } from "@/components/trackersTab";
 import { PersonaLogTab } from "@/components/personaLogTab";
+import { LearningsTab } from "@/components/learningsTab";
 import { ConsumptionTab } from "@/components/consumptionTab";
 import { homeFilesOf, pagesOfObjective } from "@/lib/wheelPages";
 import { FoldChevron } from "@/components/foldChevron";
@@ -1751,6 +1752,7 @@ export function GoalSetPage() {
           {tab === "blueprint" && <BlueprintTab id={pursuit.id} />}
           {tab === "trackers" && <TrackersTab wheel={pursuit.id} />}
           {tab === "log" && <PersonaLogTab wheel={pursuit.id} />}
+          {tab === "learnings" && <LearningsTab wheel={pursuit.id} />}
           {tab === "consumption" && <ConsumptionTab wheel={pursuit.id} />}
           {tab === "pages" && <WheelPagesTab pages={myPages} loading={pagesList.loading} what={SET_NAME.one.toLowerCase()} files={{ entries: myFiles, loading: homeFiles.loading }} />}
         </>

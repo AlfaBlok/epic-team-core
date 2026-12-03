@@ -1,4 +1,5 @@
 import { repoRowIds } from "../status/rowIds.js";
+import { stampCompact, type CompactFile } from "../inbox/compactGroups.js";
 import { HIS_WORDS_MAX } from "../hisWords.js";
 import { execFile } from "../spawnHost.js";
 import { secureDeep } from "../steps/secureLinks.js";
@@ -1434,6 +1435,8 @@ export function mountReview(
   store: Pick<Store, "listMilestones">,
   attachments?: Pick<Attachments, "cardText">,
   priorities?: () => PriorityLookup | undefined,
+  /** E948-S244: the inbox's topic groups (docs/inbox/compact.json, scripts/inbox_compact.py every two hours). */
+  compact?: () => CompactFile | undefined,
 ) {
   /** his words with the links of the files he sent along (a world's file only; another world's id is a 404). */
   const withFiles = (text: string, ids: string[] | undefined) => {
@@ -1467,7 +1470,7 @@ export function mountReview(
     // the owner's level (high, normal, low) first, each card with its why.
     // a card's links to a steps page (or a page beside it on its host) open its secure copy: Voice records at once
     return c.json(
-      byMilestonePriority(items, storeRanks(store), priorities?.()).map((i) => {
+      stampCompact(byMilestonePriority(items, storeRanks(store), priorities?.()), state === "review" ? compact?.() : undefined).map((i) => {
         const j = { ...i, links: secureDeep(i.links), ...(i.face ? { face: secureDeep(i.face) } : {}) };
         return i.milestoneId && titles.has(i.milestoneId) ? { ...j, milestoneTitle: titles.get(i.milestoneId) } : j;
       }),

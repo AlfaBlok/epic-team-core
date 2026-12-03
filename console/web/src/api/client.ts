@@ -3,7 +3,7 @@ import type { Company, CompanyBuild, CompanyInput, CompanySaved, CompanyOps, Com
 import type { BuildingList } from "./building-types";
 import type { ObjectiveGroup, PersonaGapsBody, ProductView, ProductsBody, PursuitKitBody, PursuitsBody, ScorecardsBody, WhereWeAre, WheelPlan, ObjectiveBlueprint, EngineShare } from "./pursuit-types";
 import type { OneOffsBody } from "./oneoff-types";
-import type { CampaignTrackers, CampaignWheel, CampaignWheelPlan, Consumption, PersonaLog, StepLabel, TotemMaps, TotemView, WheelTrackers } from "./totem-types";
+import type { CampaignTrackers, CampaignWheel, CampaignWheelPlan, Consumption, PersonaLog, StepLabel, TotemMaps, TotemView, WheelLearnings, WheelTrackers } from "./totem-types";
 import type { OutcomeFilter, OutcomesBody } from "./outcome-types";
 import type { AdvisorVerdictBody, TeamCard, TeamCardAnswer, TeamCardKind, TeamCardsBody } from "./teamcard-types";
 import type { AskLogSummary, HomeTabBody, PagesBody, PageView, PinnedStatus, VoiceNotesBody, XStatsBody } from "./pages-types";
@@ -612,6 +612,8 @@ export interface ApiClient {
   /** a wheel's persona log (an objective id, or `milestone:<id>` for a campaign): every step, what and why. */
   getPersonaLog(wheel: string, days?: number): Promise<PersonaLog>;
   getConsumption(wheel: string): Promise<Consumption>;
+  /** a wheel's Learnings chapter (an objective id, or `milestone:<id>`): each agent's lines, newest first . */
+  getLearnings(wheel: string): Promise<WheelLearnings>;
   /** his one-tap label on a step nobody asked for, committed to the home repo. */
   labelStep(id: string, label: StepLabel | "clear"): Promise<{ id: string; label: string; sha?: string }>;
   /** the world's onboarding scorecard (six ticks read from live state). */

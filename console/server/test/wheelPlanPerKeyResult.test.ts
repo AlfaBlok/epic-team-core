@@ -73,7 +73,7 @@ describe("the Plan tab: per key result, how it gets to green", () => {
     expect(s.length).toBeLessThanOrEqual(PLAN_SECTION_MAX);
     expect(s).toMatch(/^## The plan: Acme: Get to MVP/);
     expect(s).toMatch(/too long for this prompt/);
-    expect(s).toMatch(/docs\/scorecards\/mvp\.json `plan\.keyResults`/);
+    expect(s).toMatch(/docs\/scorecards\/mvp\.json \(each key result's own `plan`\)/);
     expect(s).toMatch(/- Key result named 1: Next: Open step of key result 1, Ticket worker, by 2026-12-01, E907-S3 \(1 of 2 steps done\)\./);
     expect(s).toMatch(/- Key result named 32: Next: Open step of key result 32/);
     expect(s).not.toMatch(/A long approach/);

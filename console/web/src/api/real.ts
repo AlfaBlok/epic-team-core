@@ -548,6 +548,7 @@ export function createRealClient(): ApiClient {
     getTotems: () => call("GET", "/totems"),
     getTotem: (product, id) => call("GET", `/totems/${encodeURIComponent(product)}/${encodeURIComponent(id)}`),
     getTrackers: (wheel) => call("GET", `/trackers/${encodeURIComponent(wheel)}`),
+    getLearnings: (wheel) => call("GET", `/learnings/${encodeURIComponent(wheel)}`),
     getPersonaLog: (wheel, days) => call("GET", `/persona-log/${encodeURIComponent(wheel)}${days ? `?days=${days}` : ""}`),
     getConsumption: (wheel) => call("GET", `/consumption/${encodeURIComponent(wheel)}`),
     labelStep: (id, label) => call("POST", "/persona-log/labels", { id, label }),

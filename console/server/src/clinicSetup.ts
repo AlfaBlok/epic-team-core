@@ -58,6 +58,15 @@ export function withObjectives(cur: string, objectives: ClinicObjective[], call:
   return `${JSON.stringify(c, null, 2)}\n`;
 }
 
+/** the greeting the owner taught on a set-up call (his words, 3 Dec: "I teach it how it should introduce itself"). */
+export function withGreeting(cur: string, greeting: string, call: string, at: string): string {
+  const c = JSON.parse(cur) as Record<string, unknown>;
+  c.greeting = greeting;
+  c.greetingFromCall = call;
+  c.greetingAt = at;
+  return `${JSON.stringify(c, null, 2)}\n`;
+}
+
 /** the clinic's own set-up key (the link's credential). */
 export const setupKey = (secret: string, slug: string) => crypto.createHmac("sha256", secret).update(`setup|${slug}`).digest("hex").slice(0, 24);
 export function validSetupKey(secret: string, slug: string, k: string): boolean {
@@ -108,6 +117,7 @@ export function setupPrompt(c: SetupClinic): string {
     `1. Aprender (un minuto): explica en dos frases qué hace ${who} y qué no hace nunca (no da consejo médico, no pide datos de pago ni de salud, nunca llama a nadie: solo contesta). Pregunta si tiene alguna duda.`,
     `2. Objetivos (lo principal): pregunta qué quiere conseguir la clínica con ${who}. Por ejemplo: no perder llamadas a la hora de comer, llenar los huecos de la agenda, más primeras visitas de un tratamiento, menos citas olvidadas. En cuanto diga un objetivo, llama a add_objective en ese mismo turno con sus palabras, nunca con una idea tuya: la medida y la meta son opcionales, apúntalo aunque falten. Si no dijo cómo lo medirá, pregúntalo una sola vez y, si lo dice, vuelve a llamar a add_objective con el mismo número. Nunca digas que lo apuntas sin llamar a add_objective. Entre uno y ${SETUP_OBJECTIVES_MAX} objetivos; con dos o tres basta.`,
     `   Cuando no tenga más, léelos en una frase cada uno y pregunta: "¿Lo dejo así en la ficha de la clínica?". Solo con su sí, llama a confirm_objectives una vez y di la frase que devuelve. Si quiere cambiar uno, llama a add_objective con su número y el texto nuevo, y vuelve a leerlos.`,
+    `   Presentación: pregunta cómo quiere que ${who} se presente al contestar una llamada (por ejemplo el nombre del negocio, su nombre y una pregunta corta). Léele la frase tal como la dirá y, solo con su sí, llama a set_greeting con esa frase exacta, en el idioma en que ${who} atiende. Di la frase que devuelve.`,
     `3. Conectar: pregunta si ya tiene el desvío de llamadas a ${who} y qué programa usa para la agenda. Lo que falte (activar el desvío, conectar la agenda) lo apuntas con file_ticket, una cosa por ticket, con quién es "clínica", y dices la frase que devuelve. Nunca prometas que está conectado si no lo está.`,
     "",
     c.objectives?.length
@@ -139,6 +149,11 @@ export const SETUP_TOOLS = [
     name: "confirm_objectives",
     description: "Escribe en la ficha de la clínica los objetivos apuntados en esta llamada. Solo después de leerlos y de que la persona diga que sí.",
     parameters: { properties: { said_yes: { type: "string", description: "lo que dijo la persona al confirmarlos" } }, required: [] },
+  },
+  {
+    name: "set_greeting",
+    description: "Escribe en la ficha la frase con la que la recepcionista se presenta al contestar. Solo después de leerla y de que la persona diga que sí.",
+    parameters: { properties: { greeting: { type: "string", description: "la frase exacta con la que se presenta, en el idioma en que atiende" } }, required: ["greeting"] },
   },
   {
     name: "file_ticket",

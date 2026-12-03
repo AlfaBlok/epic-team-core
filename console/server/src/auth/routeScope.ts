@@ -342,6 +342,10 @@ export const TENANT_SAFE: [string, RegExp][] = [
   // the clinic that lives in the path workspace and its chapters page (clinicWorkspace.ts): only the clinic file
   // that names this workspace, read for its own members (the handler checks the session's workspace again)
   ["GET", new RegExp(`^/api/tenants/${ID}/clinic(/chapters)?$`)],
+  // the clinic's own Google calendars (clinicCalendar.ts): its page, the hop to Google's Allow, the picks, disconnect;
+  // the same clinic-file check and the handler checks the session's workspace again
+  ["GET", new RegExp(`^/api/tenants/${ID}/clinic/calendar(/start)?$`)],
+  ["POST", new RegExp(`^/api/tenants/${ID}/clinic/calendar/(pick|disconnect)$`)],
   // revise (Change it) and restore (Don't post's Undo) ride the same handle → target as approve and drop.
   // approve (with or without feedback) and the Approve every post switch (`approval`) go through the same
   // social/write.ts `handle` → `target` (worldRepos + forTenant of the path's world); the Publisher / Writer they wake is one
@@ -558,6 +562,9 @@ export const DOOR_ONLY: [string, RegExp][] = [
  * check in the hosted door walk test.
  */
 export const DOOR_HOME: [string, RegExp][] = [
+  // every workspace and its people, Join for setup and Leave (workspaceAdmin.ts): the owner's own admin page
+  ["GET", /^\/api\/admin\/workspaces$/],
+  ["POST", new RegExp(`^/api/admin/workspaces/${ID}/(join|leave)$`)],
   // the top bar's voice note to the Team desk (voice/notes.ts mountVoiceNotesRec "/voice": the home world's
   // Team desk notes; another world's caller gets the handler's world_scope 403 too)
   ["GET", /^\/api\/voice\/(state|notes)$/],
@@ -786,6 +793,9 @@ const HOME_AGENT_CALLS: [string, RegExp][] = [
   ["POST", /^\/api\/notify\/whatsapp\/skill\/(flush|test|alert|reply|scorecard)$/],
 ];
 export const isHomeAgentCall = (method: string, path: string) => matches(HOME_AGENT_CALLS, method === "HEAD" ? "GET" : method, path);
+/** pages served under /api that a signed-out browser opens from a link: sent to sign in and back, not a bare 401. */
+export const SIGN_IN_PAGES: RegExp[] = [new RegExp(`^/api/tenants/${ID}/clinic/calendar$`), /^\/api\/admin\/workspaces$/];
+export const isSignInPage = (method: string, path: string) => (method === "GET" || method === "HEAD") && SIGN_IN_PAGES.some((r) => r.test(path));
 export const isOpen = (method: string, path: string) => matches(OPEN, method === "HEAD" ? "GET" : method, path);
 export const isTenantSafe = (method: string, path: string) => matches(TENANT_SAFE, method === "HEAD" ? "GET" : method, path);
 export const isDoorSafe = (method: string, path: string) => matches(DOOR_SAFE, method === "HEAD" ? "GET" : method, path);

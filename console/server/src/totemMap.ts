@@ -174,7 +174,7 @@ export function readMaps(homeDir: string | undefined): TotemMaps {
         return {
           ...t,
           lives: {
-            note: `each objective's own plan, per key result how it gets to green (how, steps, green when, if it stalls; never its numbers or tickets again): the \`plan.keyResults\` block of docs/scorecards/<objective id>.json (GET /api/pursuits/<id>/plan); ${written.length ? `written for ${written.join(", ")}` : "none written yet"}`,
+            note: `each objective's own plan, per key result how it gets to green (how, steps, green when, if it stalls; never its numbers or tickets again): each key result's own \`plan\` (its stations in order) in docs/scorecards/<objective id>.json (GET /api/pursuits/<id>/plan); ${written.length ? `written for ${written.join(", ")}` : "none written yet"}`,
             wheelPlan: true,
           },
         };
@@ -189,7 +189,9 @@ export function readMaps(homeDir: string | undefined): TotemMaps {
 /** an objective's wheel plan has a line or a step in its key results file. */
 function wheelPlanWritten(homeDir: string, id: string): boolean {
   try {
-    const plan = (JSON.parse(fs.readFileSync(path.join(homeDir, "docs/scorecards", `${id}.json`), "utf8")) as { plan?: { line?: unknown; steps?: unknown; keyResults?: unknown } }).plan;
+    const card = JSON.parse(fs.readFileSync(path.join(homeDir, "docs/scorecards", `${id}.json`), "utf8")) as { plan?: { line?: unknown; steps?: unknown; keyResults?: unknown }; keyResults?: { plan?: unknown }[] };
+    const plan = card.plan;
+    if (Array.isArray(card.keyResults) && card.keyResults.some((k) => !!k && typeof k.plan === "object" && k.plan !== null)) return true; // plans held by their key results
     return !!plan && ((typeof plan.line === "string" && !!plan.line.trim()) || (Array.isArray(plan.keyResults) && plan.keyResults.length > 0) || (Array.isArray(plan.steps) && plan.steps.length > 0));
   } catch {
     return false;

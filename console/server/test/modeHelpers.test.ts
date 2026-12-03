@@ -260,6 +260,12 @@ describe("login and sessions", () => {
     // the query survives sign-in (a card's Call link, ?call=1&focus=call)
     const withQuery = await t.req("GET", "/sets/camper-marketing?call=1&focus=call", { peer: OUTSIDE });
     expect(withQuery.headers.get("location")).toBe(`/login?next=${encodeURIComponent("/sets/camper-marketing?call=1&focus=call")}`);
+    // a page served under /api that a link opens (a clinic's calendars, the owner's workspace list): sign in and back
+    const cal = await t.req("GET", "/api/tenants/et-x-1/clinic/calendar", { peer: OUTSIDE, headers: { accept: "text/html" } });
+    expect(cal.status).toBe(302);
+    expect(cal.headers.get("location")).toBe("/login?next=%2Fapi%2Ftenants%2Fet-x-1%2Fclinic%2Fcalendar");
+    expect((await t.req("GET", "/api/admin/workspaces", { peer: OUTSIDE, headers: { accept: "text/html" } })).headers.get("location")).toBe("/login?next=%2Fapi%2Fadmin%2Fworkspaces");
+    expect((await t.req("GET", "/api/tenants/et-x-1/clinic/calendar", { peer: OUTSIDE })).status).toBe(401);
     const api = await t.req("GET", "/api/milestones", { peer: OUTSIDE });
     expect(api.status).toBe(401);
     expect(api.json.error.code).toBe("login_required");

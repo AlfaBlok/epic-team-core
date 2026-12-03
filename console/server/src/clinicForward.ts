@@ -96,11 +96,17 @@ function planRows(db: DB): Record<string, unknown>[] {
 }
 
 /** hand clinic_plans over when it changed; returns a stop function. The payment webhook stays here. */
-export function mirrorPlans(db: DB, de: ClinicDe, o: { fetch?: typeof fetch; everyMs?: number } = {}): () => void {
+export function mirrorPlans(db: DB, de: ClinicDe, o: { fetch?: typeof fetch; everyMs?: number; extra?: () => Record<string, unknown>[] } = {}): () => void {
   const f = o.fetch ?? fetch;
   let sent = "";
   const tick = async () => {
-    const rows = planRows(db);
+    let extra: Record<string, unknown>[] = [];
+    try {
+      extra = o.extra?.() ?? [];
+    } catch (e) {
+      console.error(`clinic-de plans extra: ${(e as Error).message}`);
+    }
+    const rows = [...planRows(db), ...extra];
     const h = crypto.createHash("sha256").update(JSON.stringify(rows)).digest("hex");
     if (h === sent) return;
     try {

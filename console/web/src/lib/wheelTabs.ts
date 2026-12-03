@@ -28,6 +28,7 @@ const DEFAULTS: Record<WheelKind, readonly WheelTab[]> = {
     { id: "inbox", label: "Inbox", shows: ["inbox"] },
     { id: "chat", label: "Chat", shows: ["His words"] },
     { id: "personas", label: "Personas", shows: ["personas"] },
+    { id: "learnings", label: "Learnings", shows: ["learnings"] },
     { id: "kanban", label: "Board", shows: ["Epics"] },
     { id: "context", label: "Context", shows: ["product-deck"] },
     { id: "pages", label: "Pages", shows: ["pages"] },
@@ -44,6 +45,7 @@ const DEFAULTS: Record<WheelKind, readonly WheelTab[]> = {
     { id: "waiting", label: "Inbox", shows: ["inbox"], kind: "engine" },
     { id: "chat", label: "Chat", shows: ["His words"], kind: "engine" },
     { id: "personas", label: "Personas", shows: ["personas"], kind: "engine" },
+    { id: "learnings", label: "Learnings", shows: ["learnings"], kind: "engine" },
     { id: "work", label: "Board", shows: ["Epics"], kind: "engine" },
     { id: "context", label: "Context", shows: ["where-we-are", "Ideas and insights"], kind: "engine" },
     { id: "pages", label: "Pages", shows: ["pages"], kind: "engine" },
@@ -66,7 +68,7 @@ export const WHEEL_CLASS: Record<WheelKind, WheelClass> = {
 };
 /** the chapters every product shares (the console's own) and the two rules: an item may sit in two, chapters are kept. */
 export const CHAPTER_RULES: ChapterRules = Object.values(plugs).map((m) => m.HOSTED_CHAPTERS).find(Boolean) ?? {
-  shared: ["Key results", "Inbox", "Chat", "Personas", "Board", "Context", "Pages", "Trackers", "Log"],
+  shared: ["Key results", "Inbox", "Chat", "Personas", "Learnings", "Board", "Context", "Pages", "Trackers", "Log"],
 };
 /** the other chapters of the same wheel that show a node this one shows too (an item may sit in two). */
 export const alsoIn = (kind: WheelKind, tab: WheelTab): string[] =>

@@ -55,6 +55,7 @@ import {
   wakeStub,
 } from "./prompts.js";
 import { milestoneWorld } from "../tenancy/world.js";
+import { personaAgent, readLearnings } from "../learnings.js";
 import { hooks, openForJobs, WORLD_WAKE_HOLD_CODE, type JobEnd, type JobRoute, type WakeCap, type WorldWakeHold } from "../plug/hooks.js";
 import { RUN_ENDED_OUTCOMES, seatHeldElsewhere, threadRefusal, worldOfRun } from "./threadBinding.js";
 import { headSha } from "../gitRefs.js";
@@ -2451,7 +2452,7 @@ export function createCycle(db: DB, store: Store, o: CycleOptions) {
     // another switched-on Delivery Manager on the same objective from another milestone: then the one on the objective's first epic is its manager
     const otherManagerOn = (x: typeof a) => store.listAssignments().some((y) => y.id !== x.id && y.enabled && y.objective === x.objective && y.milestoneId !== x.milestoneId && isDeliveryManager(store.getPersona(y.personaId)?.name));
     let prompt =
-      buildWakePrompt(p, m, a, run.instructions, run.instructionsBy, maxWorkers, children, skills.use, brief, deckUrl, !!jobBase, (() => { try { return o.urgentAnswer?.(p, run!.id); } catch { return undefined; } })()) +
+      buildWakePrompt({ ...p, learnings: readLearnings(personaAgent(p.name, milestoneWorld(db, m.id), DEFAULT_TENANT)) }, m, a, run.instructions, run.instructionsBy, maxWorkers, children, skills.use, brief, deckUrl, !!jobBase, (() => { try { return o.urgentAnswer?.(p, run!.id); } catch { return undefined; } })()) +
       (part ? "\n\n" + part : "") +
       (a.objective ? "\n\n" + objectiveSection(a.objective, mine, isDeliveryManager(p.name), m.repo && otherManagerOn(a) ? `${m.repo}: ${m.path}` : undefined) : "") +
       (owned?.block ? "\n\n" + owned.block : "") +

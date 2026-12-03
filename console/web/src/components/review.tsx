@@ -38,6 +38,7 @@ import { CARD_FRAME, CARD_TITLE, CardMeta, CardShell } from "@/components/cardSh
 const refused = (): never => {
   throw new Error("the card did not take it, open the card to see why");
 };
+import { besideTheirTopic, topicLineAt } from "@/lib/compactGroups";
 import { FoldSection, SkeletonCards, SortControl, sortSection, useSectionOpen, useSectionSort } from "@/components/homeSection";
 import { LimitControl, ListPane, limitList, useListLimit } from "@/components/listPane";
 import { HOLD_MS, isUrgentAsk, SnoozeDate, SnoozeDropdown, SnoozingLinesFor, WaitingCard } from "@/components/waiting";
@@ -137,7 +138,8 @@ export function WaitingForReview({
   const [sort, setSort] = useSectionSort(fold);
   // and only the cards of the goals he shows (the goal labels above the Inbox).
   const shown = hits || search.goals ? (cards as Listed[] | undefined)?.filter(search.keeps) : (cards as Listed[] | undefined);
-  const data = shown && (order ? order(shown) : leadsFirst(sortSection(shown, sort, (i) => i.createdAt || undefined)));
+  // E948-S244: the cards of one topic sit beside each other under one line (lib/compactGroups); Urgent keeps its own order
+  const data = shown && (order ? order(shown) : besideTheirTopic(leadsFirst(sortSection(shown, sort, (i) => i.createdAt || undefined))));
   const snoozedFrom = snoozedList === "all" ? fetchedAll?.filter((i) => project.keep(i.milestoneId)) : fetched;
   const snoozedAll = snoozedList === "none" ? [] : [
     ...(snoozedFrom ?? []).filter((i) => snoozing.has(i.id)).map((i) => ({ ...i, snoozedUntil: snoozing.get(i.id)!.until })),
@@ -147,6 +149,7 @@ export function WaitingForReview({
   const items = data ?? [];
   // vn_e00f1134: a card he pressed stays where it was as its green Sent row, after the refetch drops it too
   const rows = useKeepSent(items, (i) => `review:${i.id}`, `review:${fold ?? testId}`, (i) => i.inboxSince);
+  const rowCards = rows.map((r) => (r.item && !r.sent ? r.item : undefined));
   // tasks just marked here are no longer open, before the list refetches (a goal's confirm never names them)
   // what a pressed card is doing once it has left: "Saved · writing it to the project… 3 s", then "Done ✓ … in 6.1 s"
   const progress = usePressProgress((id) => fetched?.find((i) => i.id === id));
@@ -222,6 +225,22 @@ export function WaitingForReview({
                 data-inbox-tone={countsRed(i) ? "red" : "green"}
                 data-lead={leadsSection(i.face) ? "yes" : undefined}
               >
+                {(() => {
+                  const line = topicLineAt(rowCards, n);
+                  return line ? (
+                    <p className="mb-2 text-sm text-muted-foreground" data-testid="compact-topic" data-focus={`compact-${line.id}`}>
+                      {line.count} cards on {line.topic}
+                      {line.page && (
+                        <>
+                          {" · "}
+                          <a className="underline underline-offset-2" href={line.page} target="_blank" rel="noreferrer" data-testid="compact-page">
+                            read them on one page
+                          </a>
+                        </>
+                      )}
+                    </p>
+                  ) : null;
+                })()}
                 {leadsSection(i.face) && (
                   <div className="mb-2 grid min-w-0 gap-2" data-testid="lead-lines">
                     <LeadLines face={i.face} now={now} />

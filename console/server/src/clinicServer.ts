@@ -22,12 +22,14 @@ import Database from "better-sqlite3";
 import { Hono } from "hono";
 import type { DB } from "./db.js";
 import { clinicsIn, createClinicDemo, mountClinicDemo, sweepCallText } from "./clinicDemo.js";
+import { useLearningsHome } from "./learnings.js";
 import { createClinicIntake, mountClinicIntake } from "./clinicIntake.js";
 import { createLetters, lettersIn, mountLetters } from "./clinicLetters.js";
 import { createInvites, mountInvites } from "./clinicInvites.js";
 import { createFollowUp, repoFileWriter } from "./clinicFollowUp.js";
 import { createLeads } from "./clinicLeads.js";
 import { ensureClinicPlans } from "./clinicPlan.js";
+import { calendarLive, mountCalendarHandover } from "./clinicCalendar.js";
 import { cloudflareSender } from "./auth/emailAccess.js";
 import { keyFile } from "./identity.js";
 import { sudoReadOrWait } from "./secretCache.js";
@@ -76,6 +78,8 @@ export interface ClinicServerOpts {
 /** the two apps (public, staff) over the clinic modules on one DB. */
 export function createClinicServer(o: ClinicServerOpts) {
   const { db } = o;
+  // each voice agent's Learnings chapter is read from this server's own checkout (its sparse set holds docs/learnings/agents)
+  useLearningsHome(() => o.repoDir?.());
   ensureClinicPlans(db);
   const write = repoFileWriter();
   const writeClinic = (slug: string, make: (cur: string | undefined) => string, msg: string) => {
@@ -87,8 +91,11 @@ export function createClinicServer(o: ClinicServerOpts) {
   // a follow-up names a caller and what they need: its task file stays on this server (tasksDir, no git), never pushed.
   const followUp = createFollowUp({ db, dir: o.tasksDir ?? o.clinicsDir, repoDir: () => undefined, ...(o.now ? { now: o.now } : {}) });
   const leads = createLeads({ repoDir: () => o.repoDir?.() });
+  // the clinic's own Google calendars: a one-hour token the main console hands over, held in memory only (clinicCalendar.ts)
+  const calendar = calendarLive(o.now);
   const demo = createClinicDemo({
     db,
+    calendar,
     followUp,
     leads,
     writeClinic,
@@ -126,6 +133,7 @@ export function createClinicServer(o: ClinicServerOpts) {
     return c.json({ ok: true, n });
   });
   // where a record lives, for the checks: counts only, never a record.
+  mountCalendarHandover(api, calendar);
   api.get("/clinic-de/where", (c) => c.json({ host: CLINIC_HOST_NAME, counts: counts(db) }));
 
   const health = (c: any) => c.json({ ok: true, host: CLINIC_HOST_NAME });

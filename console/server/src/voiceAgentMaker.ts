@@ -4,6 +4,7 @@ import { ELEVEN_LLM, agentBody, elevenCalls, type CallLang, type ElevenCalls } f
 import { CLINIC_CALL_MAX_S, CLINIC_TOOLS, SALES_TOOLS_EN, clinicAgentName, clinicGreeting, clinicLang, clinicPrompt, salesAgentName, salesGreeting, salesPromptEn, type Clinic, type ClinicCallKind } from "./clinicDemo.js";
 import { CLINIC_SETUP_MAX_S, SETUP_TOOLS, setupAgentName, setupGreeting, setupPrompt } from "./clinicSetup.js";
 import { oursAgentName, oursGreeting, oursPromptEn } from "./clinicOurs.js";
+import { readLearnings, voiceAgentSlug, voiceLearningLines } from "./learnings.js";
 import { BOSS_CALL_MAX_S, BOSS_TOOLS, bossAgentName, bossGreeting, bossPromptEn } from "./clinicBoss.js";
 
 /**
@@ -127,7 +128,7 @@ export function clinicAgentSpec(c: Clinic, kind: ClinicCallKind = "reception", o
       name: bossAgentName(c),
       tags: ["clinic-boss", c.slug],
       lang: clinicLang(c),
-      prompt: () => bossPromptEn(c),
+      prompt: () => [bossPromptEn(c), ...voiceLearningLines(readLearnings(voiceAgentSlug(c.slug, "boss")), "en")].join("\n"),
       firstMessage: () => bossGreeting(c),
       tools: () => BOSS_TOOLS as any,
       voiceId: c.voiceId,
@@ -146,7 +147,10 @@ export function clinicAgentSpec(c: Clinic, kind: ClinicCallKind = "reception", o
       ? [{ agent_id: other, condition: sales ? `They want to try ${c.receptionist ?? "the receptionist"} again.` : `They want the offer, the price or how it works explained, or insist on talking to ${c.rep.name}, the sales rep.` }]
       : [];
   const workspace: Clinic = sales ? { ...c, voiceId: c.rep!.voiceId } : ours ? { ...c, voiceId: c.ours!.voiceId ?? c.voiceId } : c;
-  const prompt = setup ? setupPrompt(c) : sales ? salesPromptEn(c) : ours ? oursPromptEn(c) : clinicPrompt(c);
+  // its Learnings chapter : what it learned from earlier calls rides in its instructions, so a new line is a
+  // changed spec (specHash) and the next call's agent is brought in step with it
+  const learned = voiceLearningLines(readLearnings(voiceAgentSlug(c.slug, role)), clinicLang(c));
+  const prompt = [setup ? setupPrompt(c) : sales ? salesPromptEn(c) : ours ? oursPromptEn(c) : clinicPrompt(c), ...learned].join("\n");
   return {
     role,
     workspace,

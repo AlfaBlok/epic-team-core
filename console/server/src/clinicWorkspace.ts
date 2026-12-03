@@ -1,5 +1,5 @@
 import type { Hono } from "hono";
-import { DEFAULT_TENANT } from "./db.js";
+import { DEFAULT_TENANT, type DB } from "./db.js";
 import { currentAuth } from "./auth/identity.js";
 import type { Clinic } from "./clinicDemo.js";
 import type { ClinicDe } from "./clinicForward.js";
@@ -35,6 +35,10 @@ export interface WorkspaceClinicView {
   callLink?: string;
   /** the chapters page inside this workspace. */
   chapters: string;
+  /** the training call: the owner teaches the receptionist (objectives, how she introduces herself) on its private link. */
+  setupLink?: string;
+  /** the clinic's own Google calendars page (clinicCalendar.ts). */
+  calendar: string;
 }
 
 export interface ClinicWorkspaceDeps {
@@ -46,9 +50,13 @@ export interface ClinicWorkspaceDeps {
   chaptersHere: (slug: string) => string;
   /** the call link here, when the clinic records are kept here. */
   callLinkHere: (c: Clinic) => string | undefined;
+  /** the training call link here, when the clinic records are kept here. */
+  setupLinkHere?: (c: Clinic) => string | undefined;
   /** the clinic records' own server (clinicForward.ts); unset: they are kept here. */
   de?: ClinicDe;
   fetch?: typeof fetch;
+  /** the clinic pages' public address (clinicPublicBase). */
+  publicBase?: () => string;
 }
 
 /** the clinic whose file names this workspace, or undefined. */
@@ -56,6 +64,24 @@ export function clinicOfWorkspace(clinics: Map<string, Clinic>, tenant: string):
   if (!tenant) return undefined;
   for (const c of clinics.values()) if (c.workspace === tenant) return c;
   return undefined;
+}
+
+/**
+ * a clinic whose workspace is paid is on: the workspace's own subscription (the workspace checkout, one per workspace)
+ * stands for the clinic's plan, as a clinic_plans row `ws_<workspace>` the clinic server reads like any other. Without
+ * it a clinic signed up the normal way would pay twice (the workspace, then the clinic's own activation page).
+ */
+export function workspacePlanRows(db: DB, clinics: Map<string, Clinic>): Record<string, unknown>[] {
+  if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'team_subscriptions'").get()) return [];
+  const out: Record<string, unknown>[] = [];
+  for (const c of clinics.values()) {
+    if (!c.workspace) continue;
+    const s = db.prepare("SELECT status, livemode, customer, email, started_at, updated_at FROM team_subscriptions WHERE tenant_id = ? ORDER BY updated_at DESC, started_at DESC LIMIT 1").get(c.workspace) as
+      | { status: string; livemode: number; customer: string | null; email: string | null; started_at: string; updated_at: string }
+      | undefined;
+    if (s) out.push({ subscription: `ws_${c.workspace}`, slug: c.slug, customer: s.customer, email: s.email, status: s.status, livemode: s.livemode, trial_end: null, started_at: s.started_at, updated_at: s.updated_at });
+  }
+  return out;
 }
 
 /** whether the request may read this workspace's clinic: a member of it, or the platform's own (home world) login. */
@@ -84,12 +110,28 @@ export function mountClinicWorkspace(api: Hono, d: ClinicWorkspaceDeps) {
     }
   };
 
+  /** the training call's public link, asked of the clinic server (its key is made there). */
+  const setupLinkDe = async (slug: string): Promise<string | undefined> => {
+    try {
+      const r = await f(`${d.de!.staff}/api/clinic-demo/setup`, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(10_000) });
+      if (!r.ok) return undefined;
+      const j = (await r.json()) as { clinics?: { slug: string; publicSetup?: string; link?: string }[] };
+      const x = (j.clinics ?? []).find((y) => y.slug === slug);
+      return x?.publicSetup ?? x?.link;
+    } catch {
+      return undefined;
+    }
+  };
+  /** a clinic with no two-sided demo answers on its own public page (the open route on the clinic pages' address). */
+  const ownPage = (cl: Clinic) => `${d.publicBase?.() ?? ""}/api/public/clinic/${cl.slug}`;
+
   api.get("/tenants/:id/clinic", async (c) => {
     const tenant = c.req.param("id") ?? "";
     if (!mayRead(tenant)) return c.json(notHere, 404);
     const cl = clinicOfWorkspace(d.clinics(), tenant);
     if (!cl) return c.json(notHere, 404);
-    const callLink = d.de ? await callLinkDe(cl.slug) : d.callLinkHere(cl);
+    const callLink = (d.de ? await callLinkDe(cl.slug) : d.callLinkHere(cl)) ?? ownPage(cl);
+    const setupLink = d.de ? await setupLinkDe(cl.slug) : d.setupLinkHere?.(cl);
     const view: WorkspaceClinicView = {
       tenant,
       slug: cl.slug,
@@ -101,6 +143,8 @@ export function mountClinicWorkspace(api: Hono, d: ClinicWorkspaceDeps) {
       tabs: d.tabs().map((t) => ({ id: t.id, label: t.label, ...(t.holds ? { holds: t.holds } : {}) })),
       ...(callLink ? { callLink } : {}),
       chapters: `/api/tenants/${encodeURIComponent(tenant)}/clinic/chapters`,
+      ...(setupLink ? { setupLink } : {}),
+      calendar: `/api/tenants/${encodeURIComponent(tenant)}/clinic/calendar`,
     };
     return c.json(view);
   });

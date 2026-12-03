@@ -306,7 +306,12 @@ export interface ChaptersData {
   voice: string;
 }
 export interface InboxCard {
+  /** the newest call of this caller */
   call: string;
+  /**
+   * every call of this caller on the card, newest first (E948-S244, his note e-25438b, 3 Dec: "if the same caller calls three
+   * times, is this three tickets or is it one ticket saying that she called three times? ... it's one ticket"). */
+  calls: string[];
   at: string;
   state: "task" | "settled";
   /** who called, in their words (a lead's "who" and clinic, a follow-up's name), or "not said". */
@@ -320,15 +325,19 @@ export interface InboxCard {
 /** how many calls the inbox reads, newest first. */
 export const INBOX_CALLS = 30;
 
-/** the inbox of one clinic's front desk: each call with caller words is one card; a ticket still open or a call-back
- * someone asked for makes it a task, everything else the agent settled on the call. */
+/** the inbox of one clinic's front desk: each caller with words is one card (one caller three times is one card saying
+ * three calls, E948-S244); a ticket still open or a call-back someone asked for on any of their calls makes it a task,
+ * everything else the agent settled on the call. A caller is known by their kept record (the call's `customer`), else by
+ * the name they gave; a caller who gave no name stays one card per call. */
 export function inboxCards(db: DB, slug: string, tickets?: (slug: string, call: string) => ClinicTicket[]): InboxCard[] {
-  const rows = db.prepare("SELECT id, started_at, transcript FROM clinic_calls WHERE slug = ? AND kind = 'reception' ORDER BY started_at DESC LIMIT ?").all(slug, INBOX_CALLS) as {
+  const rows = db.prepare("SELECT id, started_at, transcript, customer FROM clinic_calls WHERE slug = ? AND kind = 'reception' ORDER BY started_at DESC LIMIT ?").all(slug, INBOX_CALLS) as {
     id: string;
     started_at: string;
     transcript: string | null;
+    customer: string | null;
   }[];
   const out: InboxCard[] = [];
+  const byCaller = new Map<string, InboxCard>();
   for (const r of rows) {
     const said = (r.transcript ? (JSON.parse(r.transcript) as { who: string; text: string }[]) : []).filter((l) => l.who === "caller" && one(l.text));
     const books = (db.prepare("SELECT kind, date, time, data FROM clinic_bookings WHERE call_id = ? ORDER BY at").all(r.id) as { kind: string; date?: string; time?: string; data: string }[]).map((b) => ({
@@ -352,7 +361,21 @@ export function inboxCards(db: DB, slug: string, tickets?: (slug: string, call: 
       if (real(lead?.answer)) lines.push(`Their answer: ${cut(real(lead?.answer), 80)}`);
       if (!lines.length) lines.push("Answered on the call");
     }
-    out.push({ call: r.id, at: r.started_at, state, who, asked, lines });
+    const name = real(follow[0]?.name) || real(lead?.who);
+    const key = r.customer || (name ? customerKey(name) : "");
+    const had = key ? byCaller.get(key) : undefined;
+    if (!had) {
+      const card: InboxCard = { call: r.id, calls: [r.id], at: r.started_at, state, who, asked, lines };
+      out.push(card);
+      if (key) byCaller.set(key, card);
+      continue;
+    }
+    // an older call of a caller already on a card (rows come newest first): the same card, one more call on it
+    had.calls.push(r.id);
+    if (state === "task" && had.state === "settled") had.lines = [];
+    if (state === "task" || had.state === "settled") for (const l of lines) if (!had.lines.includes(l)) had.lines.push(l);
+    if (state === "task") had.state = "task";
+    if (had.who === "not said" && who !== "not said") had.who = who;
   }
   return out;
 }
@@ -481,11 +504,11 @@ ${w.couldNot.length ? `<ul class="list">${w.couldNot.map((n) => `<li>${esc(n)}<s
   const inbox = d.inbox.length
     ? `<ul class="inbox">${d.inbox
         .map(
-          (x) => `<li class="${x.state}" data-call="${esc(x.call)}"><span class="st">${x.state === "task" ? "Needs you" : `Settled by ${esc(who)}`}</span>
-<b>${esc(x.asked)}</b>${x.lines.map((l) => `<p>${esc(l)}</p>`).join("")}<span class="meta">${esc(x.who)} · ${esc(when(x.at))}</span></li>`,
+          (x) => `<li class="${x.state}" data-call="${esc(x.call)}"${x.calls.length > 1 ? ` data-calls="${esc(x.calls.join(" "))}"` : ""}><span class="st">${x.state === "task" ? "Needs you" : `Settled by ${esc(who)}`}</span>
+<b>${esc(x.asked)}</b>${x.lines.map((l) => `<p>${esc(l)}</p>`).join("")}<span class="meta">${esc(x.who)}${x.calls.length > 1 ? ` · called ${x.calls.length} times` : ""} · ${x.calls.length > 1 ? "last " : ""}${esc(when(x.at))}</span></li>`,
         )
         .join("\n")}</ul>`
-    : `<p class="empty">Nothing yet. Every call a caller speaks on lands here as one card.</p>`;
+    : `<p class="empty">Nothing yet. Every caller who speaks lands here as one card, however often they call.</p>`;
   const tabs = d.tabs.filter((t) => section[t.id]);
   return `<!doctype html>
 <html lang="en"><head>${brandHead(`${c.clinic} · chapters`, PAGE_CSS)}</head><body>
@@ -501,7 +524,7 @@ ${brandNav(c.sales?.company ?? "Epic Clinic")}
 <div><b>Monday briefing</b><span>Her week, to you on WhatsApp</span></div>
 </div>
 <nav class="tabs" aria-label="Chapters"><a href="#inbox">Inbox</a>${tabs.map((t) => `<a href="#${esc(t.id)}">${esc(t.label)}</a>`).join("")}<a href="#briefing">Briefing</a></nav>
-<section class="ch" id="inbox"><h2>Inbox</h2><p class="holds" data-testid="inbox-count">${tasks} need${tasks === 1 ? "s" : ""} you, ${d.inbox.length - tasks} settled by ${esc(who)}. Every call is one card: green when ${esc(who)} settled it, a task when it needs a person.</p>${inbox}</section>
+<section class="ch" id="inbox"><h2>Inbox</h2><p class="holds" data-testid="inbox-count">${tasks} need${tasks === 1 ? "s" : ""} you, ${d.inbox.length - tasks} settled by ${esc(who)}. Every caller is one card, however often they call: green when ${esc(who)} settled it, a task when it needs a person.</p>${inbox}</section>
 ${tabs.map((t) => `<section class="ch" id="${esc(t.id)}"><h2>${esc(t.label)}</h2>${t.holds ? `<p class="holds">${esc(t.holds)}</p>` : ""}${section[t.id]()}</section>`).join("\n")}
 <section class="ch" id="briefing"><h2>Monday briefing</h2><p class="holds">Every Monday morning her week reaches you on WhatsApp, as this card.</p>
 <div class="brief"><h3>${esc(b.title)}</h3><p class="small">${esc(sayDay(w.from))} to ${esc(sayDay(w.to))}</p>

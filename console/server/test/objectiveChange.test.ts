@@ -55,6 +55,14 @@ describe("objective changes on a call", () => {
     expect(changeRule({ objective: "Acme: Get to MVP" })).toContain("Team desk manager's");
     expect(changeRule()).toContain("Never pass a change of his objectives to the desk as a note");
   });
+  it("creates a new objective through the same writer: add_objective with its key results", async () => {
+    const f = fake();
+    const c = createObjectiveChanges({ run: f.run });
+    await c.handle("call_9", "propose_objective_change", { kind: "add_objective", objective: "Acme", to: "Acme: Sell bikes online", key_results: ["Ten bikes are sold", ""], words: "a new objective, sell bikes online, ten bikes are sold" }, { by: "Team desk manager" });
+    expect(f.runs[0]).toMatchObject({ cmd: "plan", change: { kind: "add_objective", to: "Acme: Sell bikes online", keyResults: ["Ten bikes are sold"] } });
+    const kinds = (CHANGE_TOOLS[0].parameters.properties.kind as { description: string }).description;
+    expect(kinds).toContain("add_objective");
+  });
 });
 
 // after switch_to the change tools carry the powers of who now holds the line.

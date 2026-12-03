@@ -125,6 +125,30 @@ describe("Epic Clinic chapters", () => {
     expect(h).not.toContain(`data-call="${c.call}"`);
     expect(h).toContain("Not yet: waits on a WhatsApp Business number");
   });
+  it("one caller three times is one card saying three calls (E948-S244, his note e-25438b)", async () => {
+    const { demo, app } = setup();
+    now = Date.parse("2026-12-03T09:00:00Z");
+    const ids: string[] = [];
+    for (const [i, words] of ["Is Thursday free?", "Me again, about Thursday", "Last try: can Sam call me?"].entries()) {
+      const x = await demo.start("our-desk", `10.0.1.${i}`);
+      ids.push(x.call);
+      if (i === 1) await demo.tool("our-desk", x.call, "book_follow_up", { name: "Ann Parker", clinic: "Parker Physio", contact: "ann@example.com", when: "Friday", needs: "a quote" });
+      else await demo.tool("our-desk", x.call, "book_follow_up", { name: "ann parker.", clinic: "Parker Physio", contact: "ann@example.com", when: "any day", needs: "a quote" });
+      demo.end("our-desk", x.call, { transcript: [{ who: "caller", text: words }] });
+      now += 60_000;
+    }
+    const other = await demo.start("our-desk", "10.0.1.9");
+    demo.end("our-desk", other.call, { transcript: [{ who: "caller", text: "What are your hours?" }] });
+    const h = await (await app.request("/api/clinic-demo/chapters/our-desk")).text();
+    const cards = h.match(/<li class="(task|settled)" data-call=/g) ?? [];
+    expect(cards.length).toBe(2); // Ann Parker's three calls, and the nameless caller
+    expect(h).toContain(`data-call="${ids[2]}" data-calls="${[...ids].reverse().join(" ")}"`);
+    expect(h).toContain("called 3 times");
+    expect(h).toContain("Call Ann Parker back, Friday on ann@example.com: a quote");
+    expect(h).toContain("Call ann parker. back, any day on ann@example.com: a quote");
+    expect(h).toContain("1 needs you, 1 settled");
+    expect(h).toContain("Every caller is one card, however often they call");
+  });
   it("chapters fall back to the deck's four without a product file", () => {
     expect(clinicTabs(undefined).map((t) => t.label)).toEqual(["Agent", "Customers", "Calls", "Training"]);
   });

@@ -23,6 +23,10 @@ export interface WorkspaceClinic {
   tabs: { id: string; label: string; holds?: string }[];
   callLink?: string;
   chapters: string;
+  /** the training call's private link (objectives, how she introduces herself) */
+  setupLink?: string;
+  /** the clinic's Google calendars page */
+  calendar?: string;
 }
 
 /** the workspace's clinic, or null when this workspace has none (every other workspace: nothing changes). */
@@ -56,13 +60,27 @@ export function ClinicReceptionistTab({ clinic }: { clinic: WorkspaceClinic }) {
             {clinic.madeUp ? " · a demo clinic, its patients are made up" : ""}
           </p>
         </div>
-        {clinic.callLink && (
-          <Button asChild className="w-fit" data-testid="clinic-call">
-            <a href={clinic.callLink} target="_blank" rel="noreferrer">
-              Call {clinic.receptionist}
-            </a>
-          </Button>
-        )}
+        <div className="flex flex-wrap gap-2">
+          {clinic.callLink && (
+            <Button asChild className="w-fit" data-testid="clinic-call">
+              <a href={clinic.callLink} target="_blank" rel="noreferrer">
+                Call {clinic.receptionist}
+              </a>
+            </Button>
+          )}
+          {clinic.setupLink && (
+            <Button asChild variant="outline" className="w-fit" data-testid="clinic-training">
+              <a href={clinic.setupLink} target="_blank" rel="noreferrer">
+                Training call
+              </a>
+            </Button>
+          )}
+          {clinic.calendar && (
+            <Button asChild variant="outline" className="w-fit" data-testid="clinic-calendar">
+              <a href={clinic.calendar}>Calendars</a>
+            </Button>
+          )}
+        </div>
       </div>
       <nav className="flex min-w-0 flex-wrap gap-1.5" aria-label="Chapters" data-testid="clinic-chapters">
         {chapters.map((t) => (

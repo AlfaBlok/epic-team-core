@@ -1,4 +1,5 @@
 import { leanJson } from "./leanJson.js";
+import { worldCompact } from "./inbox/compactGroups.js";
 import { answerCache } from "./answerCache.js";
 import { productsAdded } from "./voice/productNamed.js";
 import { phased } from "./timerPhase.js";
@@ -85,6 +86,7 @@ import { readBuilding } from "./building.js";
 import { repoKey } from "./adapters/repoNames.js";
 import { createPursuits, effortForSpine, epicHeading, objectiveIds, priorityLines } from "./pursuits.js";
 import { mapSection, productFor, readMaps, totemView } from "./totemMap.js";
+import { LEARNINGS_DIR, personaAgent, useLearningsHome, voiceAgentsOn, wheelLearnings } from "./learnings.js";
 import { createHomeTabs, readHomeFile, readHomeWheels } from "./homeFiles.js";
 import { spawnHostStats } from "./spawnHost.js";
 import { createPlacer } from "./homePlace.js";
@@ -136,8 +138,10 @@ import { cachedSudoRead as sudoRead, secretSourceHealth, sudoReadOrWait } from "
 import { readyAndReviewRows, type AskContext, type MemoryLookup, type VoiceNoteList } from "./plug/memory.js";
 import { companyPathStaysOff, companyViewOn } from "./plug/companyView.js";
 import { ensurePeople, mountPeople, mountPersonGate } from "./people/routes.js";
-import { clinicsIn, createClinicDemo, mountClinicDemo, publicDemo } from "./clinicDemo.js";
-import { mountClinicWorkspace } from "./clinicWorkspace.js";
+import { clinicsIn, createClinicDemo, mountClinicDemo, publicDemo, clinicPublicBase } from "./clinicDemo.js";
+import { mountClinicWorkspace, workspacePlanRows } from "./clinicWorkspace.js";
+import { CALENDAR_API, CALENDAR_SCOPES, ENABLE_SCOPES, calendarLive, createClinicCalendar } from "./clinicCalendar.js";
+import { mountWorkspaceAdmin } from "./workspaceAdmin.js";
 import { clinicTabs } from "./clinicChapters.js";
 import { createCrm } from "./crm/crm.js";
 import { mountCrm, mountCrmClicks } from "./crm/routes.js";
@@ -1164,6 +1168,8 @@ export function createApp(
   const worldOf = (id: string) => store.worldOfMilestone?.(id) ?? DEFAULT_TENANT;
   // root L-77: each product's map, read fresh from the home repo's docs/totems/ (one file per product).
   const totemHome = () => resolveRepo(read.reposRoot, homeRepo())?.path;
+  // every wake prompt and voice build reads its agent's Learnings chapter from this same checkout
+  useLearningsHome(totemHome);
   const totemMaps = () => readMaps(totemHome());
   /** the objective whose epics list this milestone's spine (docs/pursuits.json), for picking its product. */
   // a campaign whose spine no objective's epics or plan hold serves the objective that watches it or names its repo as its campaign.
@@ -2017,7 +2023,7 @@ export function createApp(
       return i?.kind === "legacy" && i.peer === PRESS_TEST_RUN ? "the daily press test" : ownerName();
     },
   });
-  mountReview(api, review, store, attachments, () => worldPriorities(store, read.reposRoot));
+  mountReview(api, review, store, attachments, () => worldPriorities(store, read.reposRoot), () => worldCompact(store, read.reposRoot));
   // the card quality check's model (scripts/card_qc.py on the worker host sends the screens and his words)
   mountQcJudge(api, opts.qcJudge ?? anthropicQcJudge(anthropicKey));
   // a card whose row left review before his press (another press, the team moved it) is found in its earlier
@@ -2558,6 +2564,17 @@ export function createApp(
   api.get("/consumption/:wheel", (c) => {
     if (!homeOnly()) return c.json({ error: { code: "not_found" } }, 404);
     return c.json(readConsumption(totemHome(), c.req.param("wheel")));
+  });
+  // the wheel's Learnings chapter: each agent on it, a persona or a voice agent, and what it learned, from
+  // docs/learnings/agents/<agent>.md (learnings.ts); read by its every wake and every voice build.
+  api.get("/learnings/:wheel", (c) => {
+    if (!homeOnly()) return c.json({ error: { code: "not_found" } }, 404);
+    const wheel = c.req.param("wheel");
+    // an objective id, or `milestone:<id>` for a campaign (the Log tab's key)
+    const onIt = (a: { objective?: string | null; milestoneId: string }) => (wheel.startsWith("milestone:") ? a.milestoneId === wheel.slice(10) : a.objective === wheel);
+    const people = store.listAssignments().filter(onIt).map((a) => store.getPersona(a.personaId)).filter((p): p is NonNullable<typeof p> => !!p);
+    const on = [...new Map(people.map((p) => [personaAgent(p.name), { agent: personaAgent(p.name), name: p.name, kind: "persona" as const }])).values(), ...voiceAgentsOn(wheel, totemHome())];
+    return c.json(wheelLearnings(wheel, on, totemHome() ? path.join(totemHome()!, LEARNINGS_DIR) : undefined));
   });
   api.get("/persona-log/:wheel", (c) => {
     if (!homeOnly()) return c.json({ error: { code: "not_found" } }, 404);
@@ -5118,10 +5135,14 @@ export function createApp(
         if (c) crm.file(DEFAULT_TENANT, { kind: "page_open", page: "trial", clinic: c.clinic, clinic_slug: c.slug, city: c.city, ...(c.address ? { address: c.address } : {}), ...(c.trial?.from ? { website: c.trial.from } : {}), campaign: "Test Clinic 1", ...(o.test ? { test: true } : {}) }, "page");
       },
     });
-    if (!process.env.VITEST) mirrorPlans(db, clinicDe);
+    // a paid clinic-line workspace switches on the clinic its file names (clinicWorkspace.ts workspacePlanRows)
+    if (!process.env.VITEST) mirrorPlans(db, clinicDe, { extra: () => workspacePlanRows(db, clinicsIn(clinicsDir)()) });
   }
+  // a clinic's own Google calendars (clinicCalendar.ts): held here only when the clinic records are kept here
+  const clinicCalendarHere = clinicDe ? undefined : calendarLive();
   const clinicDemo = createClinicDemo({
     db,
+    ...(clinicCalendarHere ? { calendar: clinicCalendarHere } : {}),
     onTrialOpen: (c, o) => {
       try {
         crm.file(DEFAULT_TENANT, { kind: "page_open", page: "trial", clinic: c.clinic, clinic_slug: c.slug, city: c.city, ...(c.address ? { address: c.address } : {}), ...(c.trial?.from ? { website: c.trial.from } : {}), campaign: "Test Clinic 1", ...(o.test ? { test: true } : {}) }, "page");
@@ -5161,8 +5182,33 @@ export function createApp(
     tabs: () => clinicTabs(clinicHome()),
     chaptersHere: (slug) => clinicDemo.chapters(slug),
     callLinkHere: (c) => (c.boss ? publicDemo(c.slug, clinicDemo.demoLink(c.slug)) : undefined),
+    setupLinkHere: (c) => clinicDemo.setupLink(c.slug),
+    publicBase: clinicPublicBase,
     ...(clinicDe ? { de: clinicDe } : {}),
   });
+  // the clinic's Google calendars: Connect (Google's Allow on the console's own client), pick up to six, handed to the
+  // receptionist as a one-hour token every 20 minutes (the grant itself stays sealed here)
+  let oauthArea: ReturnType<typeof mountOAuth> | undefined;
+  const gclient = async () => {
+    const k = await oauthArea?.googleClient();
+    if (!k) throw new Error("Google sign-in is off on this console");
+    return k;
+  };
+  const clinicCalendar = createClinicCalendar({
+    db,
+    clinics: clinicsIn(clinicsDir),
+    hop: (c, kind, data) => (oauthArea ? oauthArea.googleGrant(c, kind, data) : Promise.resolve(c.text("Google sign-in is off on this console", 400))),
+    refresh: async (r) => (await gclient()).refresh(r),
+    revoke: async (t) => (await gclient()).revoke(t),
+    sealKey: async () => (await gclient()).sealKey(),
+    enableApi: async (a) => (await gclient()).enableApi(a, CALENDAR_API),
+    ...(clinicDe ? { de: clinicDe } : {}),
+    ...(clinicCalendarHere ? { here: clinicCalendarHere } : {}),
+  });
+  clinicCalendar.mount(api);
+  clinicCalendar.start();
+  // every workspace and its people, for the platform owner only, with Join and Leave (workspaceAdmin.ts)
+  mountWorkspaceAdmin(api, { db, clinics: clinicsIn(clinicsDir) });
   mountInvites(api, clinicInvites, (slug) => clinicDemo.list().find((x) => x.slug === slug));
   // your virtual agent in Catalan (clinicIntake.ts): the Catalan call-me page; its call takes a clinic's requirements and
   // writes them as a new clinic config (docs/clinics/<slug>.json, lang ca), whose own Catalan receptionist answers try calls.
@@ -5277,9 +5323,13 @@ export function createApp(
   });
   // Google and GitHub sign-up and sign-in on the customer sites (cloud.epicteam.app, app.social.app).
   billingOf = testerWorlds?.billingOf;
-  mountOAuth(api, {
+  oauthArea = mountOAuth(api, {
     db,
     auth,
+    grants: {
+      "clinic-calendar": { scopes: CALENDAR_SCOPES, finish: (c, g) => clinicCalendar.finish(c, g) },
+      "clinic-calendar-enable": { scopes: ENABLE_SCOPES, finish: (c, g) => clinicCalendar.finishEnable(c, g) },
+    },
     signup: testerWorlds?.makeSignupWorld ?? (async () => { throw new Error("this console has one team: sign-ups make no new world"); }),
     // the YouTube Allow stores its three keys the Secrets page way (store only, replacing an older Allow's)
     ...(secretsArea

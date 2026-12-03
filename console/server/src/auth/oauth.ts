@@ -139,6 +139,8 @@ export interface OAuthOptions {
   connects?: ConnectSpec[];
   /** the sign-up and reset mail sender (auth/emailAccess.ts); default Cloudflare Email Sending */
   mail?: { send: MailSender; ready?: () => Promise<boolean> };
+  /** a Google Allow for one workspace's own account (clinicCalendar.ts): the scopes, and what to do with Google's answer */
+  grants?: Record<string, { scopes: string[]; finish: (c: Context, g: { access: string; refresh?: string; scopes: string[]; email: string; data: string; host: string }) => Promise<Response> }>;
 }
 
 /**
@@ -244,7 +246,7 @@ export function mountOAuth(api: Hono, o: OAuthOptions) {
   `);
 
   /** Pending hops to a provider, by sha256(state); in memory (a restart in the 10 minutes means pressing the button again). */
-  const states = new Map<string, { provider: ProviderId; host: string; next: string; verifier: string; visitSource?: string; exp: number; purpose?: "youtube" | "youtube-enable" | "connect"; pending?: string; connect?: string }>();
+  const states = new Map<string, { provider: ProviderId; host: string; next: string; verifier: string; visitSource?: string; exp: number; purpose?: "youtube" | "youtube-enable" | "connect" | "grant"; pending?: string; connect?: string; grant?: string; data?: string }>();
   /** a YouTube Allow held while its project's APIs are switched on, by a random id (10 minutes, in memory). */
   const ytPending = new Map<string, { refresh: string; host: string; exp: number; enabled?: boolean; connect?: string }>();
   /** One-time world choices (a login in several worlds), by sha256(token). */
@@ -392,13 +394,14 @@ export function mountOAuth(api: Hono, o: OAuthOptions) {
     console.log(`connect ${spec.id}: connected, three keys stored (names only)`);
     return ytPage(c, { ok: true, title: `Done: ${spec.title.replace(/^Connect /, "")} is connected`, lines: [spec.what, "Take it back any time in your Google account, Security, Third-party access."], button: { href: inboxUrl(), label: "Back to the inbox" } });
   };
-  const ytHop = async (c: Context, host: string, purpose: "youtube" | "youtube-enable" | "connect", pending?: string, spec?: ConnectSpec) => {
+  const ytHop = async (c: Context, host: string, purpose: "youtube" | "youtube-enable" | "connect" | "grant", pending?: string, spec?: ConnectSpec, grant?: { kind: string; data: string }) => {
     const k = (await creds("google", productOf(host, env)))!;
     const state = random();
     const verifier = random(48);
-    states.set(sha256(state), { provider: "google", host, next: "/", verifier, exp: now() + STATE_MS, purpose, ...(pending ? { pending } : {}), ...(spec ? { connect: spec.id } : {}) });
+    states.set(sha256(state), { provider: "google", host, next: "/", verifier, exp: now() + STATE_MS, purpose, ...(pending ? { pending } : {}), ...(spec ? { connect: spec.id } : {}), ...(grant ? { grant: grant.kind, data: grant.data } : {}) });
     // a connect names its account: Google opens on it (signed in) or asks for exactly it, no account picker to guess at
-    const scopes = purpose === "youtube" ? YOUTUBE_SCOPES : purpose === "connect" ? [...new Set(["openid", "email", ...(spec?.scopes ?? [])])] : [ENABLE_SCOPE];
+    const scopes =
+      purpose === "youtube" ? YOUTUBE_SCOPES : purpose === "connect" ? [...new Set(["openid", "email", ...(spec?.scopes ?? [])])] : purpose === "grant" ? ["openid", "email", ...(o.grants?.[grant?.kind ?? ""]?.scopes ?? [])] : [ENABLE_SCOPE];
     setCookie(c, STATE_COOKIE, state, { httpOnly: true, sameSite: "Lax", path: "/api/access/oauth", secure: secure(c, host), maxAge: STATE_MS / 1000 });
     const q = new URLSearchParams({
       client_id: k.clientId,
@@ -496,12 +499,19 @@ export function mountOAuth(api: Hono, o: OAuthOptions) {
     }
   });
   /** Google's answer for a YouTube hop (from the shared callback). */
-  const ytCallback = async (c: Context, host: string, st: { purpose?: "youtube" | "youtube-enable" | "connect"; pending?: string; verifier: string; connect?: string }, code: string) => {
+  const ytCallback = async (c: Context, host: string, st: { purpose?: "youtube" | "youtube-enable" | "connect" | "grant"; pending?: string; verifier: string; connect?: string; grant?: string; data?: string }, code: string) => {
     const k = await creds("google", productOf(host, env));
     if (!k) return ytPage(c, { title: "Not on this address", lines: ["Open the link the team sent you."] }, 400);
     const redirect = callbackUrl(c, host, "google", k.callbackHost);
     try {
       const t = await yt.exchange({ code, clientId: k.clientId, clientSecret: k.clientSecret, redirect, verifier: st.verifier });
+      if (st.purpose === "grant") {
+        const g = o.grants?.[st.grant ?? ""];
+        if (!g) return ytPage(c, { title: "This page has expired", lines: ["Press Connect again."] }, 400);
+        const u = await http("https://openidconnect.googleapis.com/v1/userinfo", { headers: { authorization: `Bearer ${t.access}` } });
+        const email = u.ok ? String(((await u.json().catch(() => ({}))) as { email?: string }).email ?? "").toLowerCase() : "";
+        return await g.finish(c, { access: t.access, ...(t.refresh ? { refresh: t.refresh } : {}), scopes: t.scopes, email, data: st.data ?? "", host });
+      }
       if (st.purpose === "youtube-enable") {
         const p = ytPending.get(st.pending ?? "");
         const number = projectNumberOf(k.clientId);
@@ -890,4 +900,37 @@ export function mountOAuth(api: Hono, o: OAuthOptions) {
       return c.redirect(`${u.pathname}${u.search}`, 302);
     });
   }
+  return {
+    /** the hop to Google's Allow for one workspace's own account (OAuthOptions.grants), from a route that checked the caller. */
+    async googleGrant(c: Context, kind: string, data: string): Promise<Response> {
+      sweep();
+      const host = hostOf(c);
+      if (!o.grants?.[kind]) return ytPage(c, { title: "Not set up", lines: ["This connect is not set up on this console."] }, 400);
+      if (!customers.has(host) || !(await enabled("google", host))) return ytPage(c, { title: "Not on this address", lines: ["Open your workspace on its sign-in site and press Connect there."] }, 400);
+      ytStarts = ytStarts.filter((t) => t > now() - 3600_000);
+      if (ytStarts.length >= 30) return ytPage(c, { title: "Too many tries", lines: ["Wait an hour, then press the button again."] }, 409);
+      ytStarts.push(now());
+      return ytHop(c, host, "grant", undefined, undefined, { kind, data });
+    },
+    /** the console's own Google client, for a workspace grant's later calls: a fresh access token, a give-back, and the
+     * key that seals a refresh token at rest (derived from the client secret: never stored, never in the database). */
+    async googleClient() {
+      const host = connectHost();
+      const k = host ? await creds("google", productOf(host, env)) : undefined;
+      if (!k) return undefined;
+      return {
+        refresh: async (refresh: string) => ({ access: await yt.refresh({ refresh, clientId: k.clientId, clientSecret: k.clientSecret }), exp: now() + 55 * 60_000 }),
+        revoke: (token: string) => yt.revoke(token),
+        sealKey: () => crypto.createHmac("sha256", k.clientSecret).update("clinic-calendar-seal").digest(),
+        /** switch one API on in this client's own Google project (a service.management token, given back after). */
+        enableApi: async (access: string, api: string) => {
+          const number = projectNumberOf(k.clientId);
+          if (!number) return false;
+          const r = await http(`https://serviceusage.googleapis.com/v1/projects/${number}/services:batchEnable`, { method: "POST", headers: { authorization: `Bearer ${access}`, "content-type": "application/json" }, body: JSON.stringify({ serviceIds: [api] }) });
+          await r.text().catch(() => "");
+          return r.ok;
+        },
+      };
+    },
+  };
 }

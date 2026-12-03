@@ -10,7 +10,13 @@ import { SCORECARD_DIR } from "./scorecards.js";
  * the ticket list or where we are (the Key results, Board and Context tabs hold those): per key result it holds the
  * approach, the steps in order (what each changes, who, by when), what proves it green and what we do if it stalls.
  *
- * One source: the `plan` block of the objective's key results file, docs/scorecards/<id>.json in the home repo:
+ * One source, the key result itself (the owner: "each key result needs to have ... a sub-plan ...
+ * train line stations"): each entry of `keyResults` in docs/scorecards/<id>.json holds its own
+ *   "plan": { "how": "the approach", "stations": [{ "do": "...", "changes": "...", "owner": "...", "by": "...", "row": "...", "done": false }],
+ *             "greenWhen": "...", "ifStuck": "..." }
+ * and the objective's `plan` keeps only `line`, `by`, `writtenBy`, `at`. Nothing is joined by place, so a key result
+ * renamed, added or moved up keeps its own plan. A file not yet moved (another world's data repo) still reads its old
+ * shape, the `plan` block's per-key-result sections:
  *   "plan": { "line": "...", "by": "2026-12-05", "writtenBy": "...", "at": "...",
  *             "keyResults": [{ "kr": 1, "how": "the approach",
  *                              "steps": [{ "do": "...", "changes": "what it changes", "owner": "...", "by": "2026-11-25", "row": "E907-S3", "done": false }],
@@ -73,14 +79,28 @@ export function parseWheelPlan(id: string, scorecardText: string | null): WheelP
   }
   const p = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : undefined;
   const byKr = new Map<number, KeyResultPlan>();
-  for (const k of objs(p?.keyResults)) {
+  // each key result's own plan first (its place here is only where the screen draws it)
+  let own: Record<string, unknown>[] = [];
+  try {
+    own = scorecardText ? objs((JSON.parse(scorecardText) as { keyResults?: unknown }).keyResults) : [];
+  } catch {
+    own = [];
+  }
+  own.forEach((k, i) => {
+    const q = k.plan && typeof k.plan === "object" && !Array.isArray(k.plan) ? (k.plan as Record<string, unknown>) : undefined;
+    if (!q) return;
+    const how = str(q.how, 1200), greenWhen = str(q.greenWhen), ifStuck = str(q.ifStuck);
+    byKr.set(i + 1, { kr: i + 1, ...(how ? { how } : {}), steps: objs(q.stations ?? q.steps).flatMap((s) => step(s) ?? []), ...(greenWhen ? { greenWhen } : {}), ...(ifStuck ? { ifStuck } : {}) });
+  });
+  const moved = byKr.size > 0;
+  for (const k of moved ? [] : objs(p?.keyResults)) {
     const kr = krNo(k.kr);
     if (!kr || byKr.has(kr)) continue;
     const how = str(k.how, 1200), greenWhen = str(k.greenWhen), ifStuck = str(k.ifStuck);
     byKr.set(kr, { kr, ...(how ? { how } : {}), steps: objs(k.steps).flatMap((s) => step(s) ?? []), ...(greenWhen ? { greenWhen } : {}), ...(ifStuck ? { ifStuck } : {}) });
   }
   // an older plan: one flat list of steps, each naming its key result.
-  for (const s of objs(p?.steps)) {
+  for (const s of moved ? [] : objs(p?.steps)) {
     const kr = krNo(s.kr), st = step(s);
     if (!kr || !st) continue;
     if (!byKr.has(kr)) byKr.set(kr, { kr, steps: [] });
@@ -102,7 +122,7 @@ export function parseWheelPlan(id: string, scorecardText: string | null): WheelP
 
 /** one key result's plan as an agent reads it in a brief or a wake prompt: the approach, the steps, green when, if stuck. */
 export function keyResultPlanText(k: KeyResultPlan | undefined): string {
-  if (!k || (!k.how && !k.steps.length)) return "No plan written for this key result yet: write it on the objective's Plan tab (its `plan.keyResults` entry) before you build.";
+  if (!k || (!k.how && !k.steps.length)) return "No plan written for this key result yet: write it on the objective's Plan tab (the key result's own `plan`: how, its stations in order) before you build.";
   const steps = k.steps.map((s, i) => `  ${s.done ? "✓" : `${i + 1}.`} ${s.do}${s.changes ? ` (changes: ${s.changes})` : ""}${s.owner ? `, ${s.owner}` : ""}${s.by ? `, by ${s.by}` : ""}${s.row ? `, ${s.row}` : ""}`);
   return [
     k.how ? `How: ${k.how}` : "How: not written yet (only steps): add the approach.",
@@ -146,7 +166,7 @@ export function planSection(dir: string | undefined, id: string | undefined, nam
   const lead = [
     head,
     ...(v.line ? [v.line.slice(0, 400)] : []),
-    `The whole plan is ${whole.length} characters, too long for this prompt: per key result its next open step. Read a key result's whole plan (how, steps, green when, if it stalls) on the Plan tab or in ${v.path} \`plan.keyResults\` before you act on it; a worker's brief carries its own key result's plan whole.`,
+    `The whole plan is ${whole.length} characters, too long for this prompt: per key result its next open step. Read a key result's whole plan (how, steps, green when, if it stalls) on the Plan tab or in ${v.path} (each key result's own \`plan\`) before you act on it; a worker's brief carries its own key result's plan whole.`,
   ];
   const out = [...lead];
   let size = lead.join("\n").length;

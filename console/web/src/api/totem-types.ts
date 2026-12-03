@@ -65,6 +65,19 @@ export interface WheelTrackers {
   product?: string;
   tables: TrackerTable[];
 }
+/** GET /api/learnings/:wheel : the Learnings chapter every agent is born with, the wheel's agents first. */
+export interface AgentLearning {
+  at: string;
+  text: string;
+  from: string;
+}
+export interface WheelLearnings {
+  wheel: string;
+  dir: string;
+  born: number;
+  lines: number;
+  agents: { agent: string; name: string; kind: "persona" | "voice"; file: string; born: boolean; onWheel: boolean; lines: AgentLearning[] }[];
+}
 /** GET /api/persona-log/:wheel: every step an agent took on the wheel, what it did and why, asked by him or
  * chosen by the persona, with his label on the chosen ones. */
 export type StepLabel = "correct" | "incorrect";
