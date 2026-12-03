@@ -40,7 +40,7 @@ import { activeGrantsFor } from "./cycle/grants.js";
 import { hisViewsFor, workerBriefRules, type HisView } from "./cycle/prompts.js";
 import { contextMissing, readTicketContext } from "./cycle/ticketContext.js";
 import { readWhereWeAre, whereWeAreSection } from "./whereWeAre.js";
-import { readBlueprint } from "./blueprint.js";
+import { blueprintDiagram, readBlueprint } from "./blueprint.js";
 import { readEngineShare } from "./engineShare.js";
 import { keyResultPlanText, planSection, readWheelPlan } from "./wheelPlan.js";
 import { onboardingSection, onboardingText } from "./voice/campaignOnboarding.js";
@@ -2317,6 +2317,11 @@ export function createApp(
     const w = connectedWorld();
     const v = readBlueprint(w ? worldRepoDir(read.reposRoot, db, w)(w) : pursuits.homeDir(), c.req.param("id"));
     return v ? c.json(v) : c.json({ error: { code: "not_found", message: `no objective ${c.req.param("id")}` } }, 404);
+  });
+  // the one blueprint's diagrams (images in docs/blueprint/README.md, drawn beside the words they replace)
+  api.get("/blueprint/diagrams/:name", (c) => {
+    const d = blueprintDiagram(pursuits.homeDir(), c.req.param("name"));
+    return d ? c.body(new Uint8Array(d.body), 200, { "content-type": d.type, "cache-control": "private, max-age=300" }) : c.json({ error: { code: "not_found", message: "no such diagram" } }, 404);
   });
   // an objective's Plan tab: its wheel's plan, how each key result gets to green (steps, owners, dates), from the
   // `plan` blocks of its key results (docs/key-results.json) and its own `plan` (docs/pursuits.json).

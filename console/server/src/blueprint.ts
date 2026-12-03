@@ -52,3 +52,16 @@ export function readBlueprint(dir: string | undefined, id: string): Blueprint | 
     return { path: rel, present: false, truths: [], parts: [], ...(engine ? { engine } : {}) };
   }
 }
+
+/** the one blueprint's diagrams, docs/blueprint/diagrams/<name>.svg or .webp (his vn_85fc3d71, 3 Dec: "diagrams in the
+ * blueprint that are extremely clear for a human"; his vn_f2be0299: every kernel diagram already made, merged in). */
+const DIAGRAM = /^[a-z0-9][a-z0-9-]{0,60}\.(svg|webp)$/;
+export function blueprintDiagram(dir: string | undefined, name: string): { body: Buffer; type: string } | undefined {
+  const m = DIAGRAM.exec(name);
+  if (!dir || !m) return undefined;
+  try {
+    return { body: fs.readFileSync(path.join(dir, "docs", "blueprint", "diagrams", name)), type: m[1] === "svg" ? "image/svg+xml" : "image/webp" };
+  } catch {
+    return undefined;
+  }
+}

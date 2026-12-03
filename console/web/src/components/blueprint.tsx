@@ -8,6 +8,49 @@ import { EngineShareSection } from "@/pages/EngineShare";
 /** the one blueprint's live section: its heading and paragraph in the text give way to the live chart and table. */
 const SHARE_HEAD = "## How much of the engine each product runs on";
 
+/** a diagram line in the one blueprint: `![what it shows](diagrams/<name>.svg|.webp)` alone on its line. */
+const DIAGRAM_LINE = /^!\[([^\]\n]*)\]\(diagrams\/([a-z0-9][a-z0-9-]{0,60}\.(?:svg|webp))\)\s*$/;
+export type BlueprintPiece = { kind: "text"; text: string } | { kind: "diagram"; alt: string; name: string };
+
+/** the text cut at its diagram lines, so each diagram draws as a picture beside the words it replaces (his vn_85fc3d71). */
+export function splitDiagrams(text: string): BlueprintPiece[] {
+  const out: BlueprintPiece[] = [];
+  let buf: string[] = [];
+  const flush = () => {
+    if (buf.join("").trim()) out.push({ kind: "text", text: buf.join("\n") });
+    buf = [];
+  };
+  for (const line of text.split("\n")) {
+    const m = DIAGRAM_LINE.exec(line.trim());
+    if (m) {
+      flush();
+      out.push({ kind: "diagram", alt: m[1], name: m[2] });
+    } else buf.push(line);
+  }
+  flush();
+  return out;
+}
+
+function BlueprintText({ text }: { text: string }) {
+  return (
+    <>
+      {splitDiagrams(text).map((p, i) =>
+        p.kind === "text" ? (
+          <ChatMarkdown key={i} text={p.text} />
+        ) : (
+          <figure key={i} className="my-1" data-testid="blueprint-diagram">
+            {/* a wide picture opens whole in a new tab, so a phone can zoom it */}
+            <a href={`/api/blueprint/diagrams/${p.name}`} target="_blank" rel="noopener">
+              <img src={`/api/blueprint/diagrams/${p.name}`} alt={p.alt} loading="lazy" className="block h-auto w-full max-w-3xl rounded-lg border" />
+            </a>
+            <figcaption className="mt-1 text-xs text-muted-foreground">{p.alt}</figcaption>
+          </figure>
+        ),
+      )}
+    </>
+  );
+}
+
 /** the text before the live section, and after it (the heading's own paragraph dropped); no heading: all before. */
 export function splitAtShare(text: string): [string, string | undefined] {
   const i = text.indexOf(`\n${SHARE_HEAD}\n`);
@@ -54,13 +97,13 @@ function OneBlueprint({ text }: { text: string }) {
   const [before, after] = splitAtShare(text);
   return (
     <div className="grid gap-4" data-testid="blueprint" data-present="true" data-one="true">
-      <section className="min-w-0 overflow-x-auto rounded-xl border bg-card p-4 text-sm">
-        <ChatMarkdown text={before} />
+      <section className="grid min-w-0 gap-3 overflow-x-auto rounded-xl border bg-card p-4 text-sm">
+        <BlueprintText text={before} />
       </section>
       {after !== undefined && <EngineShareSection />}
       {after ? (
-        <section className="min-w-0 overflow-x-auto rounded-xl border bg-card p-4 text-sm">
-          <ChatMarkdown text={after} />
+        <section className="grid min-w-0 gap-3 overflow-x-auto rounded-xl border bg-card p-4 text-sm">
+          <BlueprintText text={after} />
         </section>
       ) : null}
     </div>

@@ -2353,7 +2353,7 @@ function finish(reason) {
 let Conversation = null;
 import(${JSON.stringify(lib.client)}).then((m) => { Conversation = m.Conversation; btn.disabled = false; say(UI.ready); }).catch(() => say(UI.noLoad));
 btn.onclick = async () => {
-  btn.disabled = true; ended = false; lines = []; list.textContent = ""; turn(0); say(UI.connecting);
+  btn.disabled = true; ended = false; callId = null; traceUrl = null; lines = []; list.textContent = ""; turn(0); say(UI.connecting);
   try {
     await navigator.mediaDevices.getUserMedia({ audio: true }).then((s) => s.getTracks().forEach((t) => t.stop()));
     const s = await post(START, Object.assign({}, CODE ? { code: CODE } : {}, INVITE ? { invite: INVITE } : {}, TRIAL ? { trial: TRIAL } : {}));
@@ -2369,14 +2369,19 @@ btn.onclick = async () => {
       onError: (m) => say(UI.error + m),
       onAgentToolResponse: (r) => { if (NAMES[1] && r && r.tool_name === "transfer_to_agent" && !r.is_error) turn(speaker ? 0 : 1); },
     });
-  } catch (e) { say(e.message && /Permission|NotAllowed/i.test(e.name + e.message) ? UI.mic : e.message); btn.disabled = false; }
+  } catch (e) {
+    // a call opened on the server whose line never came up is closed as failed, with why, never left open
+    if (callId && !ended) { if (conv) conv.endSession().catch(() => {}); finish(("failed: " + ((e && e.message) || "no connection")).slice(0, 40)); }
+    say(e.message && /Permission|NotAllowed/i.test(e.name + e.message) ? UI.mic : e.message); btn.disabled = false;
+  }
 };
 hang.onclick = () => { if (conv) conv.endSession().catch(() => {}); finish("hangup"); };
 // a likely question tapped (the English demo page): asked on the live call, or the call starts and it is asked after the greeting
 let queued = "";
 function ask(q) { if (conv && !ended && hang.style.display === "block") { try { conv.sendUserMessage(q); add("caller", q); } catch (e) { say(UI.error + e.message); } } else { queued = q; if (!btn.disabled) btn.click(); } }
 document.querySelectorAll("[data-ask]").forEach((b) => (b.onclick = () => ask(b.dataset.ask)));
-addEventListener("pagehide", () => { if (conv && !ended) { conv.endSession().catch(() => {}); finish("left"); } });
+// the page closed while the call was still connecting ends it too (before, only a live call was closed)
+addEventListener("pagehide", () => { if (callId && !ended) { if (conv) conv.endSession().catch(() => {}); finish("left"); } });
 </script>`;
 }
 

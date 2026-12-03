@@ -374,7 +374,7 @@ async function start(which) {
   try {
     await navigator.mediaDevices.getUserMedia({ audio: true }).then((s) => s.getTracks().forEach((t) => t.stop()));
     const s = await post("/calls", Object.assign({ demo: K }, which === "boss" ? { mode: "boss" } : {}));
-    if (cur !== mine) return;
+    if (cur !== mine) { endCall(s.call, "switched"); return; }
     callId = s.call; ev("link", { side: which });
     const tools = which === "boss" ? bossTools : Object.fromEntries(TOOLS.map((n) => [n, async (args) => { try { return (await post("/calls/" + callId + "/tool", { name: n, args })).result; } catch (x) { return "That did not work: " + x.message; } }]));
     const cv = await Conversation.startSession({
@@ -388,10 +388,12 @@ async function start(which) {
       onDisconnect: () => { if (cur !== mine) return; cur = null; conv = null; live = false; finish(); if (which === "boss") { $("bstatus").textContent = "Call ended"; $("bhang").hidden = true; $("bcall").hidden = false; } },
       onError: (m) => say("Error: " + m),
     });
-    if (cur !== mine) { cv.endSession().catch(() => {}); return; }
+    if (cur !== mine) { cv.endSession().catch(() => {}); if (callId === s.call) callId = null; endCall(s.call, "switched"); return; }
     conv = cv;
-  } catch (x) { live = false; say(/Permission|NotAllowed/i.test(x.name + x.message) ? "Allow the microphone to talk to " + D.who + "." : x.message); if (which === "patient") $("call").disabled = false; else { $("bhang").hidden = true; $("bcall").hidden = false; } }
+  } catch (x) { live = false; if (cur === mine && callId) { endCall(callId, ("failed: " + ((x && x.message) || "no connection")).slice(0, 40)); callId = null; } say(/Permission|NotAllowed/i.test(x.name + x.message) ? "Allow the microphone to talk to " + D.who + "." : x.message); if (which === "patient") $("call").disabled = false; else { $("bhang").hidden = true; $("bcall").hidden = false; } }
 }
+// a call the server opened is always closed, also when the line never came up or the side switched first
+function endCall(id, reason) { if (id) navigator.sendBeacon(base + "/calls/" + id + "/end", JSON.stringify({ reason, transcript: [] })); }
 function finish() {
   meters(false);
   if (callId) { navigator.sendBeacon(base + "/calls/" + callId + "/end", JSON.stringify({ reason: switching ? "switched" : "hangup", transcript: lines })); if (side === "patient" && lines.length) patientCall = lines.slice(); }
@@ -411,6 +413,6 @@ render("inbox");
 // a typed line on the live call, as if said (the proof script's caller, and anyone without a microphone voice)
 window.__demo.say = (t) => { if (!conv || !live) return false; try { conv.sendUserMessage(t); } catch { return false; } lines.push({ who: "caller", text: t }); caption("You", t); if (side === "patient" && SWITCH_WORDS.test(t)) toBoss(); return true; };
 import(${JSON.stringify(lib.client)}).then((m) => { Conversation = m.Conversation; $("call").disabled = false; say("Ready. Tap the green button to call " + D.who + "."); }).catch(() => say("The call could not load. Reload the page."));
-addEventListener("pagehide", () => { if (conv) { conv.endSession().catch(() => {}); finish(); } });
+addEventListener("pagehide", () => { if (conv) { conv.endSession().catch(() => {}); finish(); } else if (callId) { endCall(callId, "left"); callId = null; } });
 </script></body></html>`;
 }

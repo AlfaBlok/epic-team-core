@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { blueprintRel, parseBlueprint, readBlueprint } from "../src/blueprint.js";
+import { blueprintDiagram, blueprintRel, parseBlueprint, readBlueprint } from "../src/blueprint.js";
 
 // an EpicTeam objective's Blueprint chapter (his 28 Nov 12:47Z words, ^e-497258).
 describe("Blueprint chapter", () => {
@@ -39,5 +39,19 @@ describe("Blueprint chapter", () => {
     // any other target is not followed
     fs.writeFileSync(path.join(dir, blueprintRel("one-engine")), "# B\n\nSee: ../secret.md\n");
     expect(readBlueprint(dir, "one-engine")?.engine?.own).toBeUndefined();
+  });
+  // his vn_85fc3d71 (3 Dec): the blueprint told in diagrams, each served from docs/blueprint/diagrams
+  it("serves a blueprint diagram by its plain name only", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bp-"));
+    fs.mkdirSync(path.join(dir, "docs/blueprint/diagrams"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "docs/blueprint/diagrams/kernel.svg"), "<svg/>");
+    expect(blueprintDiagram(dir, "kernel.svg")?.body.toString()).toBe("<svg/>");
+    expect(blueprintDiagram(dir, "kernel.svg")?.type).toBe("image/svg+xml");
+    fs.writeFileSync(path.join(dir, "docs/blueprint/diagrams/deck-wheel.webp"), "RIFF");
+    expect(blueprintDiagram(dir, "deck-wheel.webp")?.type).toBe("image/webp");
+    expect(blueprintDiagram(dir, "x.png")).toBeUndefined();
+    expect(blueprintDiagram(dir, "missing.svg")).toBeUndefined();
+    expect(blueprintDiagram(dir, "../README.md")).toBeUndefined();
+    expect(blueprintDiagram(undefined, "kernel.svg")).toBeUndefined();
   });
 });

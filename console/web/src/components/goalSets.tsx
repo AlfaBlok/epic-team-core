@@ -1351,7 +1351,7 @@ export function TabStrip({ tabs, tab, counts, pills, links, keep, label = `${SET
           key={t.id}
           to={tabTo(t.id, keep)}
           replace
-          className={cn("-mb-px flex min-h-11 shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 px-3 text-sm sm:min-h-10 sm:px-1", tab === t.id ? "border-foreground font-medium text-foreground" : "border-transparent text-muted-foreground hover:text-foreground")}
+          className={cn("-mb-px flex min-h-11 min-w-10 shrink-0 justify-center items-center gap-1.5 whitespace-nowrap border-b-2 px-3 text-sm sm:min-h-10 sm:px-1", tab === t.id ? "border-foreground font-medium text-foreground" : "border-transparent text-muted-foreground hover:text-foreground")}
           aria-current={tab === t.id ? "page" : undefined}
           data-testid={`set-tab-${t.id}`}
         >
@@ -1362,7 +1362,7 @@ export function TabStrip({ tabs, tab, counts, pills, links, keep, label = `${SET
         </Link>
       ))}
       {Object.entries(links ?? {}).map(([id, l]) => (
-        <Link key={id} to={l.to} className="-mb-px flex min-h-11 shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 border-transparent px-3 text-sm text-muted-foreground hover:text-foreground sm:min-h-10 sm:px-1" data-testid={`set-tab-${id}`}>
+        <Link key={id} to={l.to} className="-mb-px flex min-h-11 min-w-10 shrink-0 justify-center items-center gap-1.5 whitespace-nowrap border-b-2 border-transparent px-3 text-sm text-muted-foreground hover:text-foreground sm:min-h-10 sm:px-1" data-testid={`set-tab-${id}`}>
           {l.label}
           {l.count ? <TabCount n={l.count} /> : null}
         </Link>
