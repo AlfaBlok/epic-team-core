@@ -5,6 +5,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { gitOut, type GitOut } from "../src/freshness.js";
 import { buildPursuits, createPursuits, doneMeansOf, parsePursuits, worst, type BoardView } from "../src/pursuits.js";
+import { seedObjectives } from "./helpers/objectivesSeed.js";
 
 /** The owner's pursuits: a scorecard read from real checks, totems one click away, moving or stalled from git. */
 
@@ -184,7 +185,7 @@ describe("pursuits: from a real checkout", () => {
     const file = JSON.parse(FILE);
     file.pursuits[0].watch = [{ repo: "home_repo", paths: ["docs/plan.md"] }];
     file.pursuits[0].lines[3].repo = "home_repo";
-    fs.writeFileSync(path.join(home, "docs/pursuits.json"), JSON.stringify(file));
+    seedObjectives(home, file);
     fs.writeFileSync(path.join(home, "docs/plan.md"), PLAN);
     git("add", ".");
     git("commit", "-qm", "E900-S1: plan written");
@@ -211,7 +212,7 @@ describe("pursuits: a social kit inside the console", () => {
     const file = JSON.parse(FILE);
     file.pursuits[0].kit = { dir: "docs/brand/social-kit/live", files: "http://files.example/live/assets/" };
     file.pursuits.push({ id: "bad", name: "Bad", greenWhen: "Never.", kit: { dir: "../outside" } });
-    fs.writeFileSync(path.join(home, "docs/pursuits.json"), JSON.stringify(file));
+    seedObjectives(home, file);
     fs.writeFileSync(path.join(kitDir, "kit.json"), JSON.stringify({ id: "live", name: "Live", tagline: "Agents that post for you." }));
     fs.writeFileSync(path.join(kitDir, "previews/banner-x.webp"), "WEBP");
     fs.writeFileSync(path.join(home, "docs/brand/social-kit/fonts/funnel-sans.woff2"), "WOFF");
@@ -244,7 +245,7 @@ describe("pursuits: a kit preview missing on disk is read from git", () => {
     git("init", "-q");
     const file = JSON.parse(FILE);
     file.pursuits[0].kit = { dir: "docs/kits/live" };
-    fs.writeFileSync(path.join(home, "docs/pursuits.json"), JSON.stringify(file));
+    seedObjectives(home, file);
     fs.writeFileSync(path.join(kitDir, "kit.json"), JSON.stringify({ id: "live", name: "Live" }));
     fs.writeFileSync(path.join(kitDir, "previews/banner-x.webp"), "WEBP-IN-GIT");
     git("add", ".");

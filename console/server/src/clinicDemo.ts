@@ -18,6 +18,9 @@ import { brandFoot, brandHead, brandNav } from "./clinicBrand.js";
 import { oursPage } from "./clinicOurs.js";
 import { freeCalendars, googleCalendar, type CalendarLiveStore } from "./clinicCalendar.js";
 import { demoKey, twoSidedPage, validDemoKey, type ClinicBoss } from "./clinicBoss.js";
+import { LEARN_TOOL, LearnError, createLearn, learnTool, learningWriter } from "./clinicLearn.js";
+import type { FileWrite } from "./clinicFollowUp.js";
+import { readLearnings, voiceAgentSlug } from "./learnings.js";
 import { briefingLines, callerRecord, chaptersData, chaptersPage, clinicTabs, clinicWeek, customersPrompt, ensureCustomerTables, findCustomerTool, knowCaller, remembers, trainingPrompt } from "./clinicChapters.js";
 import { INVITE_CALLS_PER_DAY, fromInternet, gated, invitePage, type Invites } from "./clinicInvites.js";
 import {
@@ -78,6 +81,8 @@ export interface Clinic {
   city: string;
   address?: string;
   madeUp?: boolean;
+  /** one of our own test clinics (a real-looking config, not made up): its checkout always stays on Stripe test. */
+  payTest?: boolean;
   receptionist?: string;
   /** weekday (lunes … domingo) → open ranges "HH:MM-HH:MM". */
   hours: Record<string, string[]>;
@@ -180,6 +185,7 @@ export const clinicIn = z.object({
   city: z.string().min(2).max(80),
   address: z.string().max(200).optional(),
   madeUp: z.boolean().optional(),
+  payTest: z.boolean().optional(),
   receptionist: z.string().max(40).optional(),
   hours: z.record(z.array(range).max(4)),
   services: z.array(z.object({ name: z.string().min(2).max(120), price: z.string().min(1).max(80), minutes: z.number().int().min(10).max(240).optional() })).min(1).max(40),
@@ -794,6 +800,7 @@ const CLINIC_TOOLS_EN = (c: Clinic) => [
     description: "Puts something you cannot sort out on the call on the practice's task list. Returns the promise sentence you must say.",
     parameters: { properties: { need: { type: "string", description: "what the person needs, in one sentence" }, who: { type: "string", description: "patient, clinic or other" }, contact: { type: "string", description: "optional: their phone or email if they give it" } }, required: ["need"] },
   },
+  learnTool(c),
   {
     name: "free_slots",
     description: "The practice's free times on a day. Pass the day as the person says it (today, tomorrow, Tuesday, 3 December) or a date YYYY-MM-DD.",
@@ -845,6 +852,7 @@ const CLINIC_TOOLS_ES = (c: Clinic) => [
       required: ["need"],
     },
   },
+  learnTool(c),
   {
     name: "free_slots",
     description: "Las horas libres de la clínica en un día. Pásale el día tal como lo dice la persona (hoy, mañana, el martes, 3 de diciembre) o una fecha AAAA-MM-DD.",
@@ -921,6 +929,8 @@ export interface ClinicDeps {
   leads?: Leads;
   /** writes the clinic's config file in the repo (commit + push); the set-up call writes its objectives with it. */
   writeClinic?: (slug: string, make: (cur: string | undefined) => string, msg: string) => Promise<{ state: string; detail?: string }>;
+  /** the repo writer her Learnings chapter is written with on an approval (commit + push); unset: the file only. */
+  writeRepo?: FileWrite;
   /** how long confirm_objectives waits for the write before it answers (tests shorten it). */
   writeWaitMs?: number;
   /** the home repo checkout, where Epic Clinic's product file names its chapters (docs/totems/epic-clinic.json). */
@@ -1015,6 +1025,8 @@ export function createClinicDemo(d: ClinicDeps) {
   ensureCustomerTables(db);
   ensureClinicPlans(db);
   const now = d.now ?? Date.now;
+  // a receptionist proposes a learning on a call; only the practice's approval writes it to her Learnings (clinicLearn.ts)
+  const learn = createLearn({ db, now, write: learningWriter(d.writeRepo) });
   const doors = new Map<string, ElevenCalls>();
   const setting = (k: string) => (db.prepare("SELECT value FROM voice_settings WHERE key = ?").get(k) as { value: string } | undefined)?.value;
   const setSetting = (k: string, v: string) => void db.prepare("INSERT INTO voice_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(k, v);
@@ -1253,8 +1265,17 @@ export function createClinicDemo(d: ClinicDeps) {
     /** Epic Clinic's chapters of one clinic: Agent, Customers, Calls, Training and the Monday briefing (clinicChapters.ts). */
     chapters(slug: string) {
       const c = clinic(slug);
-      return chaptersPage(c, chaptersData(db, c, now(), clinicTabs(d.home?.()), c.voiceAccent ? (setting(`eleven_voice_accent_${c.voiceAccent}`) ?? "looking") : c.voiceId ?? "default", d.followUp?.tickets));
+      const data = chaptersData(db, c, now(), clinicTabs(d.home?.()), c.voiceAccent ? (setting(`eleven_voice_accent_${c.voiceAccent}`) ?? "looking") : c.voiceId ?? "default", d.followUp?.tickets);
+      return chaptersPage(c, { ...data, proposals: learn.pending(c.slug), learned: [...readLearnings(voiceAgentSlug(c.slug, "reception")).lines].reverse() });
     },
+    /** her proposals (pending first) and her approved Learnings, for the checks and the proof. */
+    learnings(slug: string) {
+      const c = clinic(slug);
+      const agent = voiceAgentSlug(c.slug, "reception");
+      return { slug, agent, pending: learn.pending(slug), proposals: learn.list(slug), learned: readLearnings(agent) };
+    },
+    /** the practice's decision on one proposal: approve (with its text as edited), edit, or reject (clinicLearn.ts). */
+    decideLearning: (id: string, b: { action: string; text?: string; by?: string; slug?: string }) => learn.decide(id, b, d.clinics().get(learn.get(id)?.slug ?? "")),
     /** the Monday briefing of one clinic: its last seven days, as lines and a caption (the home repo's briefing script sends it). */
     briefing(slug: string) {
       const c = clinic(slug);
@@ -1387,6 +1408,7 @@ export function createClinicDemo(d: ClinicDeps) {
         const con = withWhom ? L(` con ${withWhom}`, ` with ${withWhom}`) : "";
         return { result: L(`Reservado: ${s("service") || "cita"} para ${s("name")}${con}, el ${sayDate(date)} a las ${hm}. Confírmalo en una frase.`, `Booked: ${s("service") || "appointment"} for ${s("name")}${con}, ${sayDate(date, true)} at ${hm}. Confirm it in one sentence.`) };
       }
+      if (name === LEARN_TOOL && !c.ours) return { result: learn.propose(c, id, args) };
       if (name === "file_ticket") {
         if (!d.followUp) return { result: L("No puedo apuntar pendientes ahora. Di que llamen a la clínica en horario de recepción.", "I cannot note tasks right now. Ask them to ring the practice during opening hours.") };
         const t = d.followUp.file(c, id, { need: s("need"), who: s("who"), contact: s("contact") });
@@ -1680,6 +1702,26 @@ export function mountClinicDemo(api: Hono, demo: ClinicDemo, o: { invites?: Invi
     c.header("referrer-policy", "no-referrer");
     return c.html(demo.chapters(c.req.param("slug") ?? ""));
   });
+  // her proposals and Learnings (JSON), and the practice's decision on one proposal. The chapters page's
+  // forms post here relative to it (learnings/<id>), so the same page decides on the owner's view and, through the
+  // workspace route (clinicWorkspace.ts), inside the clinic's own workspace.
+  api.get("/clinic-demo/learnings/:slug", (c) => c.json(demo.learnings(c.req.param("slug") ?? "")));
+  api.post("/clinic-demo/chapters/learnings/:id", async (c) => {
+    const form = !/json/.test(c.req.header("content-type") ?? "");
+    const b = (form ? await c.req.parseBody().catch(() => ({})) : await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    try {
+      const p = await demo.decideLearning(c.req.param("id") ?? "", {
+        action: String(b.action ?? ""),
+        ...(typeof b.text === "string" ? { text: b.text } : {}),
+        ...(typeof b.by === "string" ? { by: b.by } : {}),
+        ...(typeof b.slug === "string" && b.slug ? { slug: b.slug } : {}),
+      });
+      return form ? c.redirect(`/api/clinic-demo/chapters/${encodeURIComponent(p.slug)}#inbox`, 303) : c.json(p);
+    } catch (e) {
+      if (e instanceof LearnError) return c.json({ error: { code: e.code, message: e.message } }, e.status);
+      throw e;
+    }
+  });
   api.get("/clinic-demo/caps", (c) => c.json({ month: new Date().toISOString().slice(0, 7), callMaxMinutes: CLINIC_CALL_MAX_S / 60, defaultCapMinutes: CLINIC_MONTH_MINUTES, clinics: demo.caps() }));
   api.get("/clinic-demo/briefing/:slug", (c) => c.json(demo.briefing(c.req.param("slug") ?? "")));
   // the owner's (signed in): each clinic's private set-up link and the objectives its file holds.
@@ -1808,7 +1850,7 @@ ${s.priceWhatsappOnly ? `<tr><td>Solo WhatsApp</td><td>${esc(s.priceWhatsappOnly
     : ""
 }
 </main>
-${callScript(c.slug, "/calls", [...findCustomerTool(c).map((t) => t.name), "free_slots", "book_appointment", "book_follow_up", "file_ticket", "qualify_lead"], ca ? caller : "Recepción", o.letter?.code ?? "", ca ? { ui: CALL_UI_CA } : {})}</body></html>`;
+${callScript(c.slug, "/calls", [...findCustomerTool(c).map((t) => t.name), "free_slots", "book_appointment", "book_follow_up", "file_ticket", LEARN_TOOL, "qualify_lead"], ca ? caller : "Recepción", o.letter?.code ?? "", ca ? { ui: CALL_UI_CA } : {})}</body></html>`;
 }
 
 export const PAGE_CSS = `@font-face{font-family:"Inter";font-weight:400;font-display:swap;src:url(/fonts/inter-400.woff2) format("woff2")}
@@ -1952,7 +1994,7 @@ ${euro ? `<div class="figure"><p class="amount">€${esc(euro)}</p><p class="per
 </div></section>
 </main>
 ${brandFoot({ company: s?.company, contact: s?.contact, legal: s?.legal, note: `${c.madeUp ? "Demo practice: patients, appointments and prices are made up. " : ""}You need a microphone. We keep the text of the call, never the audio. ${who} never rings anyone: it only answers.` })}
-${callScript(c.slug, "/calls", [...findCustomerTool(c).map((t) => t.name), "free_slots", "book_appointment", "book_follow_up", "file_ticket", "qualify_lead"], who, "", { ui: CALL_UI_EN })}</body></html>`;
+${callScript(c.slug, "/calls", [...findCustomerTool(c).map((t) => t.name), "free_slots", "book_appointment", "book_follow_up", "file_ticket", LEARN_TOOL, "qualify_lead"], who, "", { ui: CALL_UI_EN })}</body></html>`;
 }
 
 const dayMonth = (iso: string) => {
@@ -2192,7 +2234,7 @@ ${euro ? `<div class="figure"><p class="amount">€${esc(euro)}</p><p class="per
 }
 </main>
 ${brandFoot({ company: s?.company, contact: s?.contact, legal: s?.legal, note: `You need a microphone. ${who} is an AI assistant and says so. Calls are never recorded: no audio is kept, only the text of the call. ${who} never rings anyone: she only answers. Her diary is not linked to yours yet, so a booking on this trial is a try only.` })}
-${callScript(c.slug, "/calls", [...findCustomerTool(c).map((t) => t.name), "free_slots", "book_appointment", "book_follow_up", "file_ticket", "qualify_lead", ...(rep ? ["note_for_team"] : [])], who, "", { ui: CALL_UI_EN, trial: t.on, rep })}
+${callScript(c.slug, "/calls", [...findCustomerTool(c).map((t) => t.name), "free_slots", "book_appointment", "book_follow_up", "file_ticket", LEARN_TOOL, "qualify_lead", ...(rep ? ["note_for_team"] : [])], who, "", { ui: CALL_UI_EN, trial: t.on, rep })}
 <script>
 (() => {
   const big = document.getElementById("callnow"), call = document.getElementById("call"), frame = document.querySelector("[data-testid=call-frame]");

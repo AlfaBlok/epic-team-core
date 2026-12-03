@@ -89,7 +89,7 @@ describe("the console's checkouts follow main by themselves", () => {
     expect(at(clone)).toBe(head);
   });
 
-  it("an agent's uncommitted edit that merges cleanly is stashed, the pull goes through, the edit is back", async () => {
+  it("an agent's uncommitted edit in a file main did not change stays in place, the pull goes through, nothing stashed", async () => {
     write(clone, "spine.md", "1\n2\n3\n4\n5\n6\n7\nwip\n"); // another agent's write in progress
     const r = await puller().pull(clone);
     expect(r).toEqual({ ok: true });
@@ -103,10 +103,66 @@ describe("the console's checkouts follow main by themselves", () => {
     const head = at(clone);
     const r = await puller().pull(clone);
     expect(r.ok).toBe(false);
-    expect(!r.ok && r.reason).toMatch(/clash with origin\/main \(kept, nothing reset\); left by: README.md, last written by “one”/);
+    expect(!r.ok && r.reason).toMatch(/clash with origin\/main \(kept, nothing reset, nothing stashed, the pull skips this pass\); left by: README.md, last written by “one”/);
     expect(read(clone, "README.md")).toBe("mine\nb\nc\nd\ne\n");
     expect(at(clone)).toBe(head);
     expect(git(clone, "stash", "list")).toBe("");
+  });
+
+  /** a worker session writing in the shared checkout while the self-heal runs: it saves its file again right before the move. */
+  const racing = (file: string, body: string) => {
+    const real = gitRunner();
+    const calls: string[][] = [];
+    let saved = false;
+    const run = async (args: string[]) => {
+      calls.push(args);
+      const move = args.includes("-B") || (args[0] === "merge" && args.includes("--ff-only")) || (args[0] === "rebase" && !args.includes("--abort"));
+      if (move && !saved) {
+        saved = true;
+        write(clone, file, body);
+      }
+      return real(clone, args);
+    };
+    return { run, calls };
+  };
+
+  it("a dirty shared checkout whose edits clash with main: skipped and named, every file in place, no stash", async () => {
+    write(clone, "README.md", "a\nb\nworker\nd\ne\n"); // a worker's page, mid-run; main changed lines 1 and 5 of it
+    const head = at(clone);
+    const w = racing("README.md", "a\nb\nworker v2\nd\ne\n");
+    const r = await recoverPull(w.run, { retryMs: 5 });
+    expect(r.ok).toBe(false);
+    expect(!r.ok && r.reason).toMatch(/local edits in README.md clash with origin\/main \(kept, nothing reset, nothing stashed, the pull skips this pass\)/);
+    expect(read(clone, "README.md")).toMatch(/^a\nb\nworker/);
+    expect(at(clone)).toBe(head);
+    expect(git(clone, "stash", "list")).toBe("");
+    expect(w.calls.some((a) => a[0] === "stash")).toBe(false);
+  });
+
+  it("a local unpushed console commit and a worker's edit: the commit lands on main, the edit stays, no stash", async () => {
+    write(clone, "spine.md", "1\n2\n3\n4\n5\n6\n7\nconsole\n");
+    git(clone, "commit", "-qam", `press\n\n${CONSOLE_TRAILER}`);
+    write(clone, "spine.md", "worker\n2\n3\n4\n5\n6\n7\nconsole\n"); // a worker's edit, uncommitted
+    const w = racing("spine.md", "worker v2\n2\n3\n4\n5\n6\n7\nconsole\n");
+    const r = await recoverPull(w.run, { retryMs: 5 });
+    expect(r).toMatchObject({ ok: true });
+    expect(r.ok && r.did).toMatch(/rebased 1 console commit\(s\) onto origin\/main; left 1 file\(s\) with local edits in place/);
+    expect(git(clone, "rev-list", "--left-right", "--count", "HEAD...origin/main")).toBe("1\t0");
+    expect(git(clone, "show", "HEAD:spine.md")).toBe("1\n2\n3\n4\n5\n6\n7\nconsole");
+    expect(git(clone, "log", "-1", "--format=%B")).toContain(CONSOLE_TRAILER);
+    expect(read(clone, "spine.md")).toBe("worker v2\n2\n3\n4\n5\n6\n7\nconsole\n");
+    expect(read(clone, "README.md")).toBe("A\nb\nc\nd\nE\n");
+    expect(git(clone, "stash", "list")).toBe("");
+    expect(w.calls.some((a) => a[0] === "stash" || a.includes("--autostash"))).toBe(false);
+  });
+
+  it("an edit already holding main's bytes is let go and main lands", async () => {
+    write(clone, "README.md", "A\nb\nc\nd\nE\n"); // a script wrote what main then committed
+    const r = await recoverPull((args) => gitRunner()(clone, args), { retryMs: 5 });
+    expect(r).toMatchObject({ ok: true });
+    expect(r.ok && r.did).toMatch(/let go of README.md \(main's exact bytes\)/);
+    expect(at(clone)).toBe(originMain());
+    expect(read(clone, "README.md")).toBe("A\nb\nc\nd\nE\n");
   });
 
   it("the reason names the script that left the file (its Written-by trailer)", async () => {

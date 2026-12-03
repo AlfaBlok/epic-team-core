@@ -3,8 +3,8 @@ import path from "node:path";
 import { SCORECARD_DIR } from "./scorecards.js";
 
 /**
- * Each objective's one where-we-are (part of the kernel the owner said yes to): a file beside its key results,
- * docs/scorecards/<objective id>.md, read first and rewritten last by every worker and wake on the objective
+ * Each objective's one where-we-are (part of the kernel the owner said yes to): its chapter page,
+ * docs/scorecards/<objective id>.md (its key results live in docs/key-results.json), read first and rewritten last by every worker and wake on the objective
  * (the home repo's scripts/where_we_are.py writes it). Three parts: the answer now, the open questions, what changed.
  * The objective's Context tab opens with it.
  */

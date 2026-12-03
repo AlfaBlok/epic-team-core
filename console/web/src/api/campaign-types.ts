@@ -28,6 +28,8 @@ export interface CampaignCard {
   waiting?: { asks: { code: string | null; question: string }[]; held: number; line: string };
   /** per channel the account, its sign-in, cadence, what we post and the summed counts of its posts with the trend. */
   channels?: CampaignChannel[];
+  /** the Channels chapter: every channel, on or off, its account, status and measure (server social/channelsChapter.ts). */
+  channelsChapter?: ChannelsChapter;
   /** the product it is for (the one product list, or its spine's `Product:` line); its words are read there, never copied. */
   product?: { id: string; name: string };
 }
@@ -51,6 +53,24 @@ export interface CampaignChannel {
   readAt: string | null;
   trend: (ChannelTotals & { since: string }) | null;
   history: (ChannelTotals & { date: string; posts: number })[];
+}
+export interface ChannelRow {
+  key: string;
+  name: string;
+  on: boolean;
+  why: string;
+  account: string | null;
+  state: "green" | "amber" | "red" | "off";
+  status: string;
+  measure: string;
+  posts: number;
+}
+export interface ChannelsChapter {
+  file: string;
+  born: boolean;
+  on: number;
+  green: number;
+  rows: ChannelRow[];
 }
 /** a campaign's one goal (`Goal sentence:`) and its number (`Metric:` line); the EpicTeam home reads the same. */
 export interface CampaignGoal {
@@ -253,4 +273,28 @@ export interface CampaignOnboarding {
   questions: OnboardingQuestion[];
   next: OnboardingQuestion | null;
   answered: number;
+}
+
+/** an objective typed on the social product's New objective screen, made by the one writer (objective_change.py add_objective). */
+export interface ScreenObjectiveInput {
+  /** `Product: short goal`; without a product the screen's product is put first. */
+  name: string;
+  /** its key results, each one sentence (one at least). */
+  keyResults: string[];
+  greenWhen?: string;
+  product?: string;
+}
+/** the writer's read-back: one sentence, nothing written yet. */
+export interface ScreenObjectivePreview {
+  ok: true;
+  readBack: string;
+  objective: string;
+  objectiveName: string;
+}
+export interface ScreenObjectiveResult {
+  ok: true;
+  id: string;
+  objective: string;
+  objectiveName: string;
+  commit: string;
 }

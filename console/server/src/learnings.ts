@@ -38,10 +38,28 @@ export const personaAgent = (name: string, world?: string, home?: string) =>
 /** a voice agent made by the console for a clinic: `<slug>-receptionist`, else `<slug>-<role>` (the record's name). */
 export const voiceAgentSlug = (clinic: string, role: string) => `${clinic}-${role === "reception" ? "receptionist" : role}`;
 
+/** the check under a learning (scripts/learnings.py writes it, its verify records the state on a flip). */
+export interface LearningCheck {
+  kind: "test" | "number" | "rule" | "bad";
+  cmd: string;
+  /** `<= 0`, for a number */
+  expect?: string;
+  state: "passing" | "failing" | "not run";
+  since?: string;
+}
+/** what happened before the learning, or after it: a date, one plain line, a link. */
+export interface LearningSeen {
+  at: string;
+  what: string;
+  link?: string;
+}
 export interface Learning {
   at: string;
   text: string;
   from: string;
+  check?: LearningCheck;
+  before?: LearningSeen;
+  after?: LearningSeen;
 }
 export interface AgentLearnings {
   agent: string;
@@ -65,12 +83,39 @@ export function learningsDir(): string | undefined {
 }
 
 const LINE = /^- (\d{4}-\d{2}-\d{2}(?:T[\d:]+Z)?)\s*·\s*(.+?)(?:\s*·\s*from\s+(.+))?\s*$/;
+// the proof under a line (scripts/learnings.py SUB, CHECK, SEEN: the same shapes)
+const SUB = /^\s+- (check|before|after):\s*(.+?)\s*$/;
+const CHECK = /^(test|number|rule) · `([^`]+)`(?: · expect (==|<=|>=|<|>) (-?\d+(?:\.\d+)?))?(?: · (passing|failing) since (\S+))?$/;
+const SEEN = /^(\d{4}-\d{2}-\d{2}(?:T[\d:]+Z)?) · (.+?)(?: · (\S+))?$/;
+
+export function parseCheck(t: string): LearningCheck {
+  const m = CHECK.exec(t);
+  if (!m) return { kind: "bad", cmd: t, state: "failing" };
+  return { kind: m[1] as LearningCheck["kind"], cmd: m[2], ...(m[3] ? { expect: `${m[3]} ${m[4]}` } : {}), state: (m[5] as LearningCheck["state"]) ?? "not run", ...(m[6] ? { since: m[6] } : {}) };
+}
+
+export function parseSeen(t: string): LearningSeen {
+  const m = SEEN.exec(t);
+  return m ? { at: m[1], what: m[2].trim(), ...(m[3] ? { link: m[3] } : {}) } : { at: "", what: t };
+}
+
+/** proven: a passing check, and a before and an after (the same rule as learnings.py proven). */
+export const isProven = (l: Learning) => l.check?.state === "passing" && !!l.before && !!l.after;
 
 export function parseLearnings(text: string): Learning[] {
   const out: Learning[] = [];
   for (const l of text.replace(/\r\n/g, "\n").split("\n")) {
     const m = LINE.exec(l);
-    if (m) out.push({ at: m[1], text: m[2].trim(), from: (m[3] ?? "").trim() });
+    if (m) {
+      out.push({ at: m[1], text: m[2].trim(), from: (m[3] ?? "").trim() });
+      continue;
+    }
+    const s = SUB.exec(l);
+    const last = out[out.length - 1];
+    if (s && last) {
+      if (s[1] === "check") last.check = parseCheck(s[2]);
+      else last[s[1] as "before" | "after"] = parseSeen(s[2]);
+    }
   }
   return out;
 }
@@ -82,6 +127,40 @@ export function readLearnings(agent: string, dir = learningsDir()): AgentLearnin
     return { agent, file, born: true, lines: parseLearnings(fs.readFileSync(path.join(dir, `${agent}.md`), "utf8")) };
   } catch {
     return { agent, file, born: false, lines: [] };
+  }
+}
+
+/** the root spine's Operating Learnings, one more chapter (`root`), read where they live, with the proof
+ * learnings.py writes under each line (scripts/learnings.py ROOT_LINE: the same shape). */
+const ROOT_LINE = /^- (?:\*\*)?(L-\d+) \(([^)]*)\)[^:\n]*:\s*(.*)$/;
+export const ROOT_FILE = "docs/spines/root.md";
+export function parseRootLearnings(text: string): Learning[] {
+  const ls = text.replace(/\r\n/g, "\n").split("\n");
+  const a = ls.findIndex((l) => l.trim() === "## Operating Learnings");
+  if (a < 0) return [];
+  const out: Learning[] = [];
+  for (let i = a + 1; i < ls.length && !ls[i].startsWith("## "); i++) {
+    const m = ROOT_LINE.exec(ls[i]);
+    if (m) {
+      out.push({ at: /\d{4}-\d{2}-\d{2}/.exec(m[2])?.[0] ?? "", text: `${m[1]}: ${m[3].trim()}`, from: "root spine" });
+      continue;
+    }
+    const s = SUB.exec(ls[i]);
+    const last = out[out.length - 1];
+    if (s && last) {
+      if (s[1] === "check") last.check = parseCheck(s[2]);
+      else last[s[1] as "before" | "after"] = parseSeen(s[2]);
+    }
+  }
+  return out;
+}
+export function readRootLearnings(dir = learningsDir()): AgentLearnings | undefined {
+  if (!dir) return undefined;
+  try {
+    const text = fs.readFileSync(path.join(dir, "..", "..", "spines", "root.md"), "utf8");
+    return { agent: "root", file: ROOT_FILE, born: true, lines: parseRootLearnings(text) };
+  } catch {
+    return undefined;
   }
 }
 
@@ -104,6 +183,7 @@ export function birthText(agent: string, name: string, kind: "persona" | "voice"
     `Agent: \`${agent}\` · ${kind} · born ${at.slice(0, 10)}. Read at ${reads}. One line each, newest last:`,
     "`- <date> · <the learning, one plain line> · from <where it came from: a row, a call, his words>`.",
     `Write with \`python3 scripts/learnings.py add ${agent} "<learning>" --from <source>\`.`,
+    "Each line carries its check and its before and after under it (`learnings.py prove`).",
     "",
     "## Learnings",
     "",
@@ -118,7 +198,7 @@ export function learningsSection(l: AgentLearnings, home = homeRepo()): string {
     `- Yours: \`${l.file}\` in ${home}${l.born ? "" : " (none written yet)"}. Follow each line below on this wake; a newer one overrides an older one.`,
     ...(newest.length ? newest.map((x) => `- ${x.at} · ${x.text}${x.from ? ` (from ${x.from})` : ""}`) : ["- None yet."]),
     ...(l.lines.length > newest.length ? [`- (${l.lines.length - newest.length} older in the file.)`] : []),
-    `- When this wake teaches you something that should change how you work next time (his correction, a mistake you will not repeat), add it before you finish: \`python3 ~/github/${home}/scripts/learnings.py add ${l.agent} "<one plain line>" --from <row or run>\`. Name it in your report as \`learned: <line>\`.`,
+    `- When this wake teaches you something that should change how you work next time (his correction, a mistake you will not repeat), add it before you finish, with its check (a test, a measured number or a gate's rule) and what happened before: \`python3 ~/github/${home}/scripts/learnings.py add ${l.agent} "<one plain line>" --from <row or run> --check-kind test|number|rule --check "<command>" [--expect "<= 0"] --before "<date> · what happened · <link>"\`; once you see it work, add the after: \`learnings.py prove ${l.agent} <n> --after "<date> · what happens now · <link>"\`. Name it in your report as \`learned: <line>\`.`,
   ].join("\n");
 }
 
@@ -143,9 +223,21 @@ export function wheelLearnings(wheel: string, onWheel: { agent: string; name: st
     const l = all.find((x) => x.agent === a.agent) ?? readLearnings(a.agent, dir);
     return { ...l, name: a.name, kind: a.kind, onWheel: true, lines: [...l.lines].reverse() };
   });
+  const root = readRootLearnings(dir);
+  const rootRow = root && root.lines.length ? [{ ...root, name: "Root spine: every agent", kind: "persona" as const, onWheel: false, lines: [...root.lines].reverse() }] : [];
   const rest = all.filter((l) => !seen.has(l.agent)).map((l) => ({ ...l, name: l.agent, kind: (/-(receptionist|boss|ours|sales|setup)$/.test(l.agent) ? "voice" : "persona") as "persona" | "voice", onWheel: false, lines: [...l.lines].reverse() }));
-  const agents = [...mine, ...rest];
-  return { wheel, dir: LEARNINGS_DIR, agents, born: agents.filter((a) => a.born).length, lines: agents.reduce((n, a) => n + a.lines.length, 0) };
+  const agents = [...mine, ...rest, ...rootRow];
+  const every = agents.flatMap((a) => a.lines);
+  return {
+    wheel,
+    dir: LEARNINGS_DIR,
+    agents,
+    born: agents.filter((a) => a.born).length,
+    lines: every.length,
+    // how many carry a passing check, and a before and after too (the Kernel's measure reads the same lines)
+    passing: every.filter((l) => l.check?.state === "passing").length,
+    proven: every.filter(isProven).length,
+  };
 }
 
 /** the voice agents whose record (docs/agents/<agent>.json) names this objective. */

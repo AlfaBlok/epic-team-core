@@ -5,6 +5,7 @@ import { CLINIC_CALL_MAX_S, CLINIC_TOOLS, SALES_TOOLS_EN, clinicAgentName, clini
 import { CLINIC_SETUP_MAX_S, SETUP_TOOLS, setupAgentName, setupGreeting, setupPrompt } from "./clinicSetup.js";
 import { oursAgentName, oursGreeting, oursPromptEn } from "./clinicOurs.js";
 import { readLearnings, voiceAgentSlug, voiceLearningLines } from "./learnings.js";
+import { learnPromptLines } from "./clinicLearn.js";
 import { BOSS_CALL_MAX_S, BOSS_TOOLS, bossAgentName, bossGreeting, bossPromptEn } from "./clinicBoss.js";
 
 /**
@@ -150,7 +151,9 @@ export function clinicAgentSpec(c: Clinic, kind: ClinicCallKind = "reception", o
   // its Learnings chapter : what it learned from earlier calls rides in its instructions, so a new line is a
   // changed spec (specHash) and the next call's agent is brought in step with it
   const learned = voiceLearningLines(readLearnings(voiceAgentSlug(c.slug, role)), clinicLang(c));
-  const prompt = [setup ? setupPrompt(c) : sales ? salesPromptEn(c) : ours ? oursPromptEn(c) : clinicPrompt(c), ...learned].join("\n");
+  // a receptionist proposes what she should learn (propose_learning); the practice checks it before it reaches her
+  // Learnings, read just above (clinicLearn.ts)
+  const prompt = [setup ? setupPrompt(c) : sales ? salesPromptEn(c) : ours ? oursPromptEn(c) : clinicPrompt(c), ...(role === "reception" ? learnPromptLines(c) : []), ...learned].join("\n");
   return {
     role,
     workspace,

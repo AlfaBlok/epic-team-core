@@ -4,16 +4,32 @@ import type { DB } from "./db.js";
  * A clinic pays for Epic Voice Clinic (the owner: "que un usuario pueda pagar").
  *
  *   clinic set up (docs/clinics/<slug>.json) ──▶ GET /api/public/clinic/<slug>/activar ── one button ──▶ Stripe Checkout
- *        ▲                                                                                         │ 14 días gratis, luego 150 €/mes
+ *        ▲                                                                                         │ 7 días gratis, luego 0,30 €/minuto
  *        └── its receptionist answers ◀── clinic_plans: trialing / active ◀── the webhook (hosted stripeTeam.ts) ◀──┘
  *
  * The plan is the owner's price sketch on the Epic Clinic deck (its price slide, his yes 29 Nov: "Your yes sets
- * €150"; it was 149, the price Lucía said on the call): 150 euros a month a clinic, after 14 free days. A real
+ * €150"; it was 149, the price Lucía said on the call): 150 euros a month a clinic, after 14 free days; now the
+ * owner's per-minute price below. A real
  * clinic's receptionist answers only while its plan is on (trialing, active or past_due); our made-up demo clinics always
  * answer. The checkout and the webhook are the hosted billing plug's (the same Stripe account as the EpicTeam plan); this file
  * holds only the state they write and the page the clinic opens, so a one-team console shows the page with no button.
  */
-export const CLINIC_PLAN = { name: "Epic Desk", eurPerMonth: 150, trialDays: 14 } as const;
+// The owner's per-minute price (3 Dec): €0.30 a minute of call answered, no
+// monthly fee, the first week free; prepaid packs 400 minutes for €100 and 1,500 for €300. The same numbers as PRICE in
+// scripts/epic_domains/clinics_build.py (the page) and the Stripe prices scripts/epic_desk_stripe.py makes; a test
+// (e108s93EpicDeskLive) reads that file so the two cannot drift. The activation page sells the per-minute plan; the
+// packs are bought once a clinic's minutes reach the meter (the next step).
+export const CLINIC_PLAN = {
+  name: "Epic Desk",
+  eurPerMinute: 0.3,
+  packs: [
+    { eur: 100, minutes: 400 },
+    { eur: 300, minutes: 1500 },
+  ],
+  trialDays: 7,
+} as const;
+const eurEn = (v: number) => `€${v % 1 ? v.toFixed(2) : v.toLocaleString("en-IE")}`;
+const eurEs = (v: number) => `${v % 1 ? v.toFixed(2).replace(".", ",") : v.toLocaleString("es-ES")} €`;
 const ON = new Set(["trialing", "active", "past_due"]);
 
 export interface ClinicPlan {
@@ -89,18 +105,18 @@ const T = (en: boolean, p = CLINIC_PLAN) =>
         title: "Start your receptionist",
         onPunch: (who: string, clinic: string) => `${who} now answers ${clinic}'s calls.`,
         trialTill: (d: string) => ` Free trial until ${d}.`,
-        offPunch: (clinic: string) => `Start ${clinic}'s receptionist: ${p.trialDays} days free, then €${p.eurPerMonth} a month.`,
+        offPunch: (clinic: string) => `Start ${clinic}'s receptionist: the first week free, then ${eurEn(p.eurPerMinute)} a minute of call answered.`,
         steps: (who: string) => ["Set-up call", "Start with a card", `${p.trialDays} days free`, `${who} answers`],
         wait: "Payment received. Starting… this page refreshes by itself.",
         cancelled: "Nothing was charged. You can start whenever you like.",
-        onTrial: (d: string) => `Free trial until ${d}; the first charge of €${p.eurPerMonth} is that day.`,
-        onPlan: `The €${p.eurPerMonth} a month plan is running.`,
+        onTrial: (d: string) => `Free trial until ${d}; after that, each minute of call answered is ${eurEn(p.eurPerMinute)}, billed monthly.`,
+        onPlan: `Running: ${eurEn(p.eurPerMinute)} a minute of call answered, billed monthly.`,
         test: " Test mode: nothing real was charged.",
         on: "Started.",
         pay: `Start: ${p.trialDays} days free`,
-        status: "Nothing is charged today. Cancel any month.",
+        status: "Nothing is charged today. No monthly fee; cancel any time.",
         plan: "The plan",
-        rows: [["WhatsApp, phone and email", `€${p.eurPerMonth} a month`], ["Trial on your own number", `${p.trialDays} days free`], ["Setting up", "no charge"], ["Lock-in", "none"]],
+        rows: [["Each minute of call answered", eurEn(p.eurPerMinute)], ["Monthly fee", "none"], ["Trial on your own number", "the first week free"], ["Lock-in", "none"]],
         foot: "Payment is handled by Stripe. Patients keep ringing the number they know.",
         demo: " Demo clinic: test payments only.",
         opening: "Opening the secure payment…",
@@ -112,18 +128,18 @@ const T = (en: boolean, p = CLINIC_PLAN) =>
         title: "Activar recepcionista",
         onPunch: (who: string, clinic: string) => `${who} ya contesta las llamadas de ${clinic}.`,
         trialTill: (d: string) => ` Prueba gratis hasta el ${d}.`,
-        offPunch: (clinic: string) => `Active la recepcionista de ${clinic}: ${p.trialDays} días gratis, luego ${p.eurPerMonth} € al mes.`,
+        offPunch: (clinic: string) => `Active la recepcionista de ${clinic}: la primera semana gratis, luego ${eurEs(p.eurPerMinute)} el minuto de llamada atendida.`,
         steps: (who: string) => ["Puesta en marcha", "Activar con tarjeta", `${p.trialDays} días gratis`, `${who} contesta`],
         wait: "Pago recibido. Activando… esta página se actualiza sola.",
         cancelled: "No se ha cobrado nada. Puede activarla cuando quiera.",
-        onTrial: (d: string) => `Prueba gratis hasta el ${d}; el primer cobro de ${p.eurPerMonth} € es ese día.`,
-        onPlan: `Plan de ${p.eurPerMonth} € al mes en curso.`,
+        onTrial: (d: string) => `Prueba gratis hasta el ${d}; después, cada minuto de llamada atendida cuesta ${eurEs(p.eurPerMinute)}, facturado cada mes.`,
+        onPlan: `En curso: ${eurEs(p.eurPerMinute)} el minuto de llamada atendida, facturado cada mes.`,
         test: " Modo de prueba: no se ha cobrado nada real.",
         on: "Activada.",
         pay: `Activar: ${p.trialDays} días gratis`,
-        status: "Hoy no se cobra nada. Se cancela cualquier mes.",
+        status: "Hoy no se cobra nada. Sin cuota mensual; se cancela cuando quiera.",
         plan: "El plan",
-        rows: [["WhatsApp, teléfono y email", `${p.eurPerMonth} € al mes`], ["Prueba en su propio número", `${p.trialDays} días gratis`], ["Instalación", "sin coste"], ["Permanencia", "ninguna"]],
+        rows: [["Cada minuto de llamada atendida", eurEs(p.eurPerMinute)], ["Cuota mensual", "ninguna"], ["Prueba en su propio número", "la primera semana gratis"], ["Permanencia", "ninguna"]],
         foot: "El pago lo gestiona Stripe. Los pacientes siguen llamando al número de siempre.",
         demo: " Clínica de demostración: solo pagos de prueba.",
         opening: "Abriendo el pago seguro…",

@@ -12,7 +12,7 @@ import { recoverPull } from "./syncRecover.js";
  * directory, for sibling imports). Stdio MCP servers start once per T3 session, so when the fingerprint differs from the
  * one the home thread started with, the wake goes to a fresh home thread (new session, new MCP processes).
  * A pull still failing after the lock retry and heal goes to `recoverPull` (fetch + merge by name, local
- * commits already on main dropped, clean-merging local edits stashed and put back; never a reset); what it cannot
+ * commits already on main dropped, local edits left in place, a clash skips the pass; never a reset or a stash); what it cannot
  * heal is recorded on the run with its reason and told to the persona.
  */
 export type Host = HostId;

@@ -7,7 +7,7 @@ import { InPlaceLinks } from "@/components/InPlaceLinks";
 import { OurPage } from "@/components/OurPage";
 import { OUR_PAGE_PATH } from "@/lib/inPlaceLinks";
 import { DASHBOARD_PATH, SETTINGS_PATH } from "@/lib/settingsPath";
-import { FEEDBACK_PATH, TEAM_SKILLS_PATH, YOUR_TEAM_PATH, IDEAS_PATH, CAMPAIGNS_PATH, NEW_CAMPAIGN_PATH, BRIEF_PATH, BOOK_PATH, MILESTONE_BOOK_PATH, DECK_INDEX_PATH, EPIC_DECK_PATH, ROCKS_PAGE_PATH, GOAL_GRAPH_PATH, memoryPagePath, GAP_FINDER_PATH, LAUNCH_PATH, PRIORITY_PATH, PAGES_PATH, ONE_OFFS_PATH, OUTCOMES_PATH, VOICE_NOTES_PATH, ON_DEVICE_PATH, X_STATS_PATH, COACH_PATH, BRIEFING_PATH, MARKETING_PATH, STRATEGY_PATH, DIRECTORY_PATH, BRIEFINGS_PATH, MADE_OF_PATH, ENGINE_SHARE_PATH } from "@/lib/routePaths";
+import { FEEDBACK_PATH, TEAM_SKILLS_PATH, YOUR_TEAM_PATH, IDEAS_PATH, CAMPAIGNS_PATH, NEW_CAMPAIGN_PATH, BRIEF_PATH, BOOK_PATH, MILESTONE_BOOK_PATH, DECK_INDEX_PATH, EPIC_DECK_PATH, ROCKS_PAGE_PATH, GOAL_GRAPH_PATH, memoryPagePath, GAP_FINDER_PATH, LAUNCH_PATH, PRIORITY_PATH, PAGES_PATH, ONE_OFFS_PATH, OUTCOMES_PATH, VOICE_NOTES_PATH, ON_DEVICE_PATH, LONG_NOTES_PATH, X_STATS_PATH, COACH_PATH, BRIEFING_PATH, MARKETING_PATH, STRATEGY_PATH, DIRECTORY_PATH, BRIEFINGS_PATH, MADE_OF_PATH, ENGINE_SHARE_PATH } from "@/lib/routePaths";
 import { BookIndexRedirect, BookToDeck } from "@/pages/BookRedirect";
 import { DECK_ALL_PATH } from "@/lib/deck";
 import { ALL_PIPELINE_PATH, PRODUCT_PATH, socialPath } from "@/pages/social/nav";
@@ -106,6 +106,8 @@ const CORE_ROUTES: ScreenRoute[] = [
   { screen: "chat", path: "chat", element: <ChatPage /> },
   // the voice notes kept on this device: waiting to send (Send now), and the last 5 sent, to play back.
   { screen: "chat", path: ON_DEVICE_PATH, element: <OnDevicePage /> },
+  // long notes go through the app; a WhatsApp reply points here.
+  { screen: "chat", path: LONG_NOTES_PATH, element: <OnDevicePage /> },
   // the old call pages (coach, briefing, marketing, strategy) open the Team desk chat, whose one Call is the Team desk
   // manager (two people to call in each app, root L-102); ?call=1 starts it there, as before.
   { screen: "chat", path: COACH_PATH, element: <ToDesk /> },

@@ -57,7 +57,7 @@ describe("Campaigns list", () => {
     const o = within(cards[1]);
     expect(o.getByTestId("next-post").textContent).toBe("Next post: none scheduled");
     expect(o.getByRole("link", { name: "Finish setup" }).getAttribute("href")).toBe("/campaigns/new?repo=other");
-    expect(screen.getByRole("link", { name: /New campaign/ }).getAttribute("href")).toBe("/campaigns/new");
+    expect(screen.getByRole("link", { name: /New campaign/ }).getAttribute("href")).toBe("/campaigns/new?campaign=1");
   });
 
   it("empty world: points to New campaign; the console skin has no Campaigns screen", async () => {
@@ -111,7 +111,7 @@ describe("New campaign wizard", () => {
         ],
       }),
     );
-    at("/campaigns/new");
+    at("/campaigns/new?campaign=1");
     const radio = await screen.findByRole("radio", { name: /acme-social/ });
     const next = screen.getByRole("button", { name: /Next/ }) as HTMLButtonElement;
     expect(next.disabled).toBe(true);
@@ -161,5 +161,34 @@ describe("New campaign wizard", () => {
     fireEvent.click(screen.getByRole("button", { name: "Update objective" }));
     await waitFor(() => expect(screen.getByText(/uncommitted changes in AGENTS.md/)).toBeTruthy());
     expect(screen.queryByTestId("campaign-done")).toBeNull();
+  });
+});
+
+// in his own workspace New objective makes an objective through the one writer; a campaign is added to it after.
+describe("New objective in his own workspace", () => {
+  it("name and key results → the writer's read-back (nothing written) → Create objective → on his list, then Add a campaign", async () => {
+    const repos = vi.spyOn(api, "listCampaignRepos").mockResolvedValue([{ name: "social", remote: "memo-ai/social", hasPack: true, campaign: true }]);
+    const campaign = vi.spyOn(api, "createCampaign");
+    const named = vi.spyOn(api, "createNamedCampaign");
+    const preview = vi.spyOn(api, "previewObjective").mockResolvedValue({ ok: true, readBack: "I'll add the objective SocialApp: Get 5 testers to your list, with 1 key result: 5 testers use it every week. Shall I?", objective: "socialapp-get-5-testers", objectiveName: "SocialApp: Get 5 testers" });
+    const create = vi.spyOn(api, "createObjective").mockResolvedValue({ ok: true, id: "oc_1", objective: "socialapp-get-5-testers", objectiveName: "SocialApp: Get 5 testers", commit: "abc" });
+    at("/campaigns/new");
+    expect(await screen.findByRole("heading", { name: "New objective" })).toBeTruthy();
+    await waitFor(() => expect(repos).toHaveBeenCalled());
+    fireEvent.change(await screen.findByLabelText("Name"), { target: { value: "Get 5 testers" } });
+    fireEvent.change(screen.getByLabelText(/Key results/), { target: { value: "5 testers use it every week\n\n" } });
+    fireEvent.click(screen.getByRole("button", { name: /Preview/ }));
+    expect((await screen.findByTestId("objective-read-back")).textContent).toMatch(/^I'll add the objective SocialApp: Get 5 testers/);
+    expect(preview).toHaveBeenCalledWith({ name: "Get 5 testers", keyResults: ["5 testers use it every week"], product: "SocialApp" });
+    expect(create).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Create objective" }));
+    const done = await screen.findByTestId("objective-done");
+    expect(create).toHaveBeenCalledWith({ name: "Get 5 testers", keyResults: ["5 testers use it every week"], product: "SocialApp" });
+    expect(done.textContent).toMatch(/Added: SocialApp: Get 5 testers/);
+    // no campaign stands in for the objective: it is added to it after, as a campaign
+    expect(campaign).not.toHaveBeenCalled();
+    expect(named).not.toHaveBeenCalled();
+    expect(screen.getByTestId("add-campaign-to-objective").getAttribute("href")).toBe("/campaigns/new?campaign=1");
+    expect(within(done).getByRole("link", { name: /Open objective/ }).getAttribute("href")).toMatch(/socialapp-get-5-testers$/);
   });
 });

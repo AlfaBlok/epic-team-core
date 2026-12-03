@@ -53,7 +53,7 @@ export interface RepoPullerOptions {
   healLock?: LockHealer | false;
   /**
    * a pull still refused after the retry and the lock heal goes to `recoverPull` (fetch + merge by name,
-   * local commits already on main dropped, the console's own rebased, clean-merging local edits stashed and put back;
+   * local commits already on main dropped, the console's own rebased, local edits left in place, a clash skips the pass, never stashed;
    * never a reset). Default: on with gitRunner() (or no `git`), off with any other runner; false = off.
    */
   recover?: GitOutRunner | false;

@@ -1,7 +1,5 @@
-import fs from "node:fs";
-import path from "node:path";
-import { PURSUITS_FILE, parsePursuits } from "./pursuits.js";
-import { SCORECARD_DIR } from "./scorecards.js";
+import { parsePursuits } from "./pursuits.js";
+import { KEY_RESULTS_FILE, keyResultsOf, objectiveCardText, readObjectivesText } from "./objectivesStore.js";
 
 /**
  * An objective's Plan tab: the plan of its wheel, for each key result HOW we get it to green. The owner (vn_9c02d869,
@@ -11,17 +9,17 @@ import { SCORECARD_DIR } from "./scorecards.js";
  * approach, the steps in order (what each changes, who, by when), what proves it green and what we do if it stalls.
  *
  * One source, the key result itself (the owner: "each key result needs to have ... a sub-plan ...
- * train line stations"): each entry of `keyResults` in docs/scorecards/<id>.json holds its own
+ * train line stations"): each key result of the objective in docs/key-results.json holds its own
  *   "plan": { "how": "the approach", "stations": [{ "do": "...", "changes": "...", "owner": "...", "by": "...", "row": "...", "done": false }],
  *             "greenWhen": "...", "ifStuck": "..." }
- * and the objective's `plan` keeps only `line`, `by`, `writtenBy`, `at`. Nothing is joined by place, so a key result
- * renamed, added or moved up keeps its own plan. A file not yet moved (another world's data repo) still reads its old
- * shape, the `plan` block's per-key-result sections:
+ * and the objective's own `plan` (its docs/pursuits.json entry) keeps only `line`, `by`, `writtenBy`, `at`. Nothing is joined by place, so a key result
+ * renamed, added or moved up keeps its own plan. A plan not yet moved still reads its old shape, the objective `plan`'s
+ * per-key-result sections:
  *   "plan": { "line": "...", "by": "2026-12-05", "writtenBy": "...", "at": "...",
  *             "keyResults": [{ "kr": 1, "how": "the approach",
  *                              "steps": [{ "do": "...", "changes": "what it changes", "owner": "...", "by": "2026-11-25", "row": "E907-S3", "done": false }],
  *                              "greenWhen": "what proves it green", "ifStuck": "what we do if it fails" }] }
- * `kr` is the key result's place (1 = the first in the file). An older plan (a flat `steps` list with `kr` and `step`)
+ * `kr` is the key result's place (1 = the objective's first). An older plan (a flat `steps` list with `kr` and `step`)
  * still reads, each key result with no approach: scripts/plan_check.py flags it until it is rewritten.
  */
 export interface WheelStep {
@@ -43,7 +41,7 @@ export interface KeyResultPlan {
 }
 export interface WheelPlan {
   id: string;
-  /** the file it lives in, beside the key results. */
+  /** where it lives: the objective's key results (docs/key-results.json (<id>)). */
   path: string;
   present: boolean;
   line?: string;
@@ -69,8 +67,9 @@ function step(o: Record<string, unknown>): WheelStep | undefined {
 }
 const objs = (v: unknown): Record<string, unknown>[] => (Array.isArray(v) ? v.filter((x): x is Record<string, unknown> => !!x && typeof x === "object") : []);
 
+/** `scorecardText`: the objective's card as JSON (objectivesStore.objectiveCardText: its entry plus its key results). */
 export function parseWheelPlan(id: string, scorecardText: string | null): WheelPlan {
-  const rel = `${SCORECARD_DIR}/${id}.json`;
+  const rel = `${KEY_RESULTS_FILE} (${id})`;
   let raw: unknown;
   try {
     raw = scorecardText ? (JSON.parse(scorecardText) as { plan?: unknown }).plan : undefined;
@@ -182,30 +181,18 @@ export function planSection(dir: string | undefined, id: string | undefined, nam
   return out.join("\n");
 }
 
-/** the key results' names in file order (the plan's headings: the names only, their numbers stay on the Key results tab). */
+/** the key results' names in order (the plan's headings: the names only, their numbers stay on the Key results tab). */
 export function keyResultLabels(dir: string | undefined, id: string): string[] {
   if (!dir || !ID.test(id)) return [];
-  try {
-    const d = JSON.parse(fs.readFileSync(path.join(dir, `${SCORECARD_DIR}/${id}.json`), "utf8")) as { keyResults?: { label?: unknown }[] };
-    return (d.keyResults ?? []).map((k, i) => str(k?.label, 200) ?? `Key result ${i + 1}`);
-  } catch {
-    return [];
-  }
+  return keyResultsOf(dir, id).map((k, i) => str(k?.label, 200) ?? `Key result ${i + 1}`);
 }
 
 /** the objective's wheel plan from the home repo; undefined for an id that is not an objective. */
 export function readWheelPlan(homeDir: string | undefined, id: string): WheelPlan | undefined {
   if (!ID.test(id)) return undefined;
-  const read = (rel: string) => {
-    try {
-      return homeDir ? fs.readFileSync(path.join(homeDir, rel), "utf8") : null;
-    } catch {
-      return null;
-    }
-  };
-  const pursuitsText = read(PURSUITS_FILE);
+  const pursuitsText = readObjectivesText(homeDir);
   const d = pursuitsText ? parsePursuits(pursuitsText).pursuits.find((p) => p.id === id) : undefined;
   if (pursuitsText && !d) return undefined;
-  const plan = parseWheelPlan(id, read(`${SCORECARD_DIR}/${id}.json`));
+  const plan = parseWheelPlan(id, objectiveCardText(homeDir, id) ?? null);
   return d?.plan ? { ...plan, campaign: d.plan } : plan;
 }

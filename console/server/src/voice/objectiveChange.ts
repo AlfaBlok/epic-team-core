@@ -169,3 +169,61 @@ export function createLineHolders() {
     as: (callId: string, own: ChangeAs): ChangeAs => held.get(callId) ?? own,
   };
 }
+
+/**
+ * the social product's New objective screen makes an objective through the same writer as the call, the desk's card and
+ * the miner's yes (scripts/objective_change.py add_objective), so it lands in his one list in the same shape as every other.
+ * Before, the screen made a campaign in place of an objective; a campaign is now something the objective has, added after.
+ *
+ *   he types a name and its key results ──▶ preview: objective_change.py plan (nothing written) ──▶ the read-back sentence
+ *   he presses Create objective ──────────▶ create:  objective_change.py apply, his press as his yes ──▶ his list re-read
+ *
+ * What he types on his own screen is his words; his press on Create, after the read-back, is his yes.
+ */
+export type ScreenObjectiveInput = { name?: unknown; keyResults?: unknown; greenWhen?: unknown; product?: unknown };
+export const SCREEN_YES = "Yes, create it";
+
+/** the change the screen's typed objective makes; an error string when a part is missing. */
+export function screenChange(input: ScreenObjectiveInput, o: { owner: string; product: string; at: string }): Record<string, unknown> | string {
+  const str = (v: unknown, max: number) => (typeof v === "string" ? v.replace(/\s+/g, " ").trim().slice(0, max) : "");
+  const product = str(input.product, 60) || o.product;
+  let name = str(input.name, 200);
+  if (!name) return "the new objective's name is missing";
+  if (!name.includes(":")) name = `${product}: ${name}`;
+  const raw = Array.isArray(input.keyResults) ? input.keyResults : typeof input.keyResults === "string" ? input.keyResults.split("\n") : [];
+  const keyResults = raw.map((k) => str(k, 300).replace(/^[-*•]\s*/, "")).filter(Boolean).slice(0, 8);
+  if (!keyResults.length) return "every objective has at least one key result: say how you will know it is done";
+  const greenWhen = str(input.greenWhen, 400);
+  const words = `${name}. Key results: ${keyResults.join("; ")}.${greenWhen ? ` Green when: ${greenWhen}.` : ""}`;
+  return {
+    kind: "add_objective",
+    objective: name.split(":", 1)[0].trim(),
+    to: name,
+    keyResults,
+    ...(greenWhen ? { greenWhen } : {}),
+    words,
+    callId: `screen-${o.at.replace(/[^0-9]/g, "").slice(0, 14)}`,
+    by: `${o.owner} on the ${product} New objective screen`,
+  };
+}
+
+/** preview and create for the screen, on the one writer (`run`); `wrote` re-reads his objectives after a write. */
+export function screenObjectives(o: { run: ChangeRunner; wrote?: () => void; owner: () => string; product: () => string; now?: () => Date }) {
+  const change = (input: ScreenObjectiveInput) => screenChange(input, { owner: o.owner(), product: o.product(), at: (o.now?.() ?? new Date()).toISOString() });
+  return {
+    async preview(input: ScreenObjectiveInput) {
+      const ch = change(input);
+      if (typeof ch === "string") return { ok: false as const, reason: ch };
+      const r = await o.run("plan", ch);
+      return r.ok ? { ok: true as const, readBack: String(r.readBack ?? ""), objective: String(r.objective ?? ""), objectiveName: String(r.objectiveName ?? ch.to) } : { ok: false as const, reason: r.reason ?? "refused" };
+    },
+    async create(input: ScreenObjectiveInput) {
+      const ch = change(input);
+      if (typeof ch === "string") return { ok: false as const, reason: ch };
+      const r = await o.run("apply", { ...ch, yes: SCREEN_YES });
+      if (!r.ok) return { ok: false as const, reason: r.reason ?? "refused" };
+      o.wrote?.();
+      return { ok: true as const, id: String(r.id ?? ""), objective: String(r.objective ?? ""), objectiveName: String(r.objectiveName ?? ch.to), commit: String(r.commit ?? "") };
+    },
+  };
+}

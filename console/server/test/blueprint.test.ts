@@ -22,4 +22,22 @@ describe("Blueprint chapter", () => {
     expect(readBlueprint(dir, "a")?.engine).toEqual({ path: "docs/blueprint/README.md", text: "# How it is built\n" });
     expect(readBlueprint(dir, "none")).toMatchObject({ present: false, engine: { path: "docs/blueprint/README.md" } });
   });
+  it("an objective whose blueprint is the engine's shows that one text as its own", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bp-"));
+    fs.mkdirSync(path.join(dir, path.dirname(blueprintRel("one-engine"))), { recursive: true });
+    fs.writeFileSync(path.join(dir, blueprintRel("one-engine")), "# Blueprint: Kernel\n\nSee: docs/blueprint/README.md\n");
+    fs.mkdirSync(path.join(dir, "docs/blueprint"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "docs/blueprint/README.md"), "# The one blueprint\n\nOne engine.\n\n## Hard truths\n- T\n");
+    expect(readBlueprint(dir, "one-engine")).toEqual({
+      path: "docs/blueprint/README.md",
+      present: true,
+      what: "One engine.",
+      truths: ["T"],
+      parts: [],
+      engine: { path: "docs/blueprint/README.md", text: "# The one blueprint\n\nOne engine.\n\n## Hard truths\n- T\n", own: true },
+    });
+    // any other target is not followed
+    fs.writeFileSync(path.join(dir, blueprintRel("one-engine")), "# B\n\nSee: ../secret.md\n");
+    expect(readBlueprint(dir, "one-engine")?.engine?.own).toBeUndefined();
+  });
 });

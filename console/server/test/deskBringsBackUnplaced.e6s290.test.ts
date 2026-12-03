@@ -232,6 +232,8 @@ describe("E906-S290 a call's part left on a review row is brought back even when
     fs.mkdirSync(path.join(root, "home_repo", "scripts"), { recursive: true });
     fs.mkdirSync(path.join(root, "team", "desk", "voice-passes"), { recursive: true });
     fs.copyFileSync(path.resolve(__dirname, "../../../../scripts/voice_passes.py"), path.join(root, "home_repo", "scripts", "voice_passes.py"));
+    // it reads the objectives and key results through scripts/objectives_store.py
+    fs.copyFileSync(path.resolve(__dirname, "../../../../scripts/objectives_store.py"), path.join(root, "home_repo", "scripts", "objectives_store.py"));
     fs.writeFileSync(path.join(root, "home_repo", "docs", "spines", "e84.md"), SPINE(s92));
     fs.writeFileSync(path.join(root, "team", "desk", "voice-passes", "2026-12-01-call_edd801b7.json"), JSON.stringify(PASSES));
     return root;

@@ -1,7 +1,6 @@
-import fs from "node:fs";
-import path from "node:path";
 import { parsePursuits, PURSUITS_FILE, ranksOf, type PursuitsDoc } from "./pursuits.js";
-import { noFalseGreen, parseScorecardFile, SCORECARD_DIR, type ScorecardFile } from "./scorecards.js";
+import { noFalseGreen, parseScorecardFile, type ScorecardFile } from "./scorecards.js";
+import { KEY_RESULTS_FILE, objectiveCardText, readObjectivesText } from "./objectivesStore.js";
 import { productFor, readMaps, sameRepoName, type Grows, type Totem, type TotemMaps } from "./totemMap.js";
 import { wheelTrackers, type TrackerTable } from "./trackers.js";
 import { turnerOf, type Turner } from "./personaGaps.js";
@@ -15,11 +14,11 @@ import type { Assignment, Milestone, Persona } from "./store.js";
  *
  * Its parts stay where they are written (docs/pursuits.json stays the one objectives list); this is the one
  * place that joins them, so every screen, prompt and script reads the same wheel:
- *   objective     docs/pursuits.json (its entry: name, green-when, rank, epics, plan, owner)
- *   key results   docs/scorecards/<id>.json
+ *   objective     docs/pursuits.json (its entry: name, green-when, rank, epics, campaignPlan, owner)
+ *   key results   docs/key-results.json (each names its `objective`)
  *   map           docs/totems/every-product.json (the kernel's boxes) + the product's docs/totems/<product>.json
  *   trackers      the kernel's, the product's and its own (docs/trackers/<id>/tables.json)
- *   plan          its objective's `plan` entry (a campaign spine's `## Plan`)
+ *   plan          its objective's `campaignPlan` entry (a campaign spine's `## Plan`)
  *   personas      the console's assignments on the milestones that run its epics (the console's cache of the team repo)
  * Scripts read it at GET /api/wheels and /api/wheels/<id> (scripts/wheel.py), never a second loader.
  */
@@ -72,14 +71,6 @@ export interface Wheel {
 /** the personas on the milestones that run these epics; injected by the console (its store), empty for a bare read. */
 export type PersonasOf = (epics: { repo: string; path: string }[]) => WheelPersona[];
 
-const readText = (p: string) => {
-  try {
-    return fs.readFileSync(p, "utf8");
-  } catch {
-    return undefined;
-  }
-};
-
 function keyResultsOf(f: ScorecardFile | null): WheelKeyResult[] {
   return (f?.keyResults ?? []).map((k) => {
     const x = k as typeof k & { owner?: unknown };
@@ -98,15 +89,15 @@ function keyResultsOf(f: ScorecardFile | null): WheelKeyResult[] {
 
 /** One read of the home repo's part files, for many wheels at once. */
 export function wheelReader(home: string | undefined, personasOf: PersonasOf = () => []) {
-  const doc: PursuitsDoc = parsePursuits((home && readText(path.join(home, PURSUITS_FILE))) ?? "");
+  const doc: PursuitsDoc = parsePursuits(readObjectivesText(home) ?? "");
   const maps: TotemMaps = readMaps(home);
   const ranks = ranksOf(doc);
   const one = (id: string): Wheel | null => {
     const p = doc.pursuits.find((x) => x.id === id);
     if (!p || !home) return null;
     const pm = productFor(maps, { objective: p.id }) ?? (p.product ? maps.products.find((m) => m.product === p.product) : undefined);
-    const scFile = `${SCORECARD_DIR}/${p.id}.json`;
-    const sc = parseScorecardFile(readText(path.join(home, scFile)) ?? "");
+    const scFile = `${KEY_RESULTS_FILE} (${p.id})`;
+    const sc = parseScorecardFile(objectiveCardText(home, p.id) ?? "");
     const personas = personasOf(p.epics);
     return {
       id: p.id,
@@ -126,10 +117,10 @@ export function wheelReader(home: string | undefined, personasOf: PersonasOf = (
       turner: turnerOf(personas.map((x) => ({ persona: x.persona, enabled: x.enabled, parked: x.parked }))),
       sources: {
         objective: `${PURSUITS_FILE} #${p.id}`,
-        keyResults: sc ? scFile : `${scFile} (none yet)`,
+        keyResults: sc?.keyResults?.length ? scFile : `${scFile} (none yet)`,
         map: `docs/totems/every-product.json + ${pm ? `docs/totems/${pm.product}.json` : "no product map lists it"}`,
         trackers: `docs/totems/ trackers + docs/trackers/${p.id}/`,
-        plan: p.plan ? `${p.plan.repo} ${p.plan.path} § Plan` : `${PURSUITS_FILE} #${p.id} has no plan entry`,
+        plan: p.plan ? `${p.plan.repo} ${p.plan.path} § Plan` : `${PURSUITS_FILE} #${p.id} has no campaignPlan entry`,
         personas: "the console's assignments on the milestones that run its epics",
       },
     };

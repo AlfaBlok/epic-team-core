@@ -258,7 +258,8 @@ describe("T42-S113 a voice note is never lost: kept until confirmed, retried for
     expect(backoffMs(30)).toBe(RETRY_MAX_MS);
     const k = fakeConsole();
     k.s.down = true;
-    let t = Date.UTC(2026, 10, 16, 8, 0, 0);
+    // the clock starts now (a fixed date went into the past and the "next try" line, read against today, failed).
+    let t = Date.now();
     const now = () => t;
     await box.putNote({ cid: "c1", base: "/api/voice", parts: 1, done: [], send: true, at: t, startedAt: t, seconds: 5 });
     await box.putPart({ cid: "c1", n: 0, blob: new Blob(["hello"]), seconds: 5 });

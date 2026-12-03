@@ -3,6 +3,19 @@ import type { ObjectiveBlueprint } from "@/api/pursuit-types";
 import { ErrorBox, Loading } from "@/components/common";
 import { ChatMarkdown, inline } from "@/lib/chatMarkdown";
 import { useQuery } from "@/lib/data";
+import { EngineShareSection } from "@/pages/EngineShare";
+
+/** the one blueprint's live section: its heading and paragraph in the text give way to the live chart and table. */
+const SHARE_HEAD = "## How much of the engine each product runs on";
+
+/** the text before the live section, and after it (the heading's own paragraph dropped); no heading: all before. */
+export function splitAtShare(text: string): [string, string | undefined] {
+  const i = text.indexOf(`\n${SHARE_HEAD}\n`);
+  if (i < 0) return [text, undefined];
+  const rest = text.slice(i + SHARE_HEAD.length + 2);
+  const next = rest.search(/^## /m);
+  return [text.slice(0, i + 1), next < 0 ? "" : rest.slice(next)];
+}
 
 /**
  * an EpicTeam objective's Blueprint chapter, the build-out's twin of the social product's message house (his 28 Nov
@@ -17,6 +30,11 @@ export function BlueprintTab({ id }: { id: string }) {
 }
 
 export function BlueprintView({ data }: { data: ObjectiveBlueprint }) {
+  // the Kernel's blueprint is the engine's, one text shown whole (his "one single line of knowledge")
+  if (data.engine?.own)
+    return (
+      <OneBlueprint text={data.engine.text} />
+    );
   return (
     <div className="grid gap-6">
       <OwnBlueprint data={data} />
@@ -28,6 +46,23 @@ export function BlueprintView({ data }: { data: ObjectiveBlueprint }) {
           </div>
         </details>
       )}
+    </div>
+  );
+}
+
+function OneBlueprint({ text }: { text: string }) {
+  const [before, after] = splitAtShare(text);
+  return (
+    <div className="grid gap-4" data-testid="blueprint" data-present="true" data-one="true">
+      <section className="min-w-0 overflow-x-auto rounded-xl border bg-card p-4 text-sm">
+        <ChatMarkdown text={before} />
+      </section>
+      {after !== undefined && <EngineShareSection />}
+      {after ? (
+        <section className="min-w-0 overflow-x-auto rounded-xl border bg-card p-4 text-sm">
+          <ChatMarkdown text={after} />
+        </section>
+      ) : null}
     </div>
   );
 }

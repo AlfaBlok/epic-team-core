@@ -7,6 +7,7 @@ import { openDb, type DB } from "../src/db.js";
 import { makeRepo, spineText } from "./reviewFixture.js";
 import { createAuth, hashPassword } from "../src/auth/identity.js";
 import { homeRepo, socialProduct } from "../src/identity.js";
+import { objectiveFiles } from "./helpers/objectivesSeed.js";
 
 /**
  * the owner opened the social product and its sidebar listed the home world's objectives (28 Nov). The engine is one: an owner login in his own social world reads only the
@@ -28,7 +29,7 @@ function setup() {
   const line = { label: "One thing", from: "check", check: "k" };
   makeRepo(dir, homeRepo(), {
     "docs/spines/root.md": spineText("PLAN-0", homeRepo(), []),
-    "docs/pursuits.json": JSON.stringify({
+    ...objectiveFiles({
       pursuits: [
         { id: "team-understand", name: "Team: Get the team to understand me", greenWhen: "x", lines: [line] },
         { id: "social-launch", name: `${socialProduct()}: Launch ${socialProduct()}`, greenWhen: "x", lines: [line] },

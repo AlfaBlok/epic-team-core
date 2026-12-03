@@ -10,14 +10,19 @@
  *    turn it into "multiple branches"); a lock or a racing fetch is tried once more after a pause;
  * 2. untracked files main is adding are removed only when they already hold main's exact bytes (nothing lost);
  *    any other untracked file in the way stops it;
- * 3. uncommitted edits (an agent's write in progress) are stashed and put back after the move, only when a dry merge
- *    (`git stash create` + `git merge-tree`) shows they apply cleanly on top of main; else nothing is touched;
- * 4. local commits main lacks are rebased onto main only when each is the console's own (its trailer) or its change
- *    is already in main (applying it to main changes nothing, so the rebase drops it); a person's or an agent's own
- *    unpushed commit stops it. A failed rebase is aborted and the edits put back.
+ * 3. uncommitted edits (other sessions' work in progress in a shared checkout) are never stashed (twice on
+ *    3 Dec a worker wrote again between the stash and its pop, the pop failed and their pages vanished into a
+ *    console-sync stash). The rule is scripts/shared_pull.py's: an edit in a file main did not change stays
+ *    in place through the move; one already holding main's bytes is let go; any other edit in a file main changed
+ *    skips this pass, named;
+ * 4. local commits main lacks are kept only when each is the console's own (its trailer) or its change is already in
+ *    main (applying it to main changes nothing, so it is dropped); a person's or an agent's own unpushed commit stops
+ *    it. The console's own are replayed onto main in git's object store (merge-tree + commit-tree), never a rebase or
+ *    an autostash, and HEAD moves once (`checkout -B`, `merge --ff-only`), which git itself refuses, touching nothing,
+ *    when a file it must change holds a local edit.
  *
- * Never `reset`, never a force: what it did not write stays byte for byte (a stash that cannot be put back stays in the
- * stash list, named, and the reason says so). Every step runs through `git`, so the worker server path is the same over ssh.
+ * Never `reset`, never a force, never a stash: what it did not write stays in the working tree byte for byte. Every
+ * step runs through `git`, so the worker server path is the same over ssh.
  */
 
 /** Runs `git <args>` in the checkout; resolves with stdout, rejects with an Error whose message is git's reason. */
@@ -91,19 +96,34 @@ export async function recoverPull(git: GitIn, o: RecoverOptions = {}): Promise<R
 
   // local commits main lacks: each must be the console's own or already in main
   let dropped = 0;
+  const inMainSet = new Set<string>();
+  const shas = ahead > 0 ? (await ok(git, ["rev-list", "--reverse", `${upstream}..HEAD`])).out.split("\n").filter(Boolean) : [];
   if (ahead > 0) {
     const tree = (await ok(git, ["rev-parse", `${upstream}^{tree}`])).out;
-    const shas = (await ok(git, ["rev-list", "--reverse", `${upstream}..HEAD`])).out.split("\n").filter(Boolean);
     for (const c of shas) {
       const body = await ok(git, ["log", "-1", "--format=%P%x1f%s%x1f%B", c]);
       const [parents, subject, msg] = body.out.split("\x1f");
       const parentList = (parents ?? "").trim().split(/\s+/).filter(Boolean);
       // applying c on main gives main's own tree: its change is already there
       const inMain = parentList.length === 1 && (await ok(git, ["merge-tree", "--write-tree", "--merge-base", parentList[0], upstream, c])).out.split("\n")[0] === tree;
-      if (inMain) dropped++;
+      if (inMain) {
+        dropped++;
+        inMainSet.add(c);
+      }
       else if (!(msg ?? "").includes(CONSOLE_COMMIT_TRAILER)) return no(`local commit ${c.slice(0, 8)} “${subject ?? ""}” is not on ${upstream} and not the console's: push or rebase it (left as is)`);
     }
   }
+
+  // which files main changed since this checkout's base: only those can clash with a session's work here
+  const base = await ok(git, ["merge-base", "HEAD", upstream]);
+  if (!base.ok || !base.out) return no(`cannot find where HEAD and ${upstream} part: ${base.ok ? "no common commit" : base.err}`);
+  const incoming = new Set((await ok(git, ["diff", "--name-only", "-z", base.out, upstream])).out.split("\0").filter(Boolean));
+  const theirs = async (p: string) => (await ok(git, ["rev-parse", "-q", "--verify", `${upstream}:${p}`])).out;
+  const sameAsMain = async (p: string) => {
+    const want = await theirs(p);
+    const mine = want ? (await ok(git, ["hash-object", "--", p])).out : "";
+    return !!want && mine === want;
+  };
 
   // untracked files main is about to add
   const added = (await ok(git, ["diff", "--name-only", "--diff-filter=A", "-z", "HEAD", upstream])).out.split("\0").filter(Boolean);
@@ -111,9 +131,7 @@ export async function recoverPull(git: GitIn, o: RecoverOptions = {}): Promise<R
     const untracked = (await ok(git, ["ls-files", "-o", "--exclude-standard", "-z", "--", ...added.slice(0, 500)])).out.split("\0").filter(Boolean);
     const same: string[] = [];
     for (const p of untracked) {
-      const mine = (await ok(git, ["hash-object", "--", p])).out;
-      const theirs = (await ok(git, ["rev-parse", "-q", "--verify", `${upstream}:${p}`])).out;
-      if (!mine || mine !== theirs) return no(`untracked ${p} differs from the file ${upstream} adds (kept, nothing removed); ${await whoLeft(git, [p])}`);
+      if (!(await sameAsMain(p))) return no(`untracked ${p} differs from the file ${upstream} adds (kept, nothing removed); ${await whoLeft(git, [p])}`);
       same.push(p);
     }
     if (same.length) {
@@ -123,43 +141,64 @@ export async function recoverPull(git: GitIn, o: RecoverOptions = {}): Promise<R
     }
   }
 
-  // uncommitted edits: stash and put back, only when they merge cleanly onto main
-  let stashed = false;
-  let left = "";
-  const dirty = await ok(git, ["status", "--porcelain", "-uno"]);
-  if (!dirty.ok) return no(`git status failed: ${dirty.err}`);
-  if (dirty.out) {
-    // the status code, not a fixed 3 chars: ok() trims the output, so the first line's leading space is gone (" M x" → "M x")
-    const files = dirty.out.split("\n").map((l) => l.replace(/^[ MADRCTU]{1,2} /, "").trim()).filter(Boolean);
-    const s = await ok(git, ["stash", "create"]);
-    if (!s.ok) return no(`cannot read the local edits: ${s.err}`);
-    if (s.out) {
-      const dry = await ok(git, ["merge-tree", "--write-tree", "--name-only", s.out, upstream]);
-      if (!dry.ok) return no(`local edits in ${files.slice(0, 3).join(", ")} clash with ${upstream} (kept, nothing reset); ${await whoLeft(git, files)}`);
-      const stamp = (o.now?.() ?? new Date()).toISOString();
-      const push = await step(["stash", "push", "-q", "-m", `console-sync ${stamp}`]);
-      if (!push.ok) return no(`could not stash the local edits: ${push.err}`);
-      stashed = true;
-      left = await whoLeft(git, files);
-    }
+  // uncommitted edits (other sessions' work in progress): never stashed. An edit in a file main did not
+  // change rides the move in place; one whose bytes are already main's is let go (main brings them back); any other
+  // edit in a file main changed skips this pass, named, with nothing moved.
+  // untrimmed: a trim would eat the first entry's leading status space (" M x")
+  const st = await git(["status", "--porcelain=v1", "-z", "-uno"]).then((out) => ({ ok: true as const, out }), (e) => ({ ok: false as const, err: (e as Error).message }));
+  if (!st.ok) return no(`git status failed: ${st.err}`);
+  const dirty: string[] = [];
+  const entries = st.out.split("\0");
+  for (let i = 0; i < entries.length; i++) {
+    const e = entries[i];
+    if (e.length < 4) continue;
+    dirty.push(e.slice(3));
+    if (/[RC]/.test(e.slice(0, 2)) && entries[i + 1]) dirty.push(entries[++i]); // a rename's old path
   }
-  const putBack = async (): Promise<string | undefined> => {
-    if (!stashed) return undefined;
-    if ((await ok(git, ["stash", "pop", "-q", "--index"])).ok) return undefined;
-    const r = await ok(git, ["stash", "pop", "-q"]);
-    return r.ok ? undefined : `the local edits could not be put back, they are kept as the newest stash (console-sync): ${r.err}`;
-  };
+  const touched = dirty.filter((p) => incoming.has(p));
+  const redundant: string[] = [];
+  const clash: string[] = [];
+  for (const p of touched) ((await sameAsMain(p)) ? redundant : clash).push(p);
+  if (clash.length) return no(`local edits in ${clash.slice(0, 3).join(", ")}${clash.length > 3 ? ` (+${clash.length - 3})` : ""} clash with ${upstream} (kept, nothing reset, nothing stashed, the pull skips this pass); ${await whoLeft(git, clash)}`);
 
-  const move = ahead > 0 ? await step(["rebase", "-q", upstream]) : await step(["merge", "-q", "--ff-only", upstream]);
-  if (!move.ok) {
-    if (ahead > 0) await ok(git, ["rebase", "--abort"]);
-    const lost = await putBack();
-    return no(`${ahead > 0 ? "rebase" : "fast-forward"} onto ${upstream} failed: ${move.err}${lost ? `; ${lost}` : ""}`);
+  // where HEAD goes: main, or main plus the console's own commits replayed on it in git's object store (no rebase, so
+  // no autostash and no working tree touched until the one move)
+  let target = upstream;
+  let replayed = 0;
+  if (ahead > 0) {
+    let tip = (await ok(git, ["rev-parse", upstream])).out;
+    for (const c of shas) {
+      if (inMainSet.has(c)) continue;
+      const parents = (await ok(git, ["log", "-1", "--format=%P", c])).out.split(/\s+/).filter(Boolean);
+      if (parents.length !== 1) return no(`local commit ${c.slice(0, 8)} is a merge, left as is`);
+      const tr = await ok(git, ["merge-tree", "--write-tree", "--merge-base", parents[0], tip, c]);
+      if (!tr.ok) return no(`console commit ${c.slice(0, 8)} does not apply on ${upstream} (left as is): ${tr.err}`);
+      const tree = tr.out.split("\n")[0];
+      if (tree === (await ok(git, ["rev-parse", `${tip}^{tree}`])).out) {
+        dropped++;
+        continue;
+      }
+      const [an, ae] = (await ok(git, ["log", "-1", "--format=%an%x1f%ae", c])).out.split("\x1f");
+      const msg = (await ok(git, ["log", "-1", "--format=%B", c])).out;
+      const nc = await ok(git, ["-c", `author.name=${an}`, "-c", `author.email=${ae}`, "commit-tree", tree, "-p", tip, "-m", msg]);
+      if (!nc.ok) return no(`could not replay console commit ${c.slice(0, 8)}: ${nc.err}`);
+      tip = nc.out;
+      replayed++;
+    }
+    target = tip;
   }
-  if (ahead > 0) did.push(dropped ? `dropped ${dropped} local commit(s) already on ${upstream}${ahead - dropped ? `, rebased ${ahead - dropped} console commit(s)` : ""}` : `rebased ${ahead} console commit(s) onto ${upstream}`);
+
+  // the one move: git itself refuses it, touching nothing, if a file it must change holds a local edit by now
+  for (const p of redundant) await ok(git, ["checkout", "-q", "HEAD", "--", p]);
+  const move = ahead > 0 ? await step(["checkout", "-q", "-B", branch.out, target]) : await step(["merge", "-q", "--ff-only", upstream]);
+  if (!move.ok) {
+    for (const p of redundant) await ok(git, ["restore", `--source=${upstream}`, "--worktree", "--", p]);
+    return no(`${ahead > 0 ? "move" : "fast-forward"} onto ${upstream} refused, nothing moved, every local file left in place: ${move.err}`);
+  }
+  if (ahead > 0) did.push([dropped && `dropped ${dropped} local commit(s) already on ${upstream}`, replayed && `rebased ${replayed} console commit(s) onto ${upstream}`].filter(Boolean).join(", ") || `dropped ${ahead} local commit(s) already on ${upstream}`);
   else did.push(`fast-forwarded ${behind} commit(s)`);
-  const lost = await putBack();
-  if (lost) return no(`moved to ${upstream} but ${lost}`);
-  if (stashed) did.push(`kept the local edits (stashed and put back; ${left})`);
+  if (redundant.length) did.push(`let go of ${redundant.join(", ")} (main's exact bytes)`);
+  const kept = dirty.length - redundant.length;
+  if (kept) did.push(`left ${kept} file(s) with local edits in place (${await whoLeft(git, dirty.filter((p) => !redundant.includes(p)))})`);
   return { ok: true, did: did.join("; ") };
 }

@@ -4,6 +4,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { MAP_HEAD, MAP_RULE, mapSection, productFor, readMaps, sectionOf, totemView } from "../src/totemMap.js";
 import { workerBriefRules } from "../src/cycle/prompts.js";
+import { seedObjectives } from "./helpers/objectivesSeed.js";
 
 // root L-77: the map is data the personas read and the screens show (one file per product in docs/totems/).
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "totems-"));
@@ -22,13 +23,12 @@ write("a.json", { product: "alpha", name: "Alpha", order: 1, repos: ["w"], objec
 ] });
 write("c.json", { product: "gamma", name: "Gamma", order: 3, repos: [], objectives: ["gamma-live"], totems: [{ id: "marketing-plan", name: "Marketing plan", shape: "page", tab: "plan", lives: { plan: "its objective's plan entry" } }] });
 write("e.json", { product: "eps", name: "Eps", order: 5, repos: [], objectives: ["eps-live", "eps-two"], totems: [{ id: "plan", name: "Plan", shape: "page", tab: "plan", lives: { wheelPlan: "each objective's own" } }] });
-fs.mkdirSync(path.join(dir, "home/docs/scorecards"), { recursive: true });
-fs.writeFileSync(path.join(dir, "home/docs/scorecards/eps-two.json"), JSON.stringify({ keyResults: [], plan: { line: "Green by Friday", steps: [{ kr: 1, step: "Ship it", owner: "Ticket worker", by: "2026-11-28" }] } }));
 write("d.json", { product: "delta", name: "Delta", order: 4, repos: [], objectives: ["delta-live"], totems: [{ id: "marketing-plan", name: "Marketing plan", shape: "page", tab: "plan", lives: { plan: "its objective's plan entry" } }] });
-fs.writeFileSync(path.join(dir, "home/docs/pursuits.json"), JSON.stringify({ version: 1, pursuits: [
+seedObjectives(path.join(dir, "home"), { version: 1, pursuits: [
   { id: "gamma-live", name: "Gamma live", greenWhen: "live", plan: { repo: "w", path: "docs/spines/camp.md" } },
   { id: "delta-live", name: "Delta live", greenWhen: "live" },
-] }));
+  { id: "eps-two", name: "Eps two", greenWhen: "live" },
+] }, { "eps-two": { keyResults: [], plan: { line: "Green by Friday", steps: [{ kr: 1, step: "Ship it", owner: "Ticket worker", by: "2026-11-28" }] } } });
 const maps = readMaps(path.join(dir, "home"));
 const repoDir = (r: string) => path.join(dir, r);
 
@@ -43,12 +43,12 @@ describe("the product map", () => {
     expect(g.lives).toEqual({ repo: "w", path: "docs/spines/camp.md", section: "Plan", plan: true });
     const d = maps.products.find((p) => p.product === "delta")!.totems[0];
     expect(d.lives.note).toMatch(/no plan named yet/);
-    expect(mapSection(maps, maps.products.find((p) => p.product === "gamma"))).toContain("w docs/spines/camp.md § Plan (its objective's plan entry in docs/pursuits.json)");
+    expect(mapSection(maps, maps.products.find((p) => p.product === "gamma"))).toContain("w docs/spines/camp.md § Plan (its objective's campaignPlan entry in docs/pursuits.json)");
   });
   it("a wheel's plan totem is each objective's own plan in its key results file, never a campaign's marketing plan", () => {
     const e = maps.products.find((p) => p.product === "eps")!.totems[0];
     expect(e.lives.wheelPlan).toBe(true);
-    expect(e.lives.note).toMatch(/docs\/scorecards\/<objective id>\.json/);
+    expect(e.lives.note).toMatch(/docs\/key-results\.json/);
     expect(e.lives.note).toMatch(/written for eps-two$/);
     expect(mapSection(maps, maps.products.find((p) => p.product === "eps"))).not.toMatch(/marketing/i);
   });

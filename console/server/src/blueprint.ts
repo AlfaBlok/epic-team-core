@@ -6,15 +6,21 @@ import { SCORECARD_DIR } from "./scorecards.js";
  * an EpicTeam objective's Blueprint chapter, the build-out's twin of the social product's message house. His words,
  * 28 Nov 12:47Z (Log/2026-11-28.md#^e-497258): "for Epic Team, in the chapters, we need to have like some hard truths about
  * the project we're building. Know some like basic blueprints, just like we have a messaging pillar for the ...
- * campaigns". One file per objective beside its key results, docs/scorecards/blueprints/<objective id>.md, in two parts:
+ * campaigns". One file per objective among its chapter pages, docs/scorecards/blueprints/<objective id>.md, in two parts:
  * `## Hard truths` (what stays true whatever we build) and `## Blueprint` (the parts of what is being built), each a list.
  */
 export const BLUEPRINT_PARTS = ["Hard truths", "Blueprint"] as const;
-export type Blueprint = { path: string; present: boolean; what?: string; truths: string[]; parts: string[]; engine?: { path: string; text: string } };
+export type Blueprint = { path: string; present: boolean; what?: string; truths: string[]; parts: string[]; engine?: { path: string; text: string; own?: true } };
 /** the engine's own blueprint, how every app is built, shown under each objective's own (one chapter, one file). */
 export const ENGINE_BLUEPRINT = "docs/blueprint/README.md";
 
 const ID = /^[\w-]{1,80}$/;
+/**
+ * One text (his note, 3 Dec: "do we have one single line of knowledge for this? where is it?"): an
+ * objective whose blueprint IS the engine's (the Kernel) keeps a one-line file `See: docs/blueprint/README.md`, so there
+ * is one text, never two. Its tab then shows that text whole, as its own, and nothing beside it.
+ */
+const SEE = /^See: (docs\/blueprint\/README\.md)\s*$/m;
 export const blueprintRel = (id: string) => `${SCORECARD_DIR}/blueprints/${id}.md`;
 
 export function parseBlueprint(text: string, rel: string): Blueprint {
@@ -39,7 +45,9 @@ export function readBlueprint(dir: string | undefined, id: string): Blueprint | 
     engine = undefined;
   }
   try {
-    return { ...parseBlueprint(fs.readFileSync(path.join(dir, rel), "utf8"), rel), ...(engine ? { engine } : {}) };
+    const text = fs.readFileSync(path.join(dir, rel), "utf8");
+    if (engine && SEE.exec(text)?.[1] === engine.path) return { ...parseBlueprint(engine.text, engine.path), engine: { ...engine, own: true } };
+    return { ...parseBlueprint(text, rel), ...(engine ? { engine } : {}) };
   } catch {
     return { path: rel, present: false, truths: [], parts: [], ...(engine ? { engine } : {}) };
   }

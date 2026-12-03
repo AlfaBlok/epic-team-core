@@ -7,14 +7,16 @@ import type { GitOut } from "./freshness.js";
 import type { Cadence } from "./schemas.js";
 import { repoKey } from "./adapters/repoNames.js";
 import { productsIn, type ProductRef } from "./products.js";
+import { KEY_RESULTS_FILE, readObjectivesText } from "./objectivesStore.js";
 
 /**
  * The owner's pursuits: the big goals he wants to see through. `docs/pursuits.json` of the home repo names each one,
- * its "green when" line, its scorecard lines, its totems (deck, social kit, value proposition) and the paths whose
+ * its "green when" line, its totems (deck, social kit, value proposition) and the paths whose
  * commits count as movement; the rest is read here, never typed: a light from the launch board, Done-means boxes
  * ticked in a spine, or a check value a script wrote into the same file. A pursuit is stalled when nothing it watches
  * changed in `staleDays` (claim, lease, desk-note and review-gate commits do not count as movement). The repo is the
- * record; this is a read.
+ * record; this is a read. Its scorecard lines are its key results that carry `from` (docs/key-results.json, joined in by
+ * objectivesStore.readObjectivesText): every reader that parses objectives feeds it that text.
  */
 export const PURSUITS_FILE = "docs/pursuits.json";
 /** a wheel with no `owner` in the file is owned by the Delivery Manager of the world that holds it. */
@@ -182,7 +184,7 @@ interface Declared {
   goal?: PursuitGoal;
   /** its owner persona: the one the idle watch wakes; default the Delivery Manager of the world holding it. */
   owner: string;
-  /** the campaign spine that carries its plan (often another world's repo): the Plan tab reads it there, never a copy. */
+  /** the campaign spine that carries its plan (often another world's repo; `campaignPlan` in the file): the Plan tab reads it there, never a copy. */
   plan?: { repo: string; path: string };
   /** `"briefing": true` in the file: in his 06:00 and 18:00 briefings. */
   briefing?: boolean;
@@ -281,8 +283,9 @@ export function parsePursuits(text: string): PursuitsDoc {
     const g = obj(o.goal);
     const goal = typeof g.now === "number" && typeof g.target === "number" && g.target > 0 ? { now: g.now, target: g.target, ...(str(g.by) ? { by: str(g.by) } : {}) } : undefined;
     const product = str(o.product);
-    const pr = str(obj(o.plan).repo);
-    const pp = str(obj(o.plan).path);
+    // its campaign plan pointer (`campaignPlan`; the objective's own `plan` is its key results' plan, not this)
+    const pr = str(obj(o.campaignPlan).repo);
+    const pp = str(obj(o.campaignPlan).path);
     const plan = pr && pp && /^[\w./-]+\.md$/.test(pp) && !pp.includes("..") && !pp.startsWith("/") ? { repo: pr, path: pp } : undefined;
     return [{ id, name, greenWhen, watch, lines, totems, ...(plan ? { plan } : {}), ...(kit ? { kit } : {}), ...(product && /^[\w-]+$/.test(product) ? { product } : {}), parked: o.parked === true, epics, ...(goal ? { goal } : {}), owner: str(o.owner) ?? DEFAULT_OWNER, ...(o.briefing === true ? { briefing: true } : {}), ...(isObjectiveGroup(o.group) ? { group: o.group } : {}), ...(appsOf(o.apps) ? { apps: appsOf(o.apps) } : {}) }];
   });
@@ -711,7 +714,7 @@ export async function buildPursuits(
 export function createPursuits(o: { reposRoot: string; board: () => BoardView | null; git: GitOut; ttlMs?: number; home?: string; repoDir?: (name: string) => string | undefined }) {
   const ttl = o.ttlMs ?? 5 * 60_000;
   let cached: { at: number; body: PursuitsBody } | null = null;
-  let docCache: { file: string; mtime: number; doc: PursuitsDoc } | null = null;
+  let docCache: { file: string; mtime: number; mk: number; doc: PursuitsDoc } | null = null;
   // a connected workspace reads its own checkout only (tenancy/worldRepo.ts worldRepoDir)
   const repoDir = o.repoDir ?? ((name: string) => resolveRepo(o.reposRoot, name)?.path);
   const spineText = (repo: string, file: string) => {
@@ -729,7 +732,7 @@ export function createPursuits(o: { reposRoot: string; board: () => BoardView | 
       const home = repoDir(o.home ?? homeRepo());
       let text = "";
       try {
-        if (home) text = fs.readFileSync(path.join(home, PURSUITS_FILE), "utf8");
+        if (home) text = readObjectivesText(home) ?? "";
       } catch {
         /* no pursuits file: none */
       }
@@ -752,9 +755,18 @@ export function createPursuits(o: { reposRoot: string; board: () => BoardView | 
       } catch {
         return null;
       }
-      if (docCache?.file === file && docCache.mtime === mtime) return docCache.doc;
+      // the key results table changes the objectives' lines too
+      let mk = 0;
       try {
-        docCache = { file, mtime, doc: parsePursuits(fs.readFileSync(file, "utf8")) };
+        mk = fs.statSync(path.join(home, KEY_RESULTS_FILE)).mtimeMs;
+      } catch {
+        /* no key results file */
+      }
+      if (docCache?.file === file && docCache.mtime === mtime && docCache.mk === mk) return docCache.doc;
+      try {
+        const text = readObjectivesText(home);
+        if (text === undefined) return null;
+        docCache = { file, mtime, mk, doc: parsePursuits(text) };
       } catch {
         return null;
       }
@@ -778,12 +790,8 @@ export function createPursuits(o: { reposRoot: string; board: () => BoardView | 
   function kitRef(id: string): { root: string; name: string; kit: PursuitKitRef; product?: { id: string; name: string } } | null {
     const home = repoDir(o.home ?? homeRepo());
     if (!home) return null;
-    let text = "";
-    try {
-      text = fs.readFileSync(path.join(home, PURSUITS_FILE), "utf8");
-    } catch {
-      return null;
-    }
+    const text = readObjectivesText(home);
+    if (text === undefined) return null;
     const d = parsePursuits(text).pursuits.find((p) => p.id === id);
     if (!d) return null;
     // the product's kit, written once, wins over a kit the wheel still names itself.

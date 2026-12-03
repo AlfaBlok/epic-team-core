@@ -23,17 +23,35 @@ vi.mock("@/api", () => ({
   },
 }));
 
-import { EngineSharePage } from "./EngineShare";
+import { Route, Routes } from "react-router-dom";
+import { EngineSharePage, EngineShareSection } from "./EngineShare";
+import { splitAtShare } from "@/components/blueprint";
 
 describe("Engine share", () => {
-  it("answers first, then one bar and one box per product with what it runs outside", async () => {
-    render(<MemoryRouter><EngineSharePage /></MemoryRouter>);
-    expect((await screen.findByTestId("engine-share-answer")).textContent).toContain("1 of 2 products run on 80% or more of the shared engine");
-    expect(screen.getByTestId("page-trail").textContent).toContain("Menu›Tools›Engine share");
-    expect(screen.getByTestId("page-trail-objective").querySelector("a")?.getAttribute("href")).toBe("/pursuits/one-engine");
+  it("is a section of the one blueprint: one line, one bar per product, a short table", async () => {
+    render(<MemoryRouter><EngineShareSection /></MemoryRouter>);
+    expect((await screen.findByTestId("engine-share-answer")).textContent).toBe("1 of 2 products run on 80% or more of the shared engine.");
+    expect(screen.getByTestId("engine-share").id).toBe("engine-share");
     expect(screen.getAllByTestId("engine-share-bar")).toHaveLength(2);
     expect(screen.getAllByTestId("engine-share-product")).toHaveLength(2);
-    expect(screen.getByText("acme/Dockerfile")).toBeTruthy();
+    expect(screen.getAllByTestId("engine-share-product")[1].textContent).toContain("Objective");
     expect(screen.getByTestId("engine-share-how").textContent).toContain("It has an objective in his list.");
+  });
+  it("the old address leads to that section", () => {
+    render(
+      <MemoryRouter initialEntries={["/engine-share"]}>
+        <Routes>
+          <Route path="/engine-share" element={<EngineSharePage />} />
+          <Route path="/sets/:id" element={<div data-testid="landed">set</div>} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    expect(screen.getByTestId("landed")).toBeTruthy();
+  });
+  it("the blueprint text gives way to the live section at its heading", () => {
+    const [a, b] = splitAtShare("# T\n\nx\n## How much of the engine each product runs on\n\npara\n\n## Next\ny\n");
+    expect(a).toBe("# T\n\nx\n");
+    expect(b).toBe("## Next\ny\n");
+    expect(splitAtShare("# T\n")).toEqual(["# T\n", undefined]);
   });
 });

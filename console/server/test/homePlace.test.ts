@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { createPlacer, placeOf, readPlaceMaps } from "../src/homePlace.js";
+import { seedObjectives } from "./helpers/objectivesSeed.js";
 
 // The owner's ask: "place the older files on their objectives".
 const home = fs.mkdtempSync(path.join(os.tmpdir(), "homeplace-"));
@@ -11,9 +12,7 @@ const put = (rel: string, v: unknown) => {
   fs.writeFileSync(path.join(home, rel), JSON.stringify(v));
 };
 const R = "home-repo";
-put("docs/pursuits.json", { pursuits: [{ id: "understand" }, { id: "health" }, { id: "social" }] });
-put("docs/scorecards/understand.json", { keyResults: [{ work: ["E907-S3", `${R}:E908-S1`] }] });
-put("docs/scorecards/health.json", { keyResults: [{ work: [] }] });
+seedObjectives(home, { pursuits: [{ id: "understand" }, { id: "health" }, { id: "social" }] }, { understand: { keyResults: [{ work: ["E907-S3", `${R}:E908-S1`] }] }, health: { keyResults: [{ work: [] }] } });
 put("docs/pages/registry.json", {
   objectiveByEpic: { [`${R}:EPIC-907`]: "health", [`${R}:EPIC-909`]: "retired-one", [`${R}:EPIC-910`]: "social" },
   objectiveByPath: { [`${R}:docs/status/finder/`]: "understand", [`${R}:docs/status/`]: "health" },

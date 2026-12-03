@@ -1,7 +1,7 @@
 /**
  * The launch block at the top of the social product's Performance page: one screen, current. Every channel live or not
  * and why not, with its daily calls against the owner's number, and the objective's key results beside them
- * (docs/scorecards/<id>.json, measured by the pursuit checks; the daily calls in <callsDir>/<day>.json).
+ * (its card: docs/key-results.json, read through objectivesStore.ts; measured by the pursuit checks; the daily calls in <callsDir>/<day>.json).
  * Posts out, replies and followers per channel come from the campaign repo's own KPI series (GET social/kpis?repo=…),
  * visits and sign-ups from the site counter (GET site-kpis): the web joins them, this file adds no second count.
  * Nothing is guessed: a channel nobody reads says "not measured yet", one without an account says so.
@@ -65,7 +65,7 @@ type Raw = Record<string, unknown>;
 const str = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : undefined);
 const stateOf = (v: unknown): LaunchState => (v === "green" || v === "amber" || v === "red" ? v : "unknown");
 
-/** The scorecard file's live key results (the ones he took out stay out). */
+/** The objective card's live key results (the ones he took out stay out). */
 export function launchKeyResults(scorecardText: string | null): LaunchKeyResult[] {
   if (!scorecardText) return [];
   let j: Raw;

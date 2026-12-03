@@ -111,7 +111,8 @@ import { chaptersLine, keyResultLines, objectiveCards, objectivesBlock, objectiv
 import { inboxWarmHealth } from "./warmInbox.js";
 import { keptJson, sendPrepared } from "./keptJson.js";
 import { ticketIndex } from "./tickets/ticketIndex.js";
-import { SCORECARD_DIR, type ScorecardsBody, applyLiveKeyResults, buildScorecards, createGreenHistory, createSpineFileReader, createWorkFinder, spineSignature } from "./scorecards.js";
+import { type ScorecardsBody, applyLiveKeyResults, buildScorecards, createGreenHistory, createSpineFileReader, createWorkFinder, spineSignature } from "./scorecards.js";
+import { objectiveCardText, tablesSignature } from "./objectivesStore.js";
 // registers the "scorecards" off job here too (the main thread runs it when the tree worker cannot)
 import "./scorecardsOff.js";
 import type { ScorecardsDone, ScorecardsJob } from "./scorecardsOff.js";
@@ -253,7 +254,7 @@ import { callAudioDir, callAudioFile, createCallAudio } from "./voice/callAudio.
 import { CALL_TRANSCRIPT_HEAD, createVoice, GREETING_LEAD, VoiceError, keyOrWait, INBOX_TOOLS, OBJECTIVE_TOOLS, OPENING_LINE, PRESS_TOOL, VOICE_TOOLS, teamRoster, voiceInstructions, openAiMinter, openAiStoreFile, quickStatusText, type DeskPort, type Minter, type Voice } from "./voice/voice.js";
 import { asHomeWorldAt, mountCampaignVoice, mountCoachVoice, mountObjectiveVoice, mountOwnCall, mountVoice, mountWorldDeskVoice } from "./voice/routes.js";
 import { isDesk, SWITCH_TOOL, switchAnswer, switchRule } from "./voice/switchTo.js";
-import { CHANGE_TOOLS, changeRule, createLineHolders, createObjectiveChanges, isChangeTool, scriptRunner } from "./voice/objectiveChange.js";
+import { CHANGE_TOOLS, changeRule, createLineHolders, createObjectiveChanges, isChangeTool, screenObjectives, scriptRunner, type ScreenObjectiveInput } from "./voice/objectiveChange.js";
 import { boardManager, callVoices, faceUrl, facePath, managerByName, managerOfObjective, readManagers, readManagerVoice, readPlainVoice, teamLine, voiceLabel, voiceOf, voiceRule } from "./voice/managers.js";
 import { asksOf, campaignGreeting, levelFullName, levelKnows, levelName, objectiveCallInstructions, objectiveNoteText, partnerRule, spineState, type LevelCard } from "./voice/levelCall.js";
 import { boardOpening, campaignOpening, objectiveOpening, objectiveRule, PREPARED_RULE } from "./voice/prepared.js";
@@ -615,7 +616,7 @@ export function createApp(
     /** Call the desk: the OpenAI client-key minter and the clock (tests fake both). */
     /** the demo clinic's invite mails (clinicInvites.ts; tests fake it). */
     clinicInviteMail?: import("./auth/emailAccess.js").MailSender;
-    voice?: { mint?: Minter; /** the ElevenLabs Agents door (tests fake it; off in tests unless given). */ eleven?: ElevenCalls; /** the objectives coach's door (tests). */ coachEleven?: ElevenCalls; /** the briefing call's door (tests). */ briefingEleven?: ElevenCalls; /** the senior marketing call's door (tests). */ marketingEleven?: ElevenCalls; /** the team product's strategy call's door (tests). */ strategyEleven?: ElevenCalls; /** the clinic receptionist's door per clinic (tests). */ clinicEleven?: (c: import("./clinicDemo.js").Clinic) => ElevenCalls; /** the Catalan intake line's door (tests). */ clinicIntakeEleven?: ElevenCalls; now?: () => number; /** how often ended calls are checked (0 = only by tests' tick). */ afterCallTickMs?: number; /** how often accepted voice notes not yet posted are finished again (0 = off; tests). */ resumeNotesMs?: number; /** rework: voice notes' transcriber and audio folder (tests). */ transcribe?: Transcriber; notesDir?: string; /** 28 Nov: where call recordings are kept (tests). */ callAudioDir?: string; /** voice feedback's structurer (tests). */ structure?: Structurer; /** the reply voice (tests). */ speak?: Parameters<typeof mountReplyVoice>[1]; /** the objectives writer a call runs on his yes (tests). */ changes?: import("./voice/objectiveChange.js").ChangeRunner };
+    voice?: { mint?: Minter; /** the ElevenLabs Agents door (tests fake it; off in tests unless given). */ eleven?: ElevenCalls; /** the objectives coach's door (tests). */ coachEleven?: ElevenCalls; /** the briefing call's door (tests). */ briefingEleven?: ElevenCalls; /** the senior marketing call's door (tests). */ marketingEleven?: ElevenCalls; /** a campaign page's call door, on the Objective manager preset (tests). */ campaignEleven?: ElevenCalls; /** the team product's strategy call's door (tests). */ strategyEleven?: ElevenCalls; /** the clinic receptionist's door per clinic (tests). */ clinicEleven?: (c: import("./clinicDemo.js").Clinic) => ElevenCalls; /** the Catalan intake line's door (tests). */ clinicIntakeEleven?: ElevenCalls; now?: () => number; /** how often ended calls are checked (0 = only by tests' tick). */ afterCallTickMs?: number; /** how often accepted voice notes not yet posted are finished again (0 = off; tests). */ resumeNotesMs?: number; /** rework: voice notes' transcriber and audio folder (tests). */ transcribe?: Transcriber; notesDir?: string; /** 28 Nov: where call recordings are kept (tests). */ callAudioDir?: string; /** voice feedback's structurer (tests). */ structure?: Structurer; /** the reply voice (tests). */ speak?: Parameters<typeof mountReplyVoice>[1]; /** the objectives writer a call runs on his yes (tests). */ changes?: import("./voice/objectiveChange.js").ChangeRunner };
     /** where chat attachments are kept (tests). */
     chatAttachmentsDir?: string;
     /**
@@ -1194,13 +1195,7 @@ export function createApp(
     const out = [`Read first (${name}):`];
     if (answer) out.push(`- Where we are now: ${answer}`);
     if (w?.words) out.push(`- ${ownerName()}'s newest word on it${w.said ? ` (${w.said.slice(0, 10)})` : ""}: "${w.words.replace(/\s+/g, " ").slice(0, 240)}"`);
-    const home = pursuits.homeDir();
-    let card: string | null = null;
-    try {
-      card = home ? fs.readFileSync(path.join(home, SCORECARD_DIR, `${objective}.json`), "utf8") : null;
-    } catch {
-      card = null;
-    }
+    const card = objectiveCardText(pursuits.homeDir(), objective) ?? null;
     const red = redFirstLine(objective, card);
     if (red) out.push(red);
     return out.length > 1 ? out.join("\n") : "";
@@ -2162,15 +2157,8 @@ export function createApp(
   const worldScorecards = async (w: string) => {
     const dirOf = worldRepoDir(read.reposRoot, db, w);
     const spine = createSpineFileReader(dirOf);
-    const file = (id: string) => {
-      const dir = dirOf(w);
-      if (!dir || !/^[\w-]{1,80}$/.test(id)) return undefined;
-      try {
-        return fs.readFileSync(path.join(dir, SCORECARD_DIR, `${id}.json`), "utf8");
-      } catch {
-        return undefined;
-      }
-    };
+    // an objective's card: its entry plus its key results (docs/pursuits.json + docs/key-results.json)
+    const file = (id: string) => objectiveCardText(dirOf(w), id);
     return buildScorecards(withMilestones(await worldPursuits(w).get(), forTenant(db, w)), spine, { file, work: createWorkFinder(dirOf, spine), homeRepo: w });
   };
   mountWorldRepo(api, { db, reposRoot: read.reposRoot, worldOf: credentialWorld });
@@ -2225,8 +2213,8 @@ export function createApp(
     return c.json({ ...body, pursuits: body.pursuits.filter((p) => inOwnWorld(product, cw, p)) });
   });
   // goal sets: every pursuit a scorecard, its epics scorecards inside it, each with its queue and the codes its inbox matches.
-  // built on the tree worker (scorecardsOff.ts: the spines, the scorecard files docs/scorecards/<pursuit id>.json
-  // in the home repo, and the rows its key results name are read there), inline when there is none; the files it read
+  // built on the tree worker (scorecardsOff.ts: the spines, each objective's card from docs/pursuits.json and
+  // docs/key-results.json in the home repo, and the rows its key results name are read there), inline when there is none; the files it read
   // come back for the kept scorecards' change check below.
   let scorecardFiles: string[] = [];
   // rows turned green today and this week: a small file beside the console's database (launch-board.json's folder).
@@ -2270,20 +2258,8 @@ export function createApp(
     ...(opts.readModel?.dbPath && process.env.CONSOLE_KEPT_FILES !== "off" ? { file: path.join(path.dirname(opts.readModel.dbPath), "kept", "scorecards.json") } : {}),
     signature: () => {
       const home = pursuits.homeDir();
-      const inHome = (rel: string) => {
-        try {
-          return `${rel}@${fs.statSync(path.join(home ?? "", rel)).mtimeMs}`;
-        } catch {
-          return `${rel}@none`;
-        }
-      };
-      let cards: string[] = [];
-      try {
-        cards = home ? fs.readdirSync(path.join(home, SCORECARD_DIR)).sort().map((f) => inHome(`${SCORECARD_DIR}/${f}`)) : [];
-      } catch {
-        /* no scorecards folder */
-      }
-      return [inHome("docs/pursuits.json"), ...cards, spineSignature(scorecardFiles)].join("|");
+      // the objectives and key results tables, then every spine the build read
+      return [tablesSignature(home), spineSignature(scorecardFiles)].join("|");
     },
     log: (m) => console.warn(m),
   });
@@ -2326,7 +2302,7 @@ export function createApp(
     return v ? c.json(v) : c.json({ error: { code: "not_found", message: `no objective ${c.req.param("id")}` } }, 404);
   });
   // an objective's Plan tab: its wheel's plan, how each key result gets to green (steps, owners, dates), from the
-  // `plan` block of docs/scorecards/<id>.json.
+  // `plan` blocks of its key results (docs/key-results.json) and its own `plan` (docs/pursuits.json).
   api.get("/pursuits/:id/plan", (c) => {
     const w = connectedWorld();
     const v = readWheelPlan(w ? worldRepoDir(read.reposRoot, db, w)(w) : pursuits.homeDir(), c.req.param("id"));
@@ -3664,6 +3640,26 @@ export function createApp(
             set: (id) => void db.prepare("INSERT INTO voice_settings (key, value) VALUES ('eleven_agent_id', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(id),
           },
         }));
+  // a campaign page's Call (his note e-b2cd17: "we just had these two types of agent ... for this session, this is
+  // your context"): the campaign belongs to an objective, so it runs on the Objective manager preset (English or Spanish),
+  // never the Team desk's; its own door holds the campaign call's tools on that preset, its context and chapters come per call.
+  const campaignEleven: ElevenCalls | undefined =
+    opts.voice?.campaignEleven ??
+    (process.env.VITEST || process.env.CONSOLE_VOICE_ELEVEN === "off"
+      ? undefined
+      : elevenCalls({
+          name: OBJECTIVE_AGENT_NAME,
+          tags: OBJECTIVE_TAGS,
+          key: elevenKeyOrWait,
+          prompt: () => objectiveCallInstructions("this objective"),
+          firstMessage: () => OPENING_LINE,
+          voices: callVoicesNow,
+          tools: () => [...VOICE_TOOLS, SWITCH_TOOL] as any,
+          known: {
+            get: () => (db.prepare("SELECT value FROM voice_settings WHERE key = 'eleven_campaign_agent_id'").get() as { value: string } | undefined)?.value,
+            set: (id) => void db.prepare("INSERT INTO voice_settings (key, value) VALUES ('eleven_campaign_agent_id', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(id),
+          },
+        }));
   /**
    * what the team did with what he asked on earlier calls: his call-born lines in the chats of the call's world
    * and of every other world of the same owner (test worlds left out), each with its ticket row and the desk's reply.
@@ -3694,17 +3690,30 @@ export function createApp(
     `When he asks for the Team desk, his ${TEAM_DESK_MANAGER} or ${boardManager(readManagers(pursuits.homeDir()))?.name ?? "the board manager"}, or for another objective's manager by name, hand him over on this same call: say in one line who you pass him to, then call switch_to (to: "desk" for the ${TEAM_DESK_MANAGER}, or the manager's name). Never say you cannot pass the call.`;
   // a call changes his objectives on his yes (voice/objectiveChange.ts): the objective manager its own, the
   // Team desk manager any across objectives; written by scripts/objective_change.py, then his screens re-read them now.
-  const objectiveChanges = createObjectiveChanges({
-    run: opts.voice?.changes ?? scriptRunner(() => pursuits.homeDir()),
-    wrote: () => {
-      pursuits.clear();
-      scorecardsBuilt.clear();
-      objectivesMemo = undefined;
-      void keptScorecards.refresh();
-      void readObjectiveCards();
-      void readObjectives();
-    },
-  });
+  const objectivesWrote = () => {
+    pursuits.clear();
+    scorecardsBuilt.clear();
+    objectivesMemo = undefined;
+    void keptScorecards.refresh();
+    void readObjectiveCards();
+    void readObjectives();
+  };
+  const objectiveWriter = opts.voice?.changes ?? scriptRunner(() => pursuits.homeDir());
+  const objectiveChanges = createObjectiveChanges({ run: objectiveWriter, wrote: objectivesWrote });
+  // the social product's New objective screen makes an objective through the same writer (add_objective), in the same
+  // shape as every other; his press on Create is his yes. The owner's own, from his own worlds (asHomeWorldAt runs it as the
+  // home world, whose data repo holds his one list); any other world or login gets 403.
+  const screenObjective = screenObjectives({ run: objectiveWriter, wrote: objectivesWrote, owner: ownerName, product: socialProduct });
+  asHomeWorldAt(api, ["/objectives/new", "/objectives/new/preview"], (w, email) => isHomeDataWorld(db, w) || isOwnerLoginEmail(email));
+  for (const [route, step] of [["/objectives/new/preview", "preview"], ["/objectives/new", "create"]] as const)
+    api.post(route, async (c) => {
+      const a = currentAuth();
+      if (!hasOwnerPower(a?.identity, a?.mode) || (store.tenant ?? homeWorld()) !== homeWorld())
+        return c.json({ error: { code: "owner_only", message: "only the owner makes an objective, from his own workspace" } }, 403);
+      const body = (await c.req.json().catch(() => ({}))) as ScreenObjectiveInput;
+      const r = await screenObjective[step](body);
+      return r.ok ? c.json(r) : c.json({ error: { code: "refused", message: r.reason } }, 422);
+    });
   const voice = createVoice({
     // every call hands over to the Team desk manager on the same line
     instructions: () => `${voiceInstructions()}\n${handoverLine()}\n${changeRule()}`,
@@ -3896,8 +3905,12 @@ export function createApp(
     let v = campaignVoices.get(m.id);
     if (!v) {
       const world = milestoneWorld(db, m.id);
+      // the objective this campaign moves (its manager answers the campaign's call, in that manager's own voice)
+      const oid = () => objectiveFor(m).objective;
       v = createVoice({
         ...voiceBase,
+        eleven: campaignEleven,
+        speakerVoice: (lang) => ((o) => (o ? (voiceOf(managerOfObjective(readManagers(pursuits.homeDir()), o), lang) ?? readManagerVoice(pursuits.homeDir(), lang)?.voice_id) : undefined))(oid()),
         scope: { world, milestoneId: m.id },
         // one of the owner's own milestones (a Team home card's Call) is a milestone, not a campaign.
         instructions: () => {
@@ -3912,7 +3925,12 @@ export function createApp(
         quickStatus: () => campaignStatus(world, m.id, world === DEFAULT_TENANT ? "milestone" : "campaign"),
         brief: () => milestoneBrief(m.id, world),
         // its own level first (spine state, its objective's key results, plan, where we are, asks), then the world's campaigns.
-        context: async () => [await campaignLevel(m.id).catch(() => ""), world === DEFAULT_TENANT ? "" : worldCallKnows(world)].filter(Boolean).join("\n\n"),
+        // then its objective's chapters, injected per call like the objective page's call (the agent is a preset).
+        context: async () => {
+          const o = oid();
+          const n = o ? pursuits.doc()?.pursuits.find((p) => p.id === o)?.name : undefined;
+          return [await campaignLevel(m.id).catch(() => ""), o ? objectiveChapters(pursuits.homeDir(), o, n) : "", world === DEFAULT_TENANT ? "" : worldCallKnows(world)].filter(Boolean).join("\n\n");
+        },
       });
       campaignVoices.set(m.id, v);
     }
@@ -5164,6 +5182,8 @@ export function createApp(
       const repo = process.env.CONSOLE_CLINICS_DIR ? dir : (resolveRepo(read.reposRoot, homeRepo())?.path ?? dir);
       return clinicWrite(repo, path.relative(repo, path.join(dir, `${slug}.json`)), make, msg);
     },
+    // an approved learning is one line in the receptionist's Learnings chapter (clinicLearn.ts)
+    writeRepo: clinicWrite,
     clinics: clinicsIn(clinicsDir),
     // Epic Clinic's product file names the clinic's chapters (docs/totems/epic-clinic.json)
     home: () => (process.env.CONSOLE_CLINICS_DIR ? path.dirname(path.dirname(process.env.CONSOLE_CLINICS_DIR)) : resolveRepo(read.reposRoot, homeRepo())?.path),
@@ -5187,6 +5207,7 @@ export function createApp(
     clinics: clinicsIn(clinicsDir),
     tabs: () => clinicTabs(clinicHome()),
     chaptersHere: (slug) => clinicDemo.chapters(slug),
+    decideHere: (id, b) => clinicDemo.decideLearning(id, b),
     callLinkHere: (c) => (c.boss ? publicDemo(c.slug, clinicDemo.demoLink(c.slug)) : undefined),
     setupLinkHere: (c) => clinicDemo.setupLink(c.slug),
     publicBase: clinicPublicBase,

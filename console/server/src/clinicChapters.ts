@@ -4,6 +4,8 @@ import type { DB } from "./db.js";
 import type { Clinic } from "./clinicDemo.js";
 import type { ClinicTicket } from "./clinicFollowUp.js";
 import { brandFoot, brandHead, brandNav } from "./clinicBrand.js";
+import type { LearnProposal } from "./clinicLearn.js";
+import type { Learning } from "./learnings.js";
 
 /**
  * Epic Clinic's own chapters: Customers, Training and the Monday briefing (the owner's mock-up deck, 29 Nov:
@@ -304,6 +306,11 @@ export interface ChaptersData {
    * card per call a caller spoke on, green when the agent settled it, a task when it needs a person. */
   inbox: InboxCard[];
   voice: string;
+  /** what she proposed to learn on her calls, waiting on a person: the inbox shows each first, to approve,
+   * edit or reject; only an approved one reaches her Learnings. */
+  proposals?: LearnProposal[];
+  /** her Learnings chapter, newest first: what the practice approved. */
+  learned?: Learning[];
 }
 export interface InboxCard {
   /** the newest call of this caller */
@@ -448,6 +455,13 @@ td.n{font-variant-numeric:tabular-nums}
 .inbox b{display:block;margin-top:4px;font-weight:600}
 .inbox p{margin:4px 0 0}
 .inbox span.meta{display:block;font-size:.8125rem;color:var(--muted);margin-top:4px}
+.inbox li.learn{border-left-color:var(--ink-2)}
+.inbox li.learn .st{color:var(--ink-2)}
+.inbox form{margin-top:10px;display:grid;gap:8px}
+.inbox textarea{width:100%;min-height:3.2em;font:inherit;padding:8px 10px;border:1px solid var(--rule);border-radius:8px;background:var(--paper);color:var(--ink);resize:vertical}
+.inbox .acts{display:flex;flex-wrap:wrap;gap:8px}
+.inbox button{font:inherit;font-size:.875rem;padding:6px 14px;border-radius:999px;border:1px solid var(--rule);background:var(--paper);color:var(--ink);cursor:pointer}
+.inbox button.yes{background:var(--ink);color:var(--paper);border-color:var(--ink)}
 :target{outline:2px solid var(--signal);outline-offset:6px;border-radius:4px}
 @media (max-width:40rem){.flow i{display:none}.flow div{flex-basis:100%}th:nth-child(3),td:nth-child(3){display:none}}
 `;
@@ -455,7 +469,8 @@ td.n{font-variant-numeric:tabular-nums}
 /** one clinic's chapters, one page: the answer, the loop drawn in one line, then each chapter of its product file. */
 export function chaptersPage(c: Clinic, d: ChaptersData): string {
   const who = c.receptionist ?? c.ours?.name ?? "Your receptionist";
-  const tasks = d.inbox.filter((x) => x.state === "task").length;
+  const proposals = d.proposals ?? [];
+  const tasks = d.inbox.filter((x) => x.state === "task").length + proposals.length;
   const w = d.week;
   const b = briefingLines(c, w);
   const answer = `${who} answered ${w.answered} of ${w.calls} call${w.calls === 1 ? "" : "s"} this week, remembered ${w.remembered} returning caller${w.remembered === 1 ? "" : "s"} and could not answer ${w.couldNot.length} question${w.couldNot.length === 1 ? "" : "s"}.`;
@@ -492,6 +507,12 @@ ${
     ? `<ul class="list">${c.training.map((t) => `<li>${esc(t.lesson)}<span>${esc(t.from)}${t.at ? `, ${esc(sayDay(t.at))}` : ""}</span></li>`).join("")}</ul>`
     : `<p class="empty">Nothing taught yet beyond the practice's sheet.</p>`
 }
+<h3 style="margin-top:24px">What she learned from calls</h3>
+${
+  d.learned?.length
+    ? `<ul class="list" data-testid="learned">${d.learned.map((l) => `<li>${esc(l.text)}<span>${esc(l.from || "her Learnings")}, ${esc(sayDay(l.at))}</span></li>`).join("")}</ul>`
+    : `<p class="empty">Nothing yet. What she proposes on a call reaches her only after you approve it in the Inbox.</p>`
+}
 <p class="small" style="margin-top:12px">Also on her sheet: ${Object.values(c.hours).filter((h) => h.length).length} opening days, ${c.services.length} treatments with prices, ${(c.insurers ?? []).length} schemes, ${(c.notes ?? []).length} notes.</p>
 <h3 style="margin-top:28px">How it is measured, last seven days</h3>
 <div class="nums">${b.rows
@@ -501,8 +522,17 @@ ${
 <h3 style="margin-top:28px">To teach her next</h3>
 ${w.couldNot.length ? `<ul class="list">${w.couldNot.map((n) => `<li>${esc(n)}<span>She could not answer it, so the team got a task</span></li>`).join("")}</ul>` : `<p class="empty">Nothing: she answered every question this week.</p>`}`,
   };
-  const inbox = d.inbox.length
-    ? `<ul class="inbox">${d.inbox
+  const learnCards = proposals
+    .map(
+      (p) => `<li class="learn" data-proposal="${esc(p.id)}"><span class="st">${esc(who)} wants to learn this</span>
+<b>${esc(p.text)}</b><p>${p.about === "caller" ? `About a caller${p.who ? `, ${esc(p.who)}` : ""}` : "About the practice"}. She uses it on her next calls only if you approve it.</p>
+<form method="post" action="learnings/${esc(p.id)}"><label class="small" for="t-${esc(p.id)}">Edit before you approve, if needed</label><textarea id="t-${esc(p.id)}" name="text" maxlength="240">${esc(p.text)}</textarea>
+<div class="acts"><button class="yes" name="action" value="approve" data-testid="learn-approve">Approve</button><button name="action" value="edit">Save edit</button><button name="action" value="reject" data-testid="learn-reject">Reject</button></div></form>
+<span class="meta">From a call · ${esc(when(p.at))}</span></li>`,
+    )
+    .join("\n");
+  const inbox = d.inbox.length || proposals.length
+    ? `<ul class="inbox">${learnCards}${d.inbox
         .map(
           (x) => `<li class="${x.state}" data-call="${esc(x.call)}"${x.calls.length > 1 ? ` data-calls="${esc(x.calls.join(" "))}"` : ""}><span class="st">${x.state === "task" ? "Needs you" : `Settled by ${esc(who)}`}</span>
 <b>${esc(x.asked)}</b>${x.lines.map((l) => `<p>${esc(l)}</p>`).join("")}<span class="meta">${esc(x.who)}${x.calls.length > 1 ? ` · called ${x.calls.length} times` : ""} · ${x.calls.length > 1 ? "last " : ""}${esc(when(x.at))}</span></li>`,
@@ -524,7 +554,7 @@ ${brandNav(c.sales?.company ?? "Epic Desk")}
 <div><b>Monday briefing</b><span>Her week, to you on WhatsApp</span></div>
 </div>
 <nav class="tabs" aria-label="Chapters"><a href="#inbox">Inbox</a>${tabs.map((t) => `<a href="#${esc(t.id)}">${esc(t.label)}</a>`).join("")}<a href="#briefing">Briefing</a></nav>
-<section class="ch" id="inbox"><h2>Inbox</h2><p class="holds" data-testid="inbox-count">${tasks} need${tasks === 1 ? "s" : ""} you, ${d.inbox.length - tasks} settled by ${esc(who)}. Every caller is one card, however often they call: green when ${esc(who)} settled it, a task when it needs a person.</p>${inbox}</section>
+<section class="ch" id="inbox"><h2>Inbox</h2><p class="holds" data-testid="inbox-count">${tasks} need${tasks === 1 ? "s" : ""} you, ${d.inbox.filter((x) => x.state === "settled").length} settled by ${esc(who)}. Every caller is one card, however often they call: green when ${esc(who)} settled it, a task when it needs a person. What she wants to learn waits on your yes.</p>${inbox}</section>
 ${tabs.map((t) => `<section class="ch" id="${esc(t.id)}"><h2>${esc(t.label)}</h2>${t.holds ? `<p class="holds">${esc(t.holds)}</p>` : ""}${section[t.id]()}</section>`).join("\n")}
 <section class="ch" id="briefing"><h2>Monday briefing</h2><p class="holds">Every Monday morning her week reaches you on WhatsApp, as this card.</p>
 <div class="brief"><h3>${esc(b.title)}</h3><p class="small">${esc(sayDay(w.from))} to ${esc(sayDay(w.to))}</p>

@@ -172,7 +172,7 @@ describe("New campaign in a repo that runs campaigns", () => {
     const create = vi.spyOn(api, "createNamedCampaign").mockResolvedValue({ milestoneId: "ms-new" } as never);
     render(
       <SkinProvider skin={SKINS.social}>
-        <MemoryRouter initialEntries={["/campaigns/new"]}>
+        <MemoryRouter initialEntries={["/campaigns/new?campaign=1"]}>
           <Routes>
             <Route path="/campaigns/new" element={<NewCampaignPage />} />
             <Route path="/milestones/:id" element={<div>campaign page</div>} />
@@ -209,6 +209,8 @@ describe("a customer's workspace (one campaign repo)", () => {
   it("Add campaign opens straight on the new campaign: no repo to pick, no repo name shown", async () => {
     vi.spyOn(api, "listCampaignRepos").mockResolvedValue([{ name: "es-acme-1f2e", hasPack: true, campaign: true }]);
     vi.spyOn(api, "campaignTemplate").mockResolvedValue({ source: { name: "The template", url: "https://x" }, parts: [], plan: {} } as never);
+    // a customer's own world (never his): New objective stays its campaign wizard
+    vi.spyOn(api as unknown as { getMe: () => Promise<unknown> }, "getMe").mockResolvedValue({ tenant: { id: "es-acme" } });
     const create = vi.spyOn(api, "createNamedCampaign").mockResolvedValue({ milestoneId: "ms-new" } as never);
     render(
       <SkinProvider skin={SKINS.social}>
@@ -225,7 +227,7 @@ describe("a customer's workspace (one campaign repo)", () => {
     expect(screen.queryByText(/es-acme-1f2e/)).toBeNull();
     fireEvent.change(within(form).getByLabelText("Name"), { target: { value: "LinkedIn founders" } });
     fireEvent.click(within(form).getByTestId("named-campaign-create"));
-    await waitFor(() => expect(create).toHaveBeenCalledWith("social", expect.objectContaining({ repo: "es-acme-1f2e", name: "LinkedIn founders" })));
+    await waitFor(() => expect(create).toHaveBeenCalledWith("es-acme", expect.objectContaining({ repo: "es-acme-1f2e", name: "LinkedIn founders" })));
     expect(await screen.findByText("campaign page")).toBeTruthy();
   });
 });

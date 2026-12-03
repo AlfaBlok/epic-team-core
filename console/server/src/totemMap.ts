@@ -2,7 +2,8 @@ import { repoKey } from "./adapters/repoNames.js";
 import fs from "node:fs";
 import path from "node:path";
 import { homeRepo } from "./identity.js";
-import { parsePursuits, PURSUITS_FILE } from "./pursuits.js";
+import { parsePursuits } from "./pursuits.js";
+import { objectiveCard, readObjectivesText } from "./objectivesStore.js";
 
 /**
  * Root L-77 (the owner, 2026-11-16: "we also tell the personas, here
@@ -32,13 +33,13 @@ export interface TotemLives {
   /** no file: where it is in words (or why there is none yet). */
   note?: string;
   /**
-   * the objective's plan: resolved from the `plan` entry of the product's objectives in the objectives file (the one
+   * the objective's plan: resolved from the `campaignPlan` entry of the product's objectives in the objectives file (the one
    * source the Plan tab reads too), to that campaign spine's `## Plan` section; none named: a note, shown empty.
    */
   plan?: boolean;
   /**
    * the wheel's plan: each objective's
-   * own `plan` block in docs/scorecards/<id>.json, how its key results get to green; resolved to a note naming where.
+   * own `plan` (docs/pursuits.json) and its key results' `plan` (docs/key-results.json), how they get to green; resolved to a note naming where.
    */
   wheelPlan?: boolean;
 }
@@ -160,10 +161,10 @@ export function readMaps(homeDir: string | undefined): TotemMaps {
     if (m) products.push(m);
   }
   products.sort((a, b) => (a.order ?? 99) - (b.order ?? 99) || a.name.localeCompare(b.name));
-  // a plan totem: where its objective's `plan` entry points (one source with the Plan tab), never a copy in the map file
+  // a plan totem: where its objective's `campaignPlan` entry points (one source with the Plan tab), never a copy in the map file
   let plans = new Map<string, { repo: string; path: string }>();
   try {
-    plans = new Map(parsePursuits(fs.readFileSync(path.join(homeDir, PURSUITS_FILE), "utf8")).pursuits.flatMap((p) => (p.plan ? [[p.id, p.plan] as const] : [])));
+    plans = new Map(parsePursuits(readObjectivesText(homeDir) ?? "").pursuits.flatMap((p) => (p.plan ? [[p.id, p.plan] as const] : [])));
   } catch {
     /* no objectives file: plan totems stay unnamed */
   }
@@ -174,22 +175,23 @@ export function readMaps(homeDir: string | undefined): TotemMaps {
         return {
           ...t,
           lives: {
-            note: `each objective's own plan, per key result how it gets to green (how, steps, green when, if it stalls; never its numbers or tickets again): each key result's own \`plan\` (its stations in order) in docs/scorecards/<objective id>.json (GET /api/pursuits/<id>/plan); ${written.length ? `written for ${written.join(", ")}` : "none written yet"}`,
+            note: `each objective's own plan, per key result how it gets to green (how, steps, green when, if it stalls; never its numbers or tickets again): each key result's own \`plan\` (its stations in order) in docs/key-results.json (GET /api/pursuits/<id>/plan); ${written.length ? `written for ${written.join(", ")}` : "none written yet"}`,
             wheelPlan: true,
           },
         };
       }
       if (!t.lives.plan) return t;
       const at = p.objectives.map((o) => plans.get(o)).find(Boolean);
-      return { ...t, lives: at ? { repo: at.repo, path: at.path, section: "Plan", plan: true } : { note: "no plan named yet (its objective has no plan entry in docs/pursuits.json)", plan: true } };
+      return { ...t, lives: at ? { repo: at.repo, path: at.path, section: "Plan", plan: true } : { note: "no plan named yet (its objective has no campaignPlan entry in docs/pursuits.json)", plan: true } };
     });
   return { statement, every, products };
 }
 
-/** an objective's wheel plan has a line or a step in its key results file. */
+/** an objective's wheel plan has a line or a step: its own `plan` or its key results' (objectivesStore.ts card). */
 function wheelPlanWritten(homeDir: string, id: string): boolean {
   try {
-    const card = JSON.parse(fs.readFileSync(path.join(homeDir, "docs/scorecards", `${id}.json`), "utf8")) as { plan?: { line?: unknown; steps?: unknown; keyResults?: unknown }; keyResults?: { plan?: unknown }[] };
+    const card = objectiveCard(homeDir, id) as { plan?: { line?: unknown; steps?: unknown; keyResults?: unknown }; keyResults?: { plan?: unknown }[] } | undefined;
+    if (!card) return false;
     const plan = card.plan;
     if (Array.isArray(card.keyResults) && card.keyResults.some((k) => !!k && typeof k.plan === "object" && k.plan !== null)) return true; // plans held by their key results
     return !!plan && ((typeof plan.line === "string" && !!plan.line.trim()) || (Array.isArray(plan.keyResults) && plan.keyResults.length > 0) || (Array.isArray(plan.steps) && plan.steps.length > 0));
@@ -213,7 +215,7 @@ const whereOf = (t: Totem): string =>
   t.lives.board
     ? `launch board lights of ${t.lives.board} (GET /api/launch-board)`
     : t.lives.repo && t.lives.path
-    ? `${t.lives.repo} ${t.lives.path}${t.lives.section ? ` § ${t.lives.section}` : ""}${t.lives.plan ? " (its objective's plan entry in docs/pursuits.json)" : ""}`
+    ? `${t.lives.repo} ${t.lives.path}${t.lives.section ? ` § ${t.lives.section}` : ""}${t.lives.plan ? " (its objective's campaignPlan entry in docs/pursuits.json)" : ""}`
     : t.lives.note ?? "not placed yet";
 
 export const MAP_HEAD = "## The map: read these chapters first, write back into them last (root L-77)";

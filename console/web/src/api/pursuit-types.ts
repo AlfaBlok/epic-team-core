@@ -245,8 +245,9 @@ export interface ObjectiveBlueprint {
   truths: string[];
   /** the parts of what is being built */
   parts: string[];
-  /** the engine's own blueprint (how every app is built), markdown, shown under the objective's own */
-  engine?: { path: string; text: string };
+  /** the engine's own blueprint (how every app is built), markdown, shown under the objective's own; `own`: it
+   * is this objective's blueprint (the Kernel's), shown whole and open as the one blueprint */
+  engine?: { path: string; text: string; own?: true };
 }
 export interface WheelPlan {
   id: string;

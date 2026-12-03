@@ -29,6 +29,8 @@ export const OUTCOMES_PATH = "outcomes";
 export const VOICE_NOTES_PATH = "voice-notes";
 /** the voice notes kept on this device: waiting to send, and the last few sent. */
 export const ON_DEVICE_PATH = "voice-on-device";
+/** the place for a long note (the link a WhatsApp reply gives): the same page, a name he can say. */
+export const LONG_NOTES_PATH = "long-notes";
 /** the objectives coach call: one link he opens on his phone. */
 export const COACH_PATH = "coach";
 /** the briefing call: what happened since his last briefing, then his notes to the Team desk. */

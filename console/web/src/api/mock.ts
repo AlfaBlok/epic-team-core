@@ -24,7 +24,7 @@ import { sampleDeck, sampleDeckCards, sampleDeckList, sampleRocks } from "@/lib/
 import { usageTotals } from "./mockUsage";
 import { unblockerStats } from "./mockUnblocker";
 import { mockCredits } from "./mockCredits";
-import type { CampaignInput, JobInput, NamedCampaignInput } from "./campaign-types";
+import type { CampaignInput, JobInput, NamedCampaignInput, ScreenObjectiveInput } from "./campaign-types";
 import { MOCK_CAMPAIGN_REPOS, mockCampaignCard, mockCampaignPlan } from "./mockCampaigns";
 import type { ConsoleMessage, OwnerActivity, OwnerResponse, LaptopSession, WaitingItem } from "./inbox-types";
 import { homeWorld, mainHost, ownerName, socialWorld, workerHost } from "@/lib/identity";
@@ -1703,6 +1703,17 @@ const mockMail = () => ({
     async createCampaign(tenantId: string, input: CampaignInput) {
       const p = mockCampaignPlan(tenantId, input);
       return ok({ ...p, milestoneId: p.milestone.id ?? "m-new-campaign", commits: [] });
+    },
+    // the one writer's answers, as the server gives them (nothing is stored in the sample).
+    async previewObjective(input: ScreenObjectiveInput) {
+      const name = input.name.includes(":") ? input.name : `${input.product ?? "SocialApp"}: ${input.name}`;
+      const id = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+      const krs = input.keyResults.filter((k) => k.trim());
+      return ok({ ok: true as const, objective: id, objectiveName: name, readBack: `I'll add the objective ${name} to your list, with ${krs.length} key result${krs.length === 1 ? "" : "s"}: ${krs.join("; ")}. Shall I?` });
+    },
+    async createObjective(input: ScreenObjectiveInput) {
+      const p = await this.previewObjective(input);
+      return ok({ ok: true as const, id: "oc_sample", objective: p.objective, objectiveName: p.objectiveName, commit: "" });
     },
 
     /** the mock stores nothing; it answers like the server with the id the upload would get. */

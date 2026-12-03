@@ -1,19 +1,17 @@
-import { useEffect } from "react";
+import { Navigate } from "react-router-dom";
 import { api } from "@/api";
 import type { EngineShare } from "@/api/pursuit-types";
 import { useQuery } from "@/lib/data";
 import { cn } from "@/lib/utils";
-import { PageTrail } from "@/components/PageTrail";
-import { pursuitHref } from "@/lib/pursuitRoutes";
 
-/** the objective this page serves (docs/pursuits.json one-engine); its key results link here too. */
+/** the objective this section serves (docs/pursuits.json one-engine); its key results link here too. */
 const OBJECTIVE = { id: "one-engine", name: "Kernel: Run every product on one engine" };
 
 /**
  * Engine share. The owner's call call_edd801b7, 29 Nov (Log/2026-11-29.md#^e-5b1cad): "And how many are using
  * like 80% of the kernel? ... this is another kind of piece of like a URL that I want to visit, and I want it to give me a
- * clear answer." The answer first, then one bar per product against the 80% line (a comparison, side by side), then each
- * product's kernel parts and what it runs outside, then how it is measured. Every number is read from the code and config by
+ * clear answer." A section of the one blueprint: the answer first, then one bar per product against the 80% line, then a
+ * short table, how it is measured folded. Every number is read from the code and config by
  * scripts/engine_checks.py into docs/engine/share.json; this page only shows it.
  */
 
@@ -54,84 +52,71 @@ function Bars({ data }: { data: EngineShare }) {
   );
 }
 
-function Product({ p, target }: { p: EngineShare["products"][number]; target: number }) {
-  const ok = p.share >= target;
+/** where the engine share lives now: a section of the one blueprint, on the Kernel's Blueprint tab. */
+export const ENGINE_SHARE_HREF = `/sets/${OBJECTIVE.id}?tab=blueprint&focus=engine-share`;
+
+/**
+ * The engine share as a section of the one blueprint (his words on the old page, 3 Dec: "this looks extremely messy ...
+ * This page will get lost"): one line, one chart, one short table; how it is measured stays folded.
+ */
+export function EngineShareSection() {
+  const { data, error, loading } = useQuery(() => (api.getEngineShare ? api.getEngineShare() : Promise.reject(new Error("not here"))), []);
   return (
-    <section id={`product-${p.id}`} className="scroll-mt-20 rounded-lg border bg-card" data-testid="engine-share-product">
-      <header className="flex items-baseline justify-between gap-3 border-b px-4 py-3 sm:px-6">
-        <h2 className="text-base font-semibold">{p.name}</h2>
-        <span className={cn("text-sm", ok ? "text-emerald-700 dark:text-emerald-400" : "text-muted-foreground")}>
-          {p.on} of {p.of} kernel parts · {pct(p.share)}
-        </span>
-      </header>
-      <ul className="grid px-4 py-2 sm:px-6">
-        {p.parts.map((x) => (
-          <li key={x.id} className="flex items-baseline gap-3 border-b border-dashed py-1.5 text-sm last:border-b-0">
-            <span className={cn("w-4 shrink-0 font-mono", x.on ? "text-emerald-700 dark:text-emerald-400" : "text-muted-foreground")} aria-label={x.on ? "on the engine" : "not on the engine"}>
-              {x.on ? "✓" : "✗"}
-            </span>
-            <span className="w-24 shrink-0 font-medium">{x.name}</span>
-            <span className="min-w-0 break-words text-muted-foreground">{x.why}</span>
-          </li>
-        ))}
-      </ul>
-      <div className="border-t px-4 py-3 text-sm sm:px-6">
-        <div className="mb-1 text-xs uppercase tracking-wider text-muted-foreground">Runs outside the engine</div>
-        {p.outside.length ? (
-          <>
-            <div>
-              {p.outside.length} file{p.outside.length === 1 ? "" : "s"} of its own app or server code
-            </div>
-            <ul className="mt-1 grid gap-0.5">
-              {p.outside.slice(0, 5).map((f) => (
-                <li key={f} className="break-all font-mono text-[12px] text-muted-foreground">
-                  {f}
+    <section id="engine-share" className="grid scroll-mt-20 gap-3 rounded-xl border bg-card p-4" data-testid="engine-share">
+      <h2 className="text-base font-semibold">How much of the engine each product runs on</h2>
+      {loading && !data ? (
+        <p className="text-sm text-muted-foreground">Reading the engine share…</p>
+      ) : error || !data ? (
+        <p className="text-sm text-muted-foreground">No engine share reading yet.</p>
+      ) : (
+        <>
+          <p className="text-lg font-medium leading-snug" data-testid="engine-share-answer">
+            {data.n} of {data.of} products run on {pct(data.target)} or more of the shared engine.
+          </p>
+          <Bars data={data} />
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm" data-testid="engine-share-table">
+              <thead>
+                <tr className="border-b text-left text-xs text-muted-foreground">
+                  <th className="py-1.5 pr-3 font-medium">Product</th>
+                  <th className="py-1.5 pr-3 font-medium">Engine parts</th>
+                  <th className="py-1.5 pr-3 font-medium">Not yet on the engine</th>
+                  <th className="py-1.5 text-right font-medium">Own code outside</th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.products.map((p) => (
+                  <tr key={p.id} id={`product-${p.id}`} className="border-b border-dashed last:border-b-0" data-testid="engine-share-product">
+                    <td className="py-1.5 pr-3 font-medium">{p.name}</td>
+                    <td className="py-1.5 pr-3 tabular-nums">
+                      {p.on} of {p.of}
+                    </td>
+                    <td className="py-1.5 pr-3 text-muted-foreground">{p.parts.filter((x) => !x.on).map((x) => x.name).join(", ") || "none"}</td>
+                    <td className="py-1.5 text-right tabular-nums text-muted-foreground">{p.outside.length ? `${p.outside.length} file${p.outside.length === 1 ? "" : "s"}` : "none"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <details className="text-sm" data-testid="engine-share-how">
+            <summary className="cursor-pointer text-muted-foreground">How it is measured, {when(data.measuredAt)}</summary>
+            <p className="mt-2 text-muted-foreground">{data.rule}</p>
+            <ul className="mt-1 grid gap-1">
+              {Object.entries(data.tests).map(([id, t]) => (
+                <li key={id} className="flex gap-3">
+                  <span className="w-24 shrink-0 font-medium">{data.products[0]?.parts.find((x) => x.id === id)?.name ?? id}</span>
+                  <span className="text-muted-foreground">{t}</span>
                 </li>
               ))}
-              {p.outside.length > 5 ? <li className="text-xs text-muted-foreground">and {p.outside.length - 5} more</li> : null}
             </ul>
-          </>
-        ) : (
-          <div className="text-muted-foreground">Nothing: none of its own repos holds app or server code.</div>
-        )}
-      </div>
+          </details>
+        </>
+      )}
     </section>
   );
 }
 
+/** the old address: it leads to the section of the one blueprint, so nothing is lost. */
 export function EngineSharePage() {
-  const { data, error, loading } = useQuery(() => (api.getEngineShare ? api.getEngineShare() : Promise.reject(new Error("not here"))), []);
-  useEffect(() => {
-    document.title = "Engine share";
-  }, []);
-  if (loading && !data) return <div className="p-6 text-sm text-muted-foreground">Reading the engine share…</div>;
-  if (error || !data) return <div className="p-6 text-sm text-muted-foreground">No engine share reading yet.</div>;
-  return (
-    <div className="mx-auto grid w-full max-w-3xl gap-5 px-4 py-6 sm:px-6" data-testid="engine-share">
-      <PageTrail steps={[{ label: "Menu" }, { label: "Tools" }, { label: "Engine share" }]} objective={{ ...OBJECTIVE, to: pursuitHref(OBJECTIVE.id) }} />
-      <div className="rounded-lg border border-l-[6px] border-l-foreground/70 bg-card px-4 py-4 sm:px-6" id="answer" data-testid="engine-share-answer">
-        <div className="text-[11px] uppercase tracking-wider text-muted-foreground">Engine share</div>
-        <h1 className="mt-1 text-2xl font-semibold leading-tight sm:text-3xl">
-          {data.n} of {data.of} products run on {pct(data.target)} or more of the shared engine
-        </h1>
-        <div className="mt-1 text-xs text-muted-foreground">Measured from the code {when(data.measuredAt)}</div>
-      </div>
-      <Bars data={data} />
-      {data.products.map((p) => (
-        <Product key={p.id} p={p} target={data.target} />
-      ))}
-      <section className="grid gap-2 text-sm" id="how" data-testid="engine-share-how">
-        <h2 className="text-base font-semibold">How it is measured</h2>
-        <p className="text-muted-foreground">{data.rule}</p>
-        <ul className="grid gap-1">
-          {Object.entries(data.tests).map(([id, t]) => (
-            <li key={id} className="flex gap-3">
-              <span className="w-24 shrink-0 font-medium">{data.products[0]?.parts.find((x) => x.id === id)?.name ?? id}</span>
-              <span className="text-muted-foreground">{t}</span>
-            </li>
-          ))}
-        </ul>
-      </section>
-    </div>
-  );
+  return <Navigate to={ENGINE_SHARE_HREF} replace />;
 }

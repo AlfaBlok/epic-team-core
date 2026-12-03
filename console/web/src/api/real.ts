@@ -527,6 +527,8 @@ export function createRealClient(): ApiClient {
     listCampaignRepos: (tenantId) => call("GET", `/tenants/${encodeURIComponent(tenantId)}/campaigns/repos`),
     previewCampaign: (tenantId, input) => call("POST", `/tenants/${encodeURIComponent(tenantId)}/campaigns/preview`, input),
     createCampaign: (tenantId, input) => call("POST", `/tenants/${encodeURIComponent(tenantId)}/campaigns`, input),
+    previewObjective: (input) => call("POST", "/objectives/new/preview", input),
+    createObjective: (input) => call("POST", "/objectives/new", input),
     addJob: (tenantId, input) => call("POST", `/tenants/${encodeURIComponent(tenantId)}/jobs`, input),
     createNamedCampaign: (tenantId, input) => call("POST", `/tenants/${encodeURIComponent(tenantId)}/campaigns/named`, input),
     campaignTemplate: (tenantId) => call("GET", `/tenants/${encodeURIComponent(tenantId)}/campaigns/template`),

@@ -1,7 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { csvOf } from "./totemMap.js";
-import { parsePursuits, PURSUITS_FILE } from "./pursuits.js";
+import { parsePursuits } from "./pursuits.js";
+import { readObjectivesText } from "./objectivesStore.js";
 
 /**
  * The owner, 2026-11-18: "the wheel object can have several tracker
@@ -92,12 +93,9 @@ function defs(v: unknown): Def[] {
 /** one wheel's tables with their rows; null when no objective has that id. */
 export function wheelTrackers(home: string | undefined, wheel: string): WheelTrackers | null {
   if (!home || !/^[\w-]+$/.test(wheel)) return null;
-  let pursuit: { id: string; name: string; product?: string } | undefined;
-  try {
-    pursuit = parsePursuits(fs.readFileSync(path.join(home, PURSUITS_FILE), "utf8")).pursuits.find((p) => p.id === wheel);
-  } catch {
-    return null;
-  }
+  const text = readObjectivesText(home);
+  if (text === undefined) return null;
+  const pursuit: { id: string; name: string; product?: string } | undefined = parsePursuits(text).pursuits.find((p) => p.id === wheel);
   if (!pursuit) return null;
   const dir = path.join(home, "docs/totems");
   let frame: Def[] = [], mine: Def[] = [], product = pursuit.product;

@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { keyResultsOf } from "./objectivesStore.js";
 
 /**
  * The objective each homed file was made for, when its row's spine sits in no objective's tree (the owner's ask: "place
@@ -7,7 +8,7 @@ import path from "node:path";
  * the tree alone left most of them on none.
  *
  * In order, the first that answers:
- *   kr     a key result lists the row in its `work` (docs/scorecards/<objective id>.json): the objective it moves;
+ *   kr     a key result lists the row in its `work` (docs/key-results.json): the objective it moves;
  *   epic   the row's epic (E907-S3 -> EPIC-907 of the same repo) in `objectiveByEpic` of docs/pages/registry.json,
  *          the same map that places the pages (scripts/pages.py place);
  *   path   the longest prefix in `objectiveByPath` of that registry, for a file no row made (a persona's daily notes).
@@ -48,9 +49,8 @@ export function readPlaceMaps(homeDir: string | undefined): PlaceMaps {
   const live = new Set(pursuits.map((p) => p.id));
   const kr = new Map<string, string[]>();
   for (const p of pursuits) {
-    const sc = readJson(path.join(homeDir, "docs/scorecards", `${p.id}.json`)) as { keyResults?: { work?: unknown[] }[] } | undefined;
-    for (const k of sc?.keyResults ?? [])
-      for (const w of k.work ?? []) {
+    for (const k of keyResultsOf(homeDir, p.id) as { work?: unknown[] }[])
+      for (const w of Array.isArray(k.work) ? k.work : []) {
         const key = typeof w === "string" ? w : typeof w === "object" && w ? String((w as { row?: string; code?: string }).row ?? (w as { code?: string }).code ?? "") : "";
         if (!key) continue;
         const was = kr.get(key) ?? [];

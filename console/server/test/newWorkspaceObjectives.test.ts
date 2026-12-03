@@ -7,6 +7,7 @@ import { openDb, type DB } from "../src/db.js";
 import { makeRepo, spineText } from "./reviewFixture.js";
 import { createAuth, hashPassword } from "../src/auth/identity.js";
 import { homeRepo } from "../src/identity.js";
+import { objectiveFiles } from "./helpers/objectivesSeed.js";
 
 /**
  * a fresh paid customer workspace showed "Objectives did not load"
@@ -31,7 +32,7 @@ function setup() {
   const line = { label: "One thing", from: "check", check: "k" };
   makeRepo(dir, homeRepo(), {
     "docs/spines/root.md": spineText("PLAN-0", homeRepo(), []),
-    "docs/pursuits.json": JSON.stringify({
+    ...objectiveFiles({
       pursuits: [
         { id: "house", name: "House: Buy a house", greenWhen: "x", lines: [line] },
         { id: "multi", name: "EpicTeam: Get to MVP", greenWhen: "x", lines: [line], apps: ["console"] },

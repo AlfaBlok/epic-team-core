@@ -70,12 +70,20 @@ export interface AgentLearning {
   at: string;
   text: string;
   from: string;
+  /** its check (a test, a measured number or a gate's rule) and its state at the last run */
+  check?: { kind: "test" | "number" | "rule" | "bad"; cmd: string; expect?: string; state: "passing" | "failing" | "not run"; since?: string };
+  /** what happened before the learning, and after it */
+  before?: { at: string; what: string; link?: string };
+  after?: { at: string; what: string; link?: string };
 }
 export interface WheelLearnings {
   wheel: string;
   dir: string;
   born: number;
   lines: number;
+  /** lines with a passing check; with a before and after too */
+  passing?: number;
+  proven?: number;
   agents: { agent: string; name: string; kind: "persona" | "voice"; file: string; born: boolean; onWheel: boolean; lines: AgentLearning[] }[];
 }
 /** GET /api/persona-log/:wheel: every step an agent took on the wheel, what it did and why, asked by him or

@@ -3,21 +3,20 @@ import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { readWheel, storePersonas, wheelReader } from "../src/wheel.js";
+import { seedObjectives } from "./helpers/objectivesSeed.js";
 
 // the wheel is one record: its objective, key results, map, trackers, plan and personas read in one place.
 const home = fs.mkdtempSync(path.join(os.tmpdir(), "wheel-"));
 const w = (f: string, v: unknown) => (fs.mkdirSync(path.dirname(path.join(home, f)), { recursive: true }), fs.writeFileSync(path.join(home, f), JSON.stringify(v)));
 const totem = (id: string) => ({ id, name: id, shape: "page", tab: id, lives: { note: "here" } });
-w("docs/pursuits.json", {
+seedObjectives(home, {
   version: 1,
   pursuits: [
     { id: "alpha-live", name: "Alpha: 5 testers", greenWhen: "five use it", product: "alpha", epics: [{ repo: "alpha", spine: "docs/spines/root.md" }], plan: { repo: "alpha-social", path: "docs/spines/plan.md" } },
     { id: "parked-one", name: "Beta: later", greenWhen: "x", parked: true },
     { id: "gone", name: "Gone: done", greenWhen: "x", active: false },
   ],
-});
-w("docs/scorecards/alpha-live.json", { keyResults: [{ label: "5 testers signed in", owner: "build", work: ["E907-S3"], evidence: { what: "list", url: "https://x" } }] });
-w("docs/scorecards/parked-one.json", { foldedInto: "alpha-live" });
+}, { "alpha-live": { keyResults: [{ label: "5 testers signed in", owner: "build", work: ["E907-S3"], evidence: { what: "list", url: "https://x" } }] }, "parked-one": { foldedInto: "alpha-live" } });
 w("docs/totems/every-product.json", { totems: [totem("lean-core")], grows: [{ name: "Ideas", from: "his words", lives: "memory" }], trackers: { tables: [{ id: "testers", name: "Testers", columns: ["Name", "Status"] }] } });
 w("docs/totems/alpha.json", { product: "alpha", name: "Alpha", objectives: ["alpha-live"], totems: [totem("pricing")] });
 
@@ -41,7 +40,7 @@ describe("the wheel record", () => {
     expect(x.plan).toEqual({ repo: "alpha-social", path: "docs/spines/plan.md" });
     expect(x.personas).toEqual([{ milestoneId: "ms1", milestone: "Alpha root", persona: "Delivery Manager", enabled: false, parked: false }]);
     expect(x.turner).toBe("off");
-    expect(x.sources.keyResults).toBe("docs/scorecards/alpha-live.json");
+    expect(x.sources.keyResults).toBe("docs/key-results.json (alpha-live)");
   });
   it("lists live objectives only (the one list), parked ones without a rank, and finds a wheel by its spine", () => {
     const r = wheelReader(home);

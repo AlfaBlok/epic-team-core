@@ -8,6 +8,7 @@ import { createProducts, followPart, parseProducts, productOfCampaign } from "..
 import { openDb } from "../src/db.js";
 import { judge } from "../src/auth/routeScope.js";
 import type { Identity } from "../src/auth/identity.js";
+import { seedObjectives } from "./helpers/objectivesSeed.js";
 
 /**
  * a product is defined once (docs/scorecard/products.json names its deck and its kit); several objectives name
@@ -81,16 +82,13 @@ function world() {
     }),
   );
   const line = { label: "Kit", from: "check", check: "k" };
-  fs.writeFileSync(
-    path.join(home, "docs/pursuits.json"),
-    JSON.stringify({
-      pursuits: [
-        { id: "live-testers", name: "Five testers use Live", greenWhen: "five", product: "live", lines: [line] },
-        { id: "live-channels", name: "Live on every channel", greenWhen: "all", product: "live", lines: [line] },
-        { id: "house", name: "The house", greenWhen: "bought", lines: [line] },
-      ],
-    }),
-  );
+  seedObjectives(home, {
+    pursuits: [
+      { id: "live-testers", name: "Five testers use Live", greenWhen: "five", product: "live", lines: [line] },
+      { id: "live-channels", name: "Live on every channel", greenWhen: "all", product: "live", lines: [line] },
+      { id: "house", name: "The house", greenWhen: "bought", lines: [line] },
+    ],
+  });
   const pursuits = createPursuits({ reposRoot: root, board: () => null, git: gitOut(10_000), home: "home_repo" });
   const products = createProducts({ reposRoot: root, pursuits: () => pursuits.get(), home: "home_repo" });
   return { root, pursuits, products };

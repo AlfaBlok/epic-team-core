@@ -126,7 +126,7 @@ import type {
   ChatAttachment,
   ChatHistory,
   MessagesView, OnePager, OnePagerKey, CampaignTotems, ProductNote, WorldCounts, Onboarding, Socials, SelfSetup } from "./types";
-import type { CampaignInput, CampaignList, CampaignPlan, CampaignRepo, CampaignResult, JobInput, JobResult, NamedCampaignInput, NamedCampaignResult, CampaignTemplate, MarketingPlan, MarketingPlanWrite, CampaignBriefings, CampaignOnboarding } from "./campaign-types";
+import type { CampaignInput, CampaignList, CampaignPlan, CampaignRepo, CampaignResult, JobInput, JobResult, NamedCampaignInput, NamedCampaignResult, CampaignTemplate, MarketingPlan, MarketingPlanWrite, CampaignBriefings, CampaignOnboarding, ScreenObjectiveInput, ScreenObjectivePreview, ScreenObjectiveResult } from "./campaign-types";
 import type { AskRelay, ConsoleMessage, OwnerActivity, OwnerResponse, LaptopFor, LaptopSession, LaptopView, RedLine, SaveKeyResult, SnoozeDays, SnoozeHours, StepTickInput, WaitingItem, InboxSearchResult, SpokenRead } from "./inbox-types";
 
 /** GET /api/push. */
@@ -571,6 +571,9 @@ export interface ApiClient {
   listCampaignRepos(tenantId: string): Promise<CampaignRepo[]>;
   previewCampaign(tenantId: string, input: CampaignInput): Promise<CampaignPlan>;
   createCampaign(tenantId: string, input: CampaignInput): Promise<CampaignResult>;
+  /** a new objective from the New objective screen, through the one writer: the read-back first, then Create. */
+  previewObjective(input: ScreenObjectiveInput): Promise<ScreenObjectivePreview>;
+  createObjective(input: ScreenObjectiveInput): Promise<ScreenObjectiveResult>;
   /** Add job (a one-off milestone with an end) in one of the world's repos. */
   addJob(tenantId: string, input: JobInput): Promise<JobResult>;
   /** named campaigns inside a repo: create, rename, replace the plan, retire (pause + hide), restore. */

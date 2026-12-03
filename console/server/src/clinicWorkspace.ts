@@ -52,6 +52,8 @@ export interface ClinicWorkspaceDeps {
   callLinkHere: (c: Clinic) => string | undefined;
   /** the training call link here, when the clinic records are kept here. */
   setupLinkHere?: (c: Clinic) => string | undefined;
+  /** the practice's decision on a receptionist's proposed learning, when the clinic records are kept here. */
+  decideHere?: (id: string, b: { action: string; text?: string; by?: string; slug?: string }) => Promise<unknown>;
   /** the clinic records' own server (clinicForward.ts); unset: they are kept here. */
   de?: ClinicDe;
   fetch?: typeof fetch;
@@ -147,6 +149,43 @@ export function mountClinicWorkspace(api: Hono, d: ClinicWorkspaceDeps) {
       calendar: `/api/tenants/${encodeURIComponent(tenant)}/clinic/calendar`,
     };
     return c.json(view);
+  });
+
+  // the desk manager or owner decides on what the receptionist proposed to learn: the chapters page's form
+  // posts here (learnings/<id>, relative to the page); the decision is the clinic server's, for this workspace's clinic only
+  api.post("/tenants/:id/clinic/learnings/:lid", async (c) => {
+    const tenant = c.req.param("id") ?? "";
+    if (!mayRead(tenant)) return c.json(notHere, 404);
+    const cl = clinicOfWorkspace(d.clinics(), tenant);
+    if (!cl) return c.json(notHere, 404);
+    const form = !/json/.test(c.req.header("content-type") ?? "");
+    const b = (form ? await c.req.parseBody().catch(() => ({})) : await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    const a = currentAuth()?.identity;
+    const by = a && a.kind === "session" ? a.name || a.email : "the practice";
+    const body = { action: String(b.action ?? ""), ...(typeof b.text === "string" ? { text: b.text } : {}), by, slug: cl.slug };
+    const lid = c.req.param("lid") ?? "";
+    const back = () => c.redirect(`/api/tenants/${encodeURIComponent(tenant)}/clinic/chapters#inbox`, 303);
+    try {
+      if (!d.de) {
+        if (!d.decideHere) return c.json(notHere, 404);
+        const p = await d.decideHere(lid, body);
+        return form ? back() : c.json(p);
+      }
+      const r = await f(`${d.de.staff}/api/clinic-demo/chapters/learnings/${encodeURIComponent(lid)}`, {
+        method: "POST",
+        headers: { "content-type": "application/json", accept: "application/json" },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(30_000),
+      });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) return c.json(j, (r.status === 404 || r.status === 409 || r.status === 400 ? r.status : 502) as 400);
+      return form ? back() : c.json(j);
+    } catch (e) {
+      const st = (e as { status?: number }).status;
+      if (st) return c.json({ error: { code: (e as { code?: string }).code ?? "error", message: (e as Error).message } }, st as 400);
+      console.error(`clinic workspace ${tenant} learning: ${(e as Error).message}`);
+      return c.json({ error: { code: "clinic_host_unreachable", message: "The clinic service is not answering. Try again in a minute." } }, 503);
+    }
   });
 
   api.get("/tenants/:id/clinic/chapters", async (c) => {

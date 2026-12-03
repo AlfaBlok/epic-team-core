@@ -3,6 +3,7 @@ import path from "node:path";
 import { resolveRepo } from "../adapters/repos.js";
 import type { Store } from "../store.js";
 import { hooks } from "../plug/hooks.js";
+import { KEY_RESULTS_FILE, objectiveCardText } from "../objectivesStore.js";
 
 /**
  * the Prioritizer persona reads
@@ -20,8 +21,6 @@ export const PRIORITIES_FILE = "docs/priorities.json";
 export const OBJECTIVES_FILE = "docs/pursuits.json";
 /** his words on each objective, with the words that tell a message is about it (scripts/his_words.py). */
 export const HIS_WORDS_FILE = "docs/his-words.json";
-/** each objective's scorecard (its key results and their work lists). */
-const SCORECARD_DIR = "docs/scorecards";
 
 /** the file a checkout's red lines live in: the objectives file when it holds `redLines`, else docs/priorities.json (a world with no pursuits file). */
 export function redLinesFile(dir: string): string {
@@ -404,7 +403,7 @@ export function parseObjectives(pursuitsText: string | undefined, wordsText?: st
   // a repo is an objective's own only when no other objective names it (the code repo serves them all)
   const named = new Map<string, number>();
   for (const p of places) for (const r of p.repos) named.set(r, (named.get(r) ?? 0) + 1);
-  // its key results' work lists and its fold, from its scorecard (docs/scorecards/<id>.json); a plain code means its first epic's repo
+  // its key results' work lists and its fold, from its card (its entry and docs/key-results.json); a plain code means its first epic's repo
   const sheets = ps.map((o) => {
     let card: Obj = {};
     try {
@@ -674,7 +673,7 @@ function readFile(dir: string, name: string): WorldFile {
 }
 
 /** a checkout's objectives, parsed again only when either file changes. */
-const parsedObjectives = new Map<string, { p: string; w: string | undefined; cards: Record<string, string | undefined>; defs: ObjectiveDef[] }>();
+const parsedObjectives = new Map<string, { p: string; w: string | undefined; k: string | undefined; defs: ObjectiveDef[] }>();
 /** the objective ids of an objectives file's text (its scorecards' names), parsed once per text. */
 const NO_OBJECTIVES: ObjectiveDef[] = [];
 const idsMemo = new Map<string, { p: string; ids: string[] }>();
@@ -694,19 +693,16 @@ function objectivesIn(dir: string): ObjectiveDef[] {
   const p = textOf(path.join(dir, OBJECTIVES_FILE));
   if (!p) return NO_OBJECTIVES;
   const w = textOf(path.join(dir, HIS_WORDS_FILE));
-  // each objective's scorecard: its key results' work lists and its fold
-  const cards: Record<string, string | undefined> = {};
-  for (const id of objectiveIds(dir, p)) cards[id] = textOf(path.join(dir, SCORECARD_DIR, `${id}.json`));
-  // the same texts (pointer compares, textOf keeps each file's string while its mtime holds), not one
-  // JSON.stringify of every file each request
+  // the key results table: the same texts are pointer compares (textOf keeps each file's string while its
+  // mtime holds), so the cards are made again only when one of the files changes
+  const k = textOf(path.join(dir, KEY_RESULTS_FILE));
   const hit = parsedObjectives.get(dir);
-  const same = (a: Record<string, string | undefined>, b: Record<string, string | undefined>) => {
-    const ka = Object.keys(a);
-    return ka.length === Object.keys(b).length && ka.every((k) => k in b && a[k] === b[k]);
-  };
-  if (hit && hit.p === p && hit.w === w && same(hit.cards, cards)) return hit.defs;
+  if (hit && hit.p === p && hit.w === w && hit.k === k) return hit.defs;
+  // each objective's card: its key results' work lists and its fold
+  const cards: Record<string, string | undefined> = {};
+  for (const id of objectiveIds(dir, p)) cards[id] = objectiveCardText(dir, id);
   const defs = parseObjectives(p, w, cards);
-  parsedObjectives.set(dir, { p, w, cards, defs });
+  parsedObjectives.set(dir, { p, w, k, defs });
   return defs;
 }
 

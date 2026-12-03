@@ -101,6 +101,8 @@ export function createClinicServer(o: ClinicServerOpts) {
     writeClinic,
     clinics: clinicsIn(o.clinicsDir),
     home: () => o.repoDir?.(),
+    // an approved learning is one line in her Learnings chapter, committed and pushed from this server's checkout
+    writeRepo: write,
     key: o.key,
     ...(o.eleven ? { eleven: o.eleven } : {}),
     ...(o.now ? { now: o.now } : {}),

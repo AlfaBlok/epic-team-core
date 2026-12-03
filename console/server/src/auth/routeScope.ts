@@ -222,6 +222,9 @@ export const TENANT_SAFE: [string, RegExp][] = [
   ["POST", new RegExp(`^/api/objectives/${ID}/voice/(calls|calls/warm|active/end)$`)],
   ["POST", new RegExp(`^/api/objectives/${ID}/voice/calls/${ID}/(${CALL_POSTS})$`)],
   ["GET", new RegExp(`^/api/objectives/${ID}/voice/calls/${ID}/(status|ask/${ID})$`)],
+  // the social product's New objective screen makes an objective through the one writer (app.ts screenObjective):
+  // owner power and his own worlds only (asHomeWorldAt runs it as the home world; any other answers 403 owner_only).
+  ["POST", /^\/api\/objectives\/new(\/preview)?$/],
   ["POST", new RegExp(`^/api/milestones/${ID}/(tree/add|chat/dispatch)$`)],
   ["POST", new RegExp(`^/api/waiting-on-owner/${ID}/respond$`)],
   ["POST", new RegExp(`^/api/waiting-on-owner/${ID}/snooze$`)], // same world check as respond
@@ -543,6 +546,9 @@ export const DOOR_SAFE: [string, RegExp][] = [
   ["POST", new RegExp(`^/api/objectives/${ID}/voice/(calls|calls/warm|active/end)$`)],
   ["POST", new RegExp(`^/api/objectives/${ID}/voice/calls/${ID}/(${CALL_POSTS})$`)],
   ["GET", new RegExp(`^/api/objectives/${ID}/voice/calls/${ID}/(status|ask/${ID})$`)],
+  // the social product's New objective screen makes an objective through the one writer (app.ts screenObjective):
+  // owner power and his own worlds only (asHomeWorldAt runs it as the home world; any other answers 403 owner_only).
+  ["POST", /^\/api\/objectives\/new(\/preview)?$/],
 ];
 /**
  * routes the door reaches that a customer world does not have yet. Each handler cuts its answer to the home
@@ -736,6 +742,9 @@ const OWN_DATA_WORLD_CALLS: [string, RegExp][] = [
   ["POST", new RegExp(`^/api/objectives/${ID}/voice/(calls|calls/warm|active/end)$`)],
   ["POST", new RegExp(`^/api/objectives/${ID}/voice/calls/${ID}/(${CALL_POSTS})$`)],
   ["GET", new RegExp(`^/api/objectives/${ID}/voice/calls/${ID}/(status|ask/${ID})$`)],
+  // the social product's New objective screen makes an objective through the one writer (app.ts screenObjective):
+  // owner power and his own worlds only (asHomeWorldAt runs it as the home world; any other answers 403 owner_only).
+  ["POST", /^\/api\/objectives\/new(\/preview)?$/],
   // an objective's briefing switch and his special asks for its briefing, from the Briefings section of either app
   // (app.ts asHomeWorldAt runs them as the home world, like the calls above).
   ["POST", new RegExp(`^/api/pursuits/${ID}/briefing$`)],

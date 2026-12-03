@@ -43,6 +43,7 @@ import { CampaignProductTab, Crumbs } from "@/pages/social/Motion";
 import { brandOfRepo, useProject } from "@/lib/project";
 import { CampaignGoalBlock } from "@/components/CampaignGoal";
 import { CampaignChannels, ChannelStrip } from "@/components/CampaignChannels";
+import { ChannelsChapterTab } from "@/components/ChannelsChapter";
 import { CampaignProvider, campaignsByMilestone, repoLevelIds, useCampaigns } from "@/lib/campaign";
 import { CampaignForceReview, PipelinePage } from "@/pages/social/Pipeline";
 import { HistoryPage } from "@/pages/social/History";
@@ -630,7 +631,7 @@ function MilestoneScreen() {
  * ?tab=product link opens the tab that holds it and scrolls to its part. Settings sit behind the header's Settings button.
  */
 /** the chapters this page draws itself; any other chapter in the graph file shows through ChapterFromGraph. */
-const DRAWN = new Set(["table", "plan", "waiting", "personas", "pipeline", "work", "context", "pages", "product", "benefits", "trackers", "log", "learnings", "history", "chat"]);
+const DRAWN = new Set(["table", "plan", "waiting", "personas", "pipeline", "work", "context", "pages", "product", "channels", "benefits", "trackers", "log", "learnings", "history", "chat"]);
 const ENDED = /^(done|superseded|paused|retired|closed|ended)$/i;
 
 /** a chapter with no screen of its own yet: what it holds, where it lives, who reads and writes it, from the graph file. */
@@ -760,6 +761,8 @@ function CampaignFiveTabs({ m, tab, scope, waitingCount, onTab }: { m: Milestone
             <CampaignProductTab repo={scope.card.repo} code={scope.card.campaign?.code} m={m} product={scope.card.product} />
           </section>
         )}
+        {/* every campaign's Channels chapter, born with it: each channel on or off, its account, status and measure. */}
+        {tab === "channels" && <ChannelsChapterTab chapter={scope?.card.channelsChapter} />}
         {tab === "benefits" && <PillarsTab m={m} repo={scope?.card.repo} campaign={scope?.card.campaign?.code} />}
         {tab === "trackers" && <CampaignTrackersTab load={loadTrackers} />}
         {/* a chapter added to the product's graph file with no screen of its own yet: what it holds and where, from the same file. */}

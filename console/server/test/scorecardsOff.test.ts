@@ -3,9 +3,11 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createTreeOff, runOffOrHere } from "../src/adapters/treeOff.js";
-import { SCORECARD_DIR, buildScorecards, createSpineFileReader, createWorkFinder, spineSignature } from "../src/scorecards.js";
+import { buildScorecards, createSpineFileReader, createWorkFinder, spineSignature } from "../src/scorecards.js";
 import { resolveRepo } from "../src/adapters/repos.js";
 import { scorecardsJob, type ScorecardsDone, type ScorecardsJob } from "../src/scorecardsOff.js";
+import { objectiveCardText } from "../src/objectivesStore.js";
+import { seedObjectives } from "./helpers/objectivesSeed.js";
 
 // the objectives scorecards are built on the tree worker thread (3.0 s per 5 min on production's main thread).
 // The worker must give exactly the scorecards the old inline build gave, and the files it read for the change check;
@@ -57,8 +59,8 @@ beforeAll(() => {
   write("app/.git/config", `[remote "origin"]\n\turl = https://github.com/Acme/app.git\n`);
   write("app/docs/spines/epic-1.md", EPIC1);
   write("app/docs/spines/epic-2.md", EPIC2);
-  write(`app/${SCORECARD_DIR}/launch.json`, CARD);
   home = path.join(reposRoot, "app");
+  seedObjectives(home, [{ id: "launch", name: "App: Launch", greenWhen: "A customer pays." }], { launch: JSON.parse(CARD) });
 });
 const off = createTreeOff(new URL("./treeWorkerTestIndex-dev.mjs", import.meta.url), () => {});
 afterAll(() => {
@@ -72,13 +74,7 @@ afterAll(() => {
 const oldInline = (job: ScorecardsJob) => {
   const dirOf = (name: string) => resolveRepo(job.reposRoot, name)?.path;
   const spine = createSpineFileReader(dirOf);
-  const file = (id: string) => {
-    try {
-      return fs.readFileSync(path.join(job.homeDir!, SCORECARD_DIR, `${id}.json`), "utf8");
-    } catch {
-      return undefined;
-    }
-  };
+  const file = (id: string) => objectiveCardText(job.homeDir, id);
   return { body: buildScorecards(job.body, spine, { file, work: createWorkFinder(dirOf, spine), homeRepo: job.homeRepo }), files: spine.files() };
 };
 const plain = <T>(v: T): T => JSON.parse(JSON.stringify(v));

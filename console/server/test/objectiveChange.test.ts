@@ -97,3 +97,43 @@ describe("who holds the line after a handover", () => {
     expect(await c.handle("call_9", "confirm_objective_change", { change_id: id, yes_words: "yes" }, h.as("call_9", own))).toMatch(/^Written \(commit def5678\)/);
   });
 });
+
+// the social product's New objective screen makes an objective through the same writer, in the same shape.
+describe("the New objective screen", () => {
+  it("sends a typed objective to the one writer as add_objective, his press on Create as his yes", async () => {
+    const { screenObjectives } = await import("../src/voice/objectiveChange.js");
+    const runs: { cmd: string; change: Record<string, unknown> }[] = [];
+    let wrote = 0;
+    const s = screenObjectives({
+      run: async (cmd, change) => (runs.push({ cmd, change }), cmd === "plan" ? { ok: true, readBack: "I'll add the objective SocialApp: Get 5 testers to your list. Shall I?", objective: "socialapp-get-5-testers", objectiveName: "SocialApp: Get 5 testers" } : { ok: true, id: "oc_1", objective: "socialapp-get-5-testers", objectiveName: "SocialApp: Get 5 testers", commit: "abc" }),
+      wrote: () => wrote++,
+      owner: () => "Sam",
+      product: () => "SocialApp",
+      now: () => new Date("2026-12-03T12:00:00Z"),
+    });
+    const p = await s.preview({ name: "Get 5 testers", keyResults: ["- 5 testers use it every week", " "] });
+    expect(p).toMatchObject({ ok: true, objective: "socialapp-get-5-testers" });
+    expect(runs[0]).toMatchObject({ cmd: "plan", change: { kind: "add_objective", objective: "SocialApp", to: "SocialApp: Get 5 testers", keyResults: ["5 testers use it every week"], by: "Sam on the SocialApp New objective screen" } });
+    // his own typed words are the words the writer checks the name and key results against
+    expect(String(runs[0].change.words)).toContain("Get 5 testers");
+    expect(String(runs[0].change.words)).toContain("5 testers use it every week");
+    expect(runs[0].change.yes).toBeUndefined();
+    expect(wrote).toBe(0);
+    const c = await s.create({ name: "Get 5 testers", keyResults: ["5 testers use it every week"] });
+    expect(c).toMatchObject({ ok: true, objective: "socialapp-get-5-testers", commit: "abc" });
+    expect(runs[1]).toMatchObject({ cmd: "apply", change: { kind: "add_objective", yes: "Yes, create it" } });
+    expect(wrote).toBe(1);
+  });
+
+  it("keeps another product he names, and refuses without a name or a key result, before the writer runs", async () => {
+    const { screenChange, screenObjectives } = await import("../src/voice/objectiveChange.js");
+    expect(screenChange({ name: "EpicTeam: Ship the box", keyResults: "One box runs\n" }, { owner: "Sam", product: "SocialApp", at: "x" })).toMatchObject({ to: "EpicTeam: Ship the box", objective: "EpicTeam", keyResults: ["One box runs"] });
+    let ran = 0;
+    const s = screenObjectives({ run: async () => (ran++, { ok: false, reason: "no" }), owner: () => "Sam", product: () => "SocialApp" });
+    expect(await s.preview({ name: "", keyResults: ["x"] })).toMatchObject({ ok: false, reason: expect.stringMatching(/name is missing/) });
+    expect(await s.create({ name: "Get 5 testers", keyResults: [] })).toMatchObject({ ok: false, reason: expect.stringMatching(/at least one key result/) });
+    expect(ran).toBe(0);
+    // the writer's refusal is passed on, nothing re-read
+    expect(await s.preview({ name: "Get 5 testers", keyResults: ["x y"] })).toEqual({ ok: false, reason: "no" });
+  });
+});

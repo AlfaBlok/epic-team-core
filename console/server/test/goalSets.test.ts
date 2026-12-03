@@ -79,7 +79,7 @@ describe("goal sets", () => {
   it("makes a table of coloured rows: live lines, flow, epics; the epic its Done means and children", () => {
     const [set] = buildScorecards({ pursuits: [pursuit()], staleDays: 3 }, read).nodes;
     expect(set.objective).toBe("A customer pays.");
-    expect(set.file).toEqual({ path: "docs/scorecards/launch.json", present: false });
+    expect(set.file).toEqual({ path: "docs/key-results.json (launch)", present: false });
     const by = Object.fromEntries(set.rows.map((r) => [r.label, r]));
     expect(by["Site answers"].state).toBe("green");
     expect(by["Testers apply"].state).toBe("red");
@@ -106,7 +106,7 @@ describe("goal sets", () => {
     });
     const [set] = buildScorecards({ pursuits: [pursuit()], staleDays: 3 }, read, { file: () => file }).nodes;
     expect(set.objective).toBe("Our first paying customer");
-    expect(set.file).toEqual({ path: "docs/scorecards/launch.json", present: true, proposal: "the shape proposal" });
+    expect(set.file).toEqual({ path: "docs/key-results.json (launch)", present: true, proposal: "the shape proposal" });
     expect(set.rows[0]).toMatchObject({ label: "Paying customers", kind: "key-result", state: "red", target: "1" });
     expect(set.rows[1]).toMatchObject({ label: "Testers who applied", state: "red", value: "0 of 5" });
     // a line read live is measured now: never "nothing measures this yet"; a declared row has no stamp

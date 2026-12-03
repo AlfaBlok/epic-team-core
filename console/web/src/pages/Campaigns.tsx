@@ -3,7 +3,7 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { ArrowLeft, ArrowRight, ExternalLink, Plus } from "lucide-react";
 import { api } from "@/api";
 import { worldId } from "@/lib/useSocial";
-import type { CampaignCard, CampaignInput, CampaignPlan, CampaignPlanFields, CampaignResult } from "@/api/campaign-types";
+import type { CampaignCard, CampaignInput, CampaignPlan, CampaignPlanFields, CampaignResult, ScreenObjectivePreview, ScreenObjectiveResult } from "@/api/campaign-types";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -16,7 +16,8 @@ import { useWords } from "@/lib/skin";
 import { useProject } from "@/lib/project";
 import { socialHref } from "@/pages/social/nav";
 import { nextFocusPosition } from "@/lib/bigRoots";
-import { ownerName } from "@/lib/identity";
+import { homeWorld, ownerName, socialProduct, socialWorld } from "@/lib/identity";
+import { scorecardHref } from "@/lib/scorecards";
 import { CAMPAIGNS_PATH, NEW_CAMPAIGN_PATH } from "@/lib/routePaths";
 export { CAMPAIGNS_PATH, NEW_CAMPAIGN_PATH };
 
@@ -143,7 +144,7 @@ export function CampaignsPage() {
         description="Each objective is a named plan inside a repo with the social pack on; the repo's own card shows every post."
         actions={
           <Button asChild>
-            <Link to={`/${NEW_CAMPAIGN_PATH}`}>
+            <Link to={`/${NEW_CAMPAIGN_PATH}?campaign=1`}>
               <Plus className="h-4 w-4" /> New campaign
             </Link>
           </Button>
@@ -155,7 +156,7 @@ export function CampaignsPage() {
         <ErrorBox error={error} />
       ) : !mine.length ? (
         <Empty>
-          No campaigns yet. <Link to={`/${NEW_CAMPAIGN_PATH}`} className="underline">Start one from a repo</Link>.
+          No campaigns yet. <Link to={`/${NEW_CAMPAIGN_PATH}?campaign=1`} className="underline">Start one from a repo</Link>.
         </Empty>
       ) : (
         <div className="grid gap-6">
@@ -287,10 +288,22 @@ export function NewCampaignPage() {
       setStep("done");
     });
 
+  // in his own workspace New objective makes an objective, through the one writer, like every other; a campaign is
+  // something an objective has, added after (`?campaign=1`, or Finish setup's `?repo=`). A customer's workspace keeps the wizard.
+  const campaignAsked = params.has("campaign") || !!initialRepo;
+  const own = !!repos.data && (repos.data.id === homeWorld() || repos.data.id === socialWorld());
+  if (!campaignAsked && !repos.data && repos.loading)
+    return (
+      <div className="max-w-3xl">
+        <PageHeader title="New objective" />
+        <Loading />
+      </div>
+    );
+  if (!campaignAsked && own) return <NewObjectiveForm />;
   const picked = repos.data?.repos.find((r) => r.name === repo);
   return (
     <div className="max-w-3xl">
-      <PageHeader title="New objective" description="From a repo the console already has: nothing is written until you confirm the preview." />
+      <PageHeader title={own ? "New campaign" : "New objective"} description={own ? "A campaign for one of your objectives, in a repo the console already has: nothing is written until you confirm the preview." : "From a repo the console already has: nothing is written until you confirm the preview."} />
       {err && (
         <div className="mb-4">
           <ErrorBox error={err} />
@@ -409,6 +422,97 @@ export function NewCampaignPage() {
               <Button variant="outline" asChild>
                 <Link to="/">Team</Link>
               </Button>
+            </div>
+          </CardContent>
+        </Card>
+      )}
+    </div>
+  );
+}
+
+/**
+ * New objective in his own workspace. The same writer as his call, the desk's card and the miner's yes
+ * (scripts/objective_change.py add_objective), so the objective lands in his one list in the same shape as every other.
+ *
+ *   name + key results ──▶ Preview: the writer's read-back, nothing written ──▶ Create objective (his yes) ──▶ on his list
+ *                                                                                └─▶ Add a campaign to it (optional, after)
+ */
+function NewObjectiveForm() {
+  const product = socialProduct();
+  const [name, setName] = useState("");
+  const [krs, setKrs] = useState("");
+  const [preview, setPreview] = useState<ScreenObjectivePreview>();
+  const [made, setMade] = useState<ScreenObjectiveResult>();
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<Error>();
+  const input = () => ({ name: name.trim(), keyResults: krs.split("\n").map((l) => l.replace(/^\s*[-*•]\s*/, "").trim()).filter(Boolean), product });
+  const run = async (fn: () => Promise<void>) => {
+    setBusy(true);
+    setErr(undefined);
+    try {
+      await fn();
+    } catch (e) {
+      setErr(e instanceof Error ? e : new Error(String(e)));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const edit = (set: (v: string) => void) => (e: { target: { value: string } }) => (set(e.target.value), setPreview(undefined));
+  return (
+    <div className="max-w-3xl">
+      <PageHeader title="New objective" description="It goes on your one list of objectives, like every other. Nothing is written until you press Create." />
+      {err && (
+        <div className="mb-4">
+          <ErrorBox error={err} />
+        </div>
+      )}
+      {made ? (
+        <Card>
+          <CardContent className="grid gap-3 p-4" data-testid="objective-done">
+            <div className="text-sm font-medium">Added: {made.objectiveName}</div>
+            <div className="text-sm text-muted-foreground">It is on your list with its key results. A campaign is something an objective has: add one when you are ready.</div>
+            <div className="flex flex-wrap gap-2">
+              <Button asChild>
+                <Link to={scorecardHref(made.objective)}>
+                  Open objective <ArrowRight className="h-4 w-4" />
+                </Link>
+              </Button>
+              <Button asChild variant="outline">
+                <Link to={`/${NEW_CAMPAIGN_PATH}?campaign=1`} data-testid="add-campaign-to-objective">
+                  <Plus className="h-4 w-4" /> Add a campaign to it
+                </Link>
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
+      ) : (
+        <Card>
+          <CardContent className="grid gap-3 p-4" data-testid="new-objective-form">
+            <div className="grid gap-1">
+              <Label htmlFor="objective-name">Name</Label>
+              <Input id="objective-name" value={name} onChange={edit(setName)} placeholder={`${product}: Get 5 testers`} />
+              <div className="text-xs text-muted-foreground">The product, a colon, then a short goal starting with a verb. Without a product it goes under {product}.</div>
+            </div>
+            <div className="grid gap-1">
+              <Label htmlFor="objective-krs">Key results (one per line)</Label>
+              <Textarea id="objective-krs" rows={4} value={krs} onChange={edit(setKrs)} placeholder="5 testers use it every week" />
+              <div className="text-xs text-muted-foreground">How you will know it is done: one sentence each, at least one.</div>
+            </div>
+            {preview && (
+              <div className="rounded-md border p-3 text-sm" data-testid="objective-read-back">
+                {preview.readBack}
+              </div>
+            )}
+            <div className="flex flex-wrap justify-end gap-2">
+              {preview ? (
+                <Button disabled={busy} pending={busy} pendingLabel="Creating…" onClick={() => run(async () => setMade(await mutate(() => api.createObjective(input()))))}>
+                  Create objective
+                </Button>
+              ) : (
+                <Button disabled={busy || !name.trim() || !krs.trim()} pending={busy} pendingLabel="Checking…" onClick={() => run(async () => setPreview(await api.previewObjective(input())))}>
+                  Preview <ArrowRight className="h-4 w-4" />
+                </Button>
+              )}
             </div>
           </CardContent>
         </Card>

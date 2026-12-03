@@ -6,6 +6,7 @@ import { ticketIndex } from "./tickets/ticketIndex.js";
 import { archiveEpicCode, isArchiveRel } from "./adapters/spineArchive.js";
 import { FOLDS_FILE, foldMap, parseFolds } from "./folds.js";
 import { doneMeansOf, epicHeading, type PursuitsBody } from "./pursuits.js";
+import { KEY_RESULTS_FILE } from "./objectivesStore.js";
 
 /**
  * The scorecard tree (the owner vn_fe52ef4a 2026-11-12 22:19Z: "for each entry on the left,
@@ -202,7 +203,7 @@ export interface ScorecardNode {
   objectiveStatus?: "proposed" | "agreed";
   /** the longer line it replaces, kept for the record. */
   objectiveWas?: string;
-  /** the file its rows come from (docs/scorecards/<pursuit id>.json in the home repo), present or not. */
+  /** where its rows come from (its key results in docs/key-results.json of the home repo), present or not. */
   file?: { path: string; present: boolean; proposal?: string };
   /** the personas on the milestone that runs it. */
   teams?: ScorecardTeam[];
@@ -309,7 +310,7 @@ export function readSpineInfo(repo: string, rel: string, text: string, rows: Led
 
 export const spineKey = (repo: string, p: string) => `${repo}:${p.replace(/^\.\//, "")}`;
 
-/** one goal set's file (docs/scorecards/<pursuit id>.json in the home repo): its Objective and its declared rows, OKR-shaped. */
+/** one goal set's card (its docs/pursuits.json entry plus its docs/key-results.json key results, objectivesStore.ts): its Objective and its declared rows, OKR-shaped. */
 export interface ScorecardFile {
   objective?: string;
   objectiveStatus?: "proposed" | "agreed";
@@ -326,6 +327,7 @@ export interface ScorecardFile {
   foldedInto?: string;
   rows?: { label: string; kind?: "key-result" | "health"; group?: string; source?: string; target?: string; by?: string; value?: string; colour?: RowState; state?: RowState; note?: string; line?: string; work?: string[] }[];
 }
+/** each objective's chapter pages (<id>.md where-we-are, blueprints/); its key results live in docs/key-results.json. */
 export const SCORECARD_DIR = "docs/scorecards";
 
 const shareState = (done: number, total: number): RowState => (!total ? "unknown" : done >= total ? "green" : done === 0 ? "red" : "amber");
@@ -509,7 +511,7 @@ export function buildScorecards(
 
   /** the file's rows first (a `line` row reads that pursuit line live), then every live line not used, then one row per epic. */
   function pursuitRows(p: PursuitIn, children: ScorecardNode[]): Pick<ScorecardNode, "rows" | "objective" | "file" | "teams" | "keyResults" | "spineRef" | "sidebar" | "foldedInto" | "headline" | "objectiveStatus" | "objectiveWas"> {
-    const rel = `${SCORECARD_DIR}/${p.id}.json`;
+    const rel = `${KEY_RESULTS_FILE} (${p.id})`;
     const text = o.file?.(p.id);
     const doc = text === undefined ? null : parseScorecardFile(text);
     const used = new Set<string>();
