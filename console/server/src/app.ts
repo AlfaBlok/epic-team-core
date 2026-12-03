@@ -143,7 +143,7 @@ import { readyAndReviewRows, type AskContext, type MemoryLookup, type VoiceNoteL
 import { companyPathStaysOff, companyViewOn } from "./plug/companyView.js";
 import { ensurePeople, mountPeople, mountPersonGate } from "./people/routes.js";
 import { clinicsIn, createClinicDemo, mountClinicDemo, publicDemo, clinicPublicBase } from "./clinicDemo.js";
-import { mountClinicWorkspace, workspacePlanRows } from "./clinicWorkspace.js";
+import { makeWorkspaceClinic, mountClinicWorkspace, workspacePlanRows } from "./clinicWorkspace.js";
 import { CALENDAR_API, CALENDAR_ASK_SCOPES, ENABLE_SCOPES, calendarLive, createClinicCalendar } from "./clinicCalendar.js";
 import { inviteSender, mountApptInvites } from "./clinicAppointmentInvite.js";
 import { mountWorkspaceAdmin } from "./workspaceAdmin.js";
@@ -243,7 +243,9 @@ import { mountProviders } from "./providers/routes.js";
 import { noticeRef, parseNoticeRef } from "./plug/marks.js";
 import { ensureAuth } from "./auth/schema.js";
 import { authModeFromEnv, credentialWorld, currentAuth, outsideRequest, runWithAuth, type AuthMode } from "./auth/identity.js";
-import { customerHosts, deskHosts as deskSiteHosts, doorLogins, mountAuth, requestHost, socialHosts } from "./auth/gate.js";
+import { customerHosts, deskHosts as deskSiteHosts, doorLogins, mountAuth, platformBlocked as platformBlockedHost, requestHost, socialHosts } from "./auth/gate.js";
+import { setCookie as setSessionCookie } from "hono/cookie";
+import { SESSION_COOKIE as SESSION_COOKIE_NAME, SESSION_DAYS as SESSION_DAYS_N } from "./auth/identity.js";
 import { customerLogins, isOwnerLoginEmail, mountOAuth, storeCreds } from "./auth/oauth.js";
 import { mountWorldGithub } from "./tenancy/worldGithub.js";
 import { deskHead, socialHead, TEAM_HEAD } from "./brand.js";
@@ -5197,6 +5199,13 @@ export function createApp(
   const clinicLeads = createLeads({ repoDir: () => (process.env.CONSOLE_CLINICS_DIR ? undefined : resolveRepo(read.reposRoot, homeRepo())?.path) });
   // the set-up call writes the clinic's objectives into its config file (clinicSetup.ts), one commit, pushed.
   const clinicWrite = repoFileWriter();
+  // a clinic's config file in the home repo (commit + push): the set-up call, the Catalan intake and a new clinic-line workspace write it
+  const writeClinicFile = (slug: string, make: (cur: string | undefined) => string, msg: string) => {
+    const dir = clinicsDir();
+    if (!dir) return Promise.resolve({ state: "failed", detail: "no clinics folder" });
+    const repo = process.env.CONSOLE_CLINICS_DIR ? dir : (resolveRepo(read.reposRoot, homeRepo())?.path ?? dir);
+    return clinicWrite(repo, path.relative(repo, path.join(dir, `${slug}.json`)), make, msg);
+  };
   // the CRM behind Epic Leads (crm/crm.ts): agents file packets, the center classifies; a trial page opened is a click.
   const crm = createCrm(db);
   mountCrm(api, crm);
@@ -5228,12 +5237,7 @@ export function createApp(
     },
     followUp: clinicFollowUp,
     leads: clinicLeads,
-    writeClinic: (slug, make, msg) => {
-      const dir = clinicsDir();
-      if (!dir) return Promise.resolve({ state: "failed", detail: "no clinics folder" });
-      const repo = process.env.CONSOLE_CLINICS_DIR ? dir : (resolveRepo(read.reposRoot, homeRepo())?.path ?? dir);
-      return clinicWrite(repo, path.relative(repo, path.join(dir, `${slug}.json`)), make, msg);
-    },
+    writeClinic: writeClinicFile,
     // an approved learning is one line in the receptionist's Learnings chapter (clinicLearn.ts)
     writeRepo: clinicWrite,
     clinics: clinicsIn(clinicsDir),
@@ -5307,12 +5311,7 @@ export function createApp(
     db,
     key: elevenKey,
     clinics: clinicsIn(clinicsDir),
-    writeClinic: (slug, make, msg) => {
-      const dir = clinicsDir();
-      if (!dir) return Promise.resolve({ state: "failed", detail: "no clinics folder" });
-      const repo = process.env.CONSOLE_CLINICS_DIR ? dir : (resolveRepo(read.reposRoot, homeRepo())?.path ?? dir);
-      return clinicWrite(repo, path.relative(repo, path.join(dir, `${slug}.json`)), make, msg);
-    },
+    writeClinic: writeClinicFile,
     ...(opts.voice?.clinicIntakeEleven ? { eleven: opts.voice.clinicIntakeEleven } : {}),
     ...(opts.voice?.now ? { now: opts.voice.now } : {}),
   });
@@ -5411,6 +5410,9 @@ export function createApp(
     consoleUrl: process.env.CONSOLE_PUBLIC_URL || cycle.publicUrl,
     wakeHold: worldHold,
     notify: cycleOpts.enabled ? (text) => void desk.tell(text, `signup-${Date.now()}`).catch(() => undefined) : undefined,
+    // a new EpicDesk Clinic workspace gets its receptionist: the clinic file that names it, committed to the repo
+    onClinicWorkspace: (w) => makeWorkspaceClinic({ dir: clinicsDir(), write: writeClinicFile, ...w }),
+    deskHost: [...deskSiteHosts()][0],
   });
   // Google and GitHub sign-up and sign-in on the customer sites (cloud.epicteam.app, app.social.app).
   billingOf = testerWorlds?.billingOf;
@@ -5443,6 +5445,17 @@ export function createApp(
     setUpTeam: testerWorlds?.setUpTeamWorld,
     clinic: (slug) => clinicDemo.list().find((x) => x.slug === slug), // the clinic checkout (hosted stripeClinic.ts)
     notify: cycleOpts.enabled ? (text, id) => desk.tell(text, id) : undefined,
+    // a paid EpicDesk sign-up lands in its workspace, signed in, and gets its welcome mail
+    clinicSignedUp: testerWorlds?.clinicSignedUp,
+    startSession: (c, userId, tenant, via) => {
+      const host = requestHost((n) => c.req.header(n)) ?? undefined;
+      const email = (db.prepare("SELECT email FROM users WHERE id = ?").get(userId) as { email?: string } | undefined)?.email;
+      if (platformBlockedHost(host, tenant, process.env, { email, via })) throw new Error("platform world: not on a customer site");
+      const s = auth.createSession(userId, tenant, { via, host });
+      const https = c.req.header("x-forwarded-proto") === "https" || new URL(c.req.url).protocol === "https:";
+      setSessionCookie(c, SESSION_COOKIE_NAME, s.id, { httpOnly: true, sameSite: "Lax", path: "/", secure: https, maxAge: SESSION_DAYS_N * 86400 });
+    },
+    mail: opts.clinicInviteMail ?? cloudflareSender().send,
   });
   /**
    * the platform owner's own logins never get a stranger's onboarding call: a personal provider login that once made its own

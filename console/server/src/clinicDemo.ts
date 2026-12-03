@@ -8,7 +8,7 @@ import type { DB } from "./db.js";
 import { clientAddress } from "./clientAddress.js";
 import { ELEVEN_VOICE_ID, ELEVEN_VOICE_ID_ES, withoutAudioTags, type CallLang, type ElevenCalls, type ToolHook } from "./voice/elevenAgent.js";
 import { CLINIC_TTS_MODEL, clinicAgentSpec, makeVoiceAgent, specHash, type AgentSpec } from "./voiceAgentMaker.js";
-import { contextOf, createLearner, learningProof, protocolChecks, type CallRecord } from "./clinicLearner.js";
+import { contextOf, createLearner, learningProof, protocolChecks, type CallRecord, type ProtocolResult } from "./clinicLearner.js";
 import { VoiceError } from "./voice/voice.js";
 import { sites } from "./identity.js";
 import { tracePage, type FollowUp } from "./clinicFollowUp.js";
@@ -20,9 +20,10 @@ import { oursPage } from "./clinicOurs.js";
 import { freeCalendars, googleCalendar, hhmm, zonedMs, type CalendarLiveStore } from "./clinicCalendar.js";
 import { INVITES_PER_CALL, inviteOwners, inviteStore, ownerAddress, saidEmail } from "./clinicAppointmentInvite.js";
 import { demoKey, twoSidedPage, validDemoKey, type ClinicBoss } from "./clinicBoss.js";
-import { LEARN_TOOL, LearnError, createLearn, learnTool, learningWriter } from "./clinicLearn.js";
+import { LEARN_TOOL, LearnError, createLearn, learnLine, learnText, learnTool, learningWriter, withLearning } from "./clinicLearn.js";
 import type { FileWrite } from "./clinicFollowUp.js";
-import { readLearnings, voiceAgentSlug } from "./learnings.js";
+import { learningsDir, readLearnings, voiceAgentSlug } from "./learnings.js";
+import { objectiveLines, planLines, readBlueprintLines } from "./learnerFit.js";
 
 /** a short fingerprint of one prompt text (the live copy read back from ElevenLabs). */
 const promptHash = (p: string) => crypto.createHash("sha256").update(p).digest("hex").slice(0, 12);
@@ -32,12 +33,17 @@ import {
   CLINIC_SETUP_MAX_S,
   SETUP_CALLS_PER_DAY,
   SETUP_OBJECTIVES_MAX,
+  SETUP_ROLES_MAX,
+  roleIn,
+  roleLearning,
   sayObjective,
   setupKey,
   validSetupKey,
   withGreeting,
   withObjectives,
+  withRoles,
   type ClinicObjective,
+  type ClinicRole,
   SAY_NOT_READ_EN,
   SAY_NOT_READ_ES,
 } from "./clinicSetup.js";
@@ -636,6 +642,7 @@ export function clinicPrompt(c: Clinic): string {
     "",
     "# Lo que no puedes resolver en la llamada",
     "Si piden algo que no puedes hacer tú (una pregunta cuya respuesta no está arriba, que les llame una persona, cambiar o anular una cita que no reservaste tú, una queja, un presupuesto), nunca lo dejes en el aire: llama a file_ticket con lo que necesitan en una frase, quién es (paciente, clínica u otra persona) y, si lo da, un teléfono o email. Después di exactamente la frase que devuelve: es la promesa de la clínica, nunca prometas otra cosa ni otro día.",
+    "Si lo que has aprendido dice quién se encarga de ese tipo de cosa, empieza lo que necesitan con «Para <nombre>:» y di que se lo pasas a esa persona, por su nombre.",
     "",
     "# Cómo hablas",
     "Una o dos frases por turno. No leas listas largas ni números largos. Nunca interrumpas.",
@@ -740,6 +747,7 @@ export function clinicPromptEn(c: Clinic): string {
     "",
     "# What you cannot sort out on the call",
     "If they want something you cannot do (a question whose answer is not above, a person to ring them, a change to an appointment you did not book, a complaint, a quote), never leave it hanging: call file_ticket with what they need in one sentence, who they are (patient, clinic or other) and, if they give it, a phone or email. Then say exactly the sentence it returns: it is the practice's promise; never promise anything else or another day.",
+    "If what you learned says who handles that kind of thing, start the need with \"For <name>:\" and tell them you are passing it to that person, by name.",
     "",
     "# How you speak",
     "One or two sentences a turn. No long lists or long numbers. Never interrupt.",
@@ -1032,6 +1040,14 @@ export function ensureClinicTables(db: DB) {
       at TEXT NOT NULL,
       PRIMARY KEY (call_id, n)
     );
+    CREATE TABLE IF NOT EXISTS clinic_setup_roles (
+      call_id TEXT NOT NULL,
+      slug TEXT NOT NULL,
+      n INTEGER NOT NULL,
+      data TEXT NOT NULL,
+      at TEXT NOT NULL,
+      PRIMARY KEY (call_id, n)
+    );
     CREATE TABLE IF NOT EXISTS clinic_bookings (
       id TEXT PRIMARY KEY,
       call_id TEXT NOT NULL,
@@ -1112,8 +1128,15 @@ export function createClinicDemo(d: ClinicDeps) {
   // a person's feedback on a call wakes the learner (clinicLearner.ts), its own step, never the call's prompt;
   // it proposes one card here, and each decision lands on the event log
   let learner: ReturnType<typeof createLearner> | undefined;
-  const learn = createLearn({ db, now, write: learningWriter(d.writeRepo), onDecided: (id, st, text) => learner?.decided(id, st, text) });
-  learner = createLearner({ db, now, clinic: (slug) => d.clinics().get(slug), propose: (c, call, text, from) => learn.fromFeedback(c, call, text, from), pendingTexts: (slug) => learn.pending(slug).map((p) => p.text) });
+  // her Learnings chapter's one writer: an approved proposal and the roles the owner confirms on a set-up call
+  const writeLearning = learningWriter(d.writeRepo);
+  const learn = createLearn({ db, now, write: writeLearning, onDecided: (id, st, text) => learner?.decided(id, st, text) });
+  // each learning is read against her objectives, her plan and the Blueprint before it reaches the card
+  const fitLines = (c: Clinic) => {
+    const dir = learningsDir();
+    return [...objectiveLines(c.objectives), ...planLines(clinicPrompt(c)), ...readBlueprintLines(dir ? path.resolve(dir, "..", "..", "..") : undefined)];
+  };
+  learner = createLearner({ db, now, clinic: (slug) => d.clinics().get(slug), propose: (c, call, text, from) => learn.fromFeedback(c, call, text, from), pendingTexts: (slug) => learn.pending(slug).map((p) => p.text), fitLines });
   setImmediate(() => {
     try {
       learner!.sweep();
@@ -1170,15 +1193,32 @@ export function createClinicDemo(d: ClinicDeps) {
   const iso = () => new Date(now()).toISOString();
   /** a clinic's receptionist calls as the checks read them, newest first. */
   const callRecords = (slug: string, limit = 30): CallRecord[] =>
-    (db.prepare("SELECT id, slug, started_at, kind, transcript, context FROM clinic_calls WHERE slug = ? AND kind = 'reception' ORDER BY started_at DESC LIMIT ?").all(slug, limit) as any[]).map((r) => ({
-      id: r.id,
-      slug: r.slug,
-      startedAt: r.started_at,
-      kind: r.kind,
-      transcript: r.transcript ? JSON.parse(r.transcript) : [],
-      bookings: db.prepare("SELECT kind, date, time FROM clinic_bookings WHERE call_id = ?").all(r.id) as CallRecord["bookings"],
-      ...(r.context ? { context: JSON.parse(r.context) } : {}),
-    }));
+    (db.prepare("SELECT id, slug, started_at, kind, transcript, context, tools, tool_log FROM clinic_calls WHERE slug = ? AND kind = 'reception' ORDER BY started_at DESC LIMIT ?").all(slug, limit) as any[]).map(toRecord);
+  const toRecord = (r: any): CallRecord => ({
+    id: r.id,
+    slug: r.slug,
+    startedAt: r.started_at,
+    kind: r.kind,
+    transcript: r.transcript ? JSON.parse(r.transcript) : [],
+    bookings: (db.prepare("SELECT kind, date, time, data FROM clinic_bookings WHERE call_id = ?").all(r.id) as { kind: string; date?: string; time?: string; data?: string }[]).map(({ data, ...b }) => {
+      const x = data ? (JSON.parse(data) as { name?: string; service?: string }) : {};
+      return { ...b, ...(x.name ? { name: x.name } : {}), ...(x.service ? { service: x.service } : {}) };
+    }),
+    ...(r.context ? { context: JSON.parse(r.context) } : {}),
+    // its tool steps; a call that ran no tool (its counter at 0) is known to have none even before steps were kept
+    ...(r.tool_log ? { tools: JSON.parse(r.tool_log) } : Number(r.tools) === 0 ? { tools: [] } : {}),
+  });
+  /** one ended receptionist call judged against her protocol, kept on the call and on the event log. */
+  const judge = (slug: string, id: string): ProtocolResult[] | undefined => {
+    const c = d.clinics().get(slug);
+    const r = db.prepare("SELECT id, slug, started_at, kind, transcript, context, tools, tool_log FROM clinic_calls WHERE id = ? AND slug = ? AND kind = 'reception'").get(id, slug) as any;
+    if (!c || !r?.transcript) return undefined;
+    const rec = toRecord(r);
+    if (!rec.transcript.length) return undefined;
+    const checks = protocolChecks(c, rec, clinicAgentSpec(c).firstMessage());
+    learner!.recordProtocol(slug, id, checks);
+    return checks;
+  };
   /** feedback, events, protocol checks per call and the proof of each learning. */
   const learningTrack = (slug: string) => {
     const c = clinic(slug);
@@ -1219,6 +1259,8 @@ export function createClinicDemo(d: ClinicDeps) {
   const appt = inviteStore(db, d.clinics, secret);
   const saved = (id: string): ClinicObjective[] =>
     (db.prepare("SELECT data FROM clinic_setup WHERE call_id = ? ORDER BY n").all(id) as { data: string }[]).map((r) => JSON.parse(r.data));
+  const savedRoles = (id: string): ClinicRole[] =>
+    (db.prepare("SELECT data FROM clinic_setup_roles WHERE call_id = ? ORDER BY n").all(id) as { data: string }[]).map((r) => JSON.parse(r.data));
   const setupTool = async (c: Clinic, id: string, name: string, args: Record<string, unknown>): Promise<{ result: string }> => {
     if (name === "add_objective") {
       // the same placeObjective the Catalan intake call uses (clinicObjective.ts), never a second copy
@@ -1239,6 +1281,41 @@ export function createClinicDemo(d: ClinicDeps) {
       const done = await Promise.race([w, new Promise<undefined>((r) => setTimeout(() => r(undefined), d.writeWaitMs ?? 12_000))]);
       if (done && done.state === "failed") return { result: "No se pudo escribir en la ficha. Dilo en una frase y pon un file_ticket con los objetivos para que el equipo los apunte." };
       return { result: `Escrito: ${list.length} objetivo${list.length === 1 ? "" : "s"} en la ficha de ${c.clinic}. Dilo en una frase: desde ahora ${c.receptionist ?? "la recepcionista"} trabaja con ellos en mente. Después pasa a conectar.` };
+    }
+    if (name === "add_role") {
+      const r = roleIn(args);
+      if (!r) return { result: "Falta el nombre o de qué se encarga. Pregúntalo y vuelve a llamar a add_role." };
+      const have = savedRoles(id).length;
+      const asked = Number.parseInt(String(args.number ?? ""), 10);
+      const n = Number.isFinite(asked) && asked >= 1 && asked <= have ? asked : have + 1;
+      if (n > SETUP_ROLES_MAX) return { result: `Ya hay ${SETUP_ROLES_MAX} personas apuntadas, el máximo. Léelas y pregunta si se lo enseñas así.` };
+      db.prepare("INSERT INTO clinic_setup_roles (call_id, slug, n, data, at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(call_id, n) DO UPDATE SET data = excluded.data, at = excluded.at").run(id, c.slug, n, JSON.stringify(r), iso());
+      return { result: `Apuntado ${n}: ${roleLearning(r)} Si hay más personas, pregunta por la siguiente; si no, léelas todas y pregunta si se lo enseñas así.` };
+    }
+    if (name === "confirm_roles") {
+      const list = savedRoles(id);
+      if (!list.length) return { result: "Aún no hay nadie apuntado. Pregunta quién hace qué y usa add_role." };
+      const at = iso();
+      const agent = voiceAgentSlug(c.slug, "reception");
+      const lines = list.map((r) => learnText(roleLearning(r, clinicLang(c))));
+      // lasting knowledge: one line each in her Learnings chapter (the same writer and line as an approved learning),
+      // read into her instructions on her next call; the owner said them, so no second check. A line she has is not written twice.
+      const known = () => new Set(readLearnings(agent).lines.map((l) => l.text));
+      const fresh = lines.filter((l) => !known().has(l));
+      const name = `${c.receptionist ?? "Receptionist"} · ${c.clinic} (reception)`;
+      const w = fresh.length
+        ? writeLearning(
+            agent,
+            (cur) => fresh.reduce<string | undefined>((t, l) => withLearning(t, agent, name, learnLine(at, l, `set-up call ${id}, roles confirmed by the owner`), at), cur) as string,
+            `Learnings: ${agent} learns who does what at ${c.clinic} on its set-up call ${id} (via console)`,
+          ).catch((e) => ({ state: "failed", detail: (e as Error).message }))
+        : Promise.resolve({ state: "exists" } as { state: string; detail?: string });
+      // the roles in the clinic file too, as its record (best effort: her Learnings are what she reads)
+      if (d.writeClinic) void d.writeClinic(c.slug, (cur) => withRoles(cur ?? "{}", list, id, at), `Clinic set-up: ${c.slug}'s roles set on its set-up call ${id} (via console)`).catch(() => undefined);
+      const done = await Promise.race([w, new Promise<undefined>((r) => setTimeout(() => r(undefined), d.writeWaitMs ?? 12_000))]);
+      if (done && lines.some((l) => !known().has(l)))
+        return { result: "No se pudo enseñárselo ahora. Dilo en una frase y pon un file_ticket con quién hace qué para que el equipo lo apunte." };
+      return { result: `Aprendido: ${list.length} persona${list.length === 1 ? "" : "s"}. Dilo en una frase: desde la próxima llamada ${c.receptionist ?? "la recepcionista"} pasa cada mensaje a quien se encarga de ello, por su nombre.` };
     }
     if (name === "set_greeting") {
       const said = String(args.greeting ?? "").replace(/[\r\n\t|`<>]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 300);
@@ -1490,7 +1567,18 @@ export function createClinicDemo(d: ClinicDeps) {
           .catch((e) => learner!.recordLive(slug, id, { at: iso(), error: String((e as Error).message).slice(0, 160) }));
       return { call: id, signedUrl: link.signedUrl, ...(d.followUp ? { trace: d.followUp.traceUrl(slug, id) } : {}) };
     },
+    /** one tool step of a live call; each step is kept on the call, so her rules can be judged from what the
+     * tools really returned. */
     async tool(slug: string, id: string, name: string, args: Record<string, unknown>): Promise<{ result: string }> {
+      const out = await this.toolStep(slug, id, name, args);
+      try {
+        learner!.recordTool(id, { name, args, result: String(out.result ?? ""), at: iso() });
+      } catch (e) {
+        console.warn(`clinic ${slug} call ${id}: tool step not kept: ${(e as Error).message.slice(0, 120)}`);
+      }
+      return out;
+    },
+    async toolStep(slug: string, id: string, name: string, args: Record<string, unknown>): Promise<{ result: string }> {
       const c = clinic(slug);
       const r = liveCall(slug, id);
       if (r.tools >= TOOLS_PER_CALL * (r.kind === "setup" ? 2 : 1)) return { result: "No puedo hacer más gestiones en esta llamada." };
@@ -1773,6 +1861,15 @@ export function createClinicDemo(d: ClinicDeps) {
       if (!r.conv) db.prepare("UPDATE clinic_calls SET conv = ? WHERE id = ?").run(conv, id);
       return { bound: true };
     },
+    /** every ended receptionist call of the last days not yet judged against her protocol is judged now (at
+     * start and hourly, so calls made before the check existed get a result too). Returns how many. */
+    judgeCalls(days = 2): number {
+      const since = new Date(now() - days * 86_400_000).toISOString();
+      const rows = db.prepare("SELECT id, slug FROM clinic_calls WHERE kind = 'reception' AND protocol IS NULL AND transcript IS NOT NULL AND ended_at IS NOT NULL AND started_at >= ?").all(since) as { id: string; slug: string }[];
+      let n = 0;
+      for (const r of rows) if (judge(r.slug, r.id)) n++;
+      return n;
+    },
     /** a phone call has no page to send its text: once ElevenLabs says it is over, its record is closed with the text
      * ElevenLabs kept (7 days there; here as long as every clinic call). Returns how many were closed. */
     async readBackPhone(): Promise<number> {
@@ -1808,6 +1905,12 @@ export function createClinicDemo(d: ClinicDeps) {
       if (r.ended_at) return { ended: true };
       const t = (b.transcript ?? []).slice(0, 200).map((l) => ({ who: l.who === "voice" ? "voice" : "caller", text: l.text.slice(0, 1000) }));
       db.prepare("UPDATE clinic_calls SET ended_at = ?, reason = ?, transcript = ? WHERE id = ?").run(iso(), (b.reason ?? "ended").slice(0, 40), JSON.stringify(t), id);
+      // judged against her protocol once, as it ends (the wheel reads the result for its alert)
+      try {
+        judge(slug, id);
+      } catch (e) {
+        console.warn(`clinic ${slug} call ${id}: protocol not judged: ${(e as Error).message.slice(0, 120)}`);
+      }
       // a call opened from a letter always lands as a lead: what the caller asked, from the call's text, when the rep
       // never qualified it (the caller hung up first, the line dropped)
       const qualified = (db.prepare("SELECT COUNT(*) n FROM clinic_bookings WHERE call_id = ? AND kind = 'lead'").get(id) as { n: number }).n > 0;
@@ -2816,7 +2919,7 @@ ${
 </section>
 <p class="small" style="margin-top:24px">${c.madeUp ? "Clínica de demostración, inventada. " : ""}Necesita micrófono. No guardamos el audio, solo el texto de la llamada. Este enlace es solo para su clínica: no lo comparta.</p>
 </main>
-${callScript(c.slug, `/setup/calls?k=${encodeURIComponent(k)}`, ["add_objective", "confirm_objectives", "set_greeting", "file_ticket"], "Asistente")}</body></html>`;
+${callScript(c.slug, `/setup/calls?k=${encodeURIComponent(k)}`, ["add_objective", "confirm_objectives", "add_role", "confirm_roles", "set_greeting", "file_ticket"], "Asistente")}</body></html>`;
 }
 
 /**

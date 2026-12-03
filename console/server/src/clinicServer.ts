@@ -209,6 +209,9 @@ export function startClinicServer(env: NodeJS.ProcessEnv = process.env) {
     try {
       const n = s.sweep();
       if (n) console.log(`epic clinic (Germany): call text deleted from ${n} call(s) past their clinic's period`);
+      // every ended receptionist call judged against her protocol (the wheel's clinic_protocol spoke reads it)
+      const j = s.demo.judgeCalls();
+      if (j) console.log(`epic clinic (Germany): ${j} call(s) judged against her protocol`);
     } catch (e) {
       console.error("epic clinic (Germany): call text sweep:", (e as Error).message);
     }

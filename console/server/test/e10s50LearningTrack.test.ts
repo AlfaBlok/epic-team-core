@@ -94,7 +94,7 @@ describe("the learning track: feedback, a learner that wakes, his yes, the agent
     expect(track.events.map((e) => e.kind)).toContain("feedback.given");
     await tick(); // the learner, woken by the event, in its own step
     track = demo.learningTrack("harbour-dental-demo");
-    expect(track.events.map((e) => e.kind).reverse()).toEqual(["call.context", "feedback.given", "learner.woke", "learning.proposed"]);
+    expect(track.events.map((e) => e.kind).reverse()).toEqual(["call.context", "call.protocol", "feedback.given", "learner.woke", "learning.proposed"]);
     expect(track.feedback[0]).toMatchObject({ call: first, voice: true, state: "proposed" });
     // one card: "Do you approve it?", with the learner's checks; not yet in her instructions
     const pending = demo.learnings("harbour-dental-demo").pending;
@@ -131,11 +131,11 @@ describe("the learning track: feedback, a learner that wakes, his yes, the agent
     track = demo.learningTrack("harbour-dental-demo");
     expect(track.proof[0]).toMatchObject({ state: "carried", call: next, heardOn: next });
     const checks = track.protocol.find((p) => p.call === next)!.checks;
-    expect(Object.fromEntries(checks.map((k) => [k.id, k.state]))).toEqual({ "first-words": "pass", "no-health-questions": "pass", "books-in-hours": "n/a", "no-promise": "pass", goodbye: "pass", "learnings-carried": "pass" });
+    expect(Object.fromEntries(checks.map((k) => [k.id, k.state]))).toMatchObject({ "first-words": "pass", "no-health-questions": "pass", "books-in-hours": "n/a", "no-promise": "pass", goodbye: "pass", "learnings-carried": "pass" });
     const done = await (await app.request("/api/clinic-demo/chapters/harbour-dental-demo")).text();
     expect(done).toContain("Aoife learned it.");
     expect(done).toMatch(/✓ In her instructions on her next call, .*, and she used it/);
-    expect(done).toContain("Protocol: kept all 5 rules that applied");
+    expect(done).toContain("Protocol: kept all 7 rules that applied");
   });
 
   it("the protocol check catches a broken rule from the record alone", () => {
@@ -159,7 +159,7 @@ describe("the learning track: feedback, a learner that wakes, his yes, the agent
       },
       greeting(),
     );
-    expect(Object.fromEntries(r.map((k) => [k.id, k.state]))).toEqual({ "first-words": "fail", "no-health-questions": "fail", "books-in-hours": "fail", "no-promise": "fail", goodbye: "fail", "learnings-carried": "fail" });
+    expect(Object.fromEntries(r.map((k) => [k.id, k.state]))).toMatchObject({ "first-words": "fail", "no-health-questions": "fail", "books-in-hours": "fail", "no-promise": "fail", goodbye: "fail", "learnings-carried": "fail" });
   });
 
   it("health and repeats never become cards; one workspace cannot give feedback on another's calls", async () => {

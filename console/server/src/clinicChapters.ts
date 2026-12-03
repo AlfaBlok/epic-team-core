@@ -318,6 +318,12 @@ export function briefingLines(c: Pick<Clinic, "clinic" | "receptionist" | "madeU
 // ---------- the chapters page ----------
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch]!);
+/** the learner's fit check on a proposal card: fits, conflicts or needs a line updated, with that line. */
+function fitBox(checks: LearnProposal["checks"]): string {
+  const k = checks?.find((x) => x.fit);
+  if (!k?.fit) return "";
+  return `<p class="fit fit-${k.fit.verdict}" data-testid="learner-fit" data-fit="${k.fit.verdict}"><b>Checked against her objectives, plan and the Blueprint</b>${esc(k.text)}</p>`;
+}
 const when = (iso: string) => `${sayDay(iso)}, ${iso.slice(11, 16)}`;
 
 export interface ChaptersData {
@@ -501,6 +507,10 @@ td.n{font-variant-numeric:tabular-nums}
 .inbox ol.tr b{display:inline;margin:0;font-weight:600}
 .inbox .proto{font-size:.8125rem;color:var(--muted);margin-top:6px}
 .inbox .proto.bad{color:var(--signal)}
+.inbox .fit{margin:10px 0 0;padding:8px 10px;border:1px solid #d9d4c7;border-left:3px solid #2f6b4f;font-size:.9rem}
+.inbox .fit b{display:block;font-size:.75rem;letter-spacing:.04em;text-transform:uppercase}
+.inbox .fit.fit-conflicts{border-left-color:#a3392b}.inbox .fit.fit-conflicts b{color:#a3392b}
+.inbox .fit.fit-needs-update{border-left-color:#9a6a12}.inbox .fit.fit-needs-update b{color:#9a6a12}
 .inbox ul.checks{list-style:none;padding:0;margin:8px 0 0;font-size:.875rem;display:grid;gap:2px}
 .inbox ul.checks li{border:0;padding:0;background:none}
 .inbox .fb{margin-top:8px;font-size:.875rem}
@@ -581,7 +591,7 @@ ${w.couldNot.length ? `<ul class="list">${w.couldNot.map((n) => `<li>${esc(n)}<s
         p.source === "feedback"
           ? `You gave us feedback on a call, so the learner proposes ${esc(who)} learns this. Do you approve it?`
           : `${p.about === "caller" ? `About a caller${p.who ? `, ${esc(p.who)}` : ""}` : "About the practice"}. She uses it on her next calls only if you approve it.`
-      }</p>${p.checks?.length ? `<ul class="checks" data-testid="learner-checks">${p.checks.map((k) => `<li>${k.ok === true ? "✓" : k.ok === false ? "✗" : "•"} ${esc(k.text)}</li>`).join("")}</ul>` : ""}
+      }</p>${fitBox(p.checks)}${p.checks?.some((k) => !k.fit) ? `<ul class="checks" data-testid="learner-checks">${p.checks.filter((k) => !k.fit).map((k) => `<li>${k.ok === true ? "✓" : k.ok === false ? "✗" : "•"} ${esc(k.text)}</li>`).join("")}</ul>` : ""}
 <form method="post" action="learnings/${esc(p.id)}"><label class="small" for="t-${esc(p.id)}">Edit before you approve, if needed</label><textarea id="t-${esc(p.id)}" name="text" maxlength="240">${esc(p.text)}</textarea>
 <div class="acts"><button class="yes" name="action" value="approve" data-testid="learn-approve">Approve</button><button name="action" value="edit">Save edit</button><button name="action" value="reject" data-testid="learn-reject">Reject</button></div></form>
 <span class="meta">${p.source === "feedback" ? "From your feedback" : "From a call"} · ${esc(when(p.at))}</span></li>`,

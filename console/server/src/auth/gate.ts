@@ -421,7 +421,10 @@ export function mountAuth(
     if (customers.has(host)) {
       const w = o.db.prepare("SELECT skin FROM tenants WHERE id = ?").get(tenant) as { skin?: string } | undefined;
       if (!w) return undefined;
-      const want = [...customers].find(([, p]) => p === (w.skin === "social" ? "social" : "team"))?.[0];
+      const product = w.skin === "social" ? "social" : "team";
+      // a second site of the same product (the app's own address beside the team site) switches in place
+      if (customers.get(host) === product) return undefined;
+      const want = [...customers].find(([, p]) => p === product)?.[0];
       return want && want !== host ? `https://${want}` : undefined;
     }
     const origin = (u: string) => {

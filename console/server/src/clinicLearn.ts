@@ -4,6 +4,7 @@ import path from "node:path";
 import type { DB } from "./db.js";
 import type { Clinic } from "./clinicDemo.js";
 import type { FileWrite } from "./clinicFollowUp.js";
+import type { Fit } from "./learnerFit.js";
 import { LEARNINGS_DIR, birthText, learningsDir, readLearnings, voiceAgentSlug } from "./learnings.js";
 
 /**
@@ -145,7 +146,7 @@ export interface LearnProposal {
   /** "call": she proposed it on the call; "feedback": the learner proposed it from a person's feedback. */
   source: "call" | "feedback";
   feedback?: string;
-  checks?: { ok: boolean | null; text: string }[];
+  checks?: { ok: boolean | null; text: string; fit?: Fit }[];
 }
 
 const rowOf = (r: any): LearnProposal => ({
@@ -215,7 +216,7 @@ export function createLearn(d: { db: DB; now?: () => number; write: ReturnType<t
       );
     },
     /** the learner's proposal from a person's feedback (clinicLearner.ts): one card, its checks kept on it. */
-    fromFeedback(c: Clinic, call: string, text: string, from: { feedback: string; checks: { ok: boolean | null; text: string }[] }): string {
+    fromFeedback(c: Clinic, call: string, text: string, from: { feedback: string; checks: { ok: boolean | null; text: string; fit?: Fit }[] }): string {
       const id = `lp_${crypto.randomBytes(8).toString("hex")}`;
       db.prepare("INSERT INTO clinic_learn_proposals (id, slug, agent, call_id, about, who, text, at, source, feedback_id, checks) VALUES (?, ?, ?, ?, 'practice', NULL, ?, ?, 'feedback', ?, ?)").run(
         id,

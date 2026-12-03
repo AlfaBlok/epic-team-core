@@ -51,6 +51,12 @@ export interface HostedContext {
   setUpTeam?: (world: string, words?: string) => Promise<{ step: string; state: string }[]>;
   /** a clinic config by its slug (the clinic checkout sells only a clinic that was set up). */
   clinic?: (slug: string) => { slug: string; clinic: string; madeUp?: boolean; payTest?: boolean } | undefined;
+  /** a paid EpicDesk sign-up's workspace, owner, payment and setup link (hosted testerWorld.ts clinicSignedUp). */
+  clinicSignedUp?: TesterWorldsArea["clinicSignedUp"];
+  /** sign this request's browser in as a login in a world (the session cookie on this host). */
+  startSession?: (c: import("hono").Context, userId: string, tenant: string, via: string) => void;
+  /** mail from our domains (Cloudflare Email Sending), for the paid sign-up's welcome. */
+  mail?: (m: { from: string; to: string; subject: string; text: string; html: string }) => Promise<{ ok: true; id?: string } | { ok: false; message: string }>;
 }
 
 export interface HostedPlug {
@@ -261,6 +267,7 @@ export interface TesterWorldsArea {
   makeWorld: (signup: Record<string, any>, payment: "stripe") => Promise<any>;
   onSitesChanged: (world: string) => void;
   setUpTeamWorld: (world: string, words?: string) => Promise<{ step: string; state: string }[]>;
+  clinicSignedUp?: (i: { email: string; name?: string; business?: string; subscription: string; customer?: string; livemode: boolean; test?: boolean }) => Promise<{ world: string; made: boolean; userId: string; setupLink?: string; steps: { step: string; state: string; detail?: string }[] }>;
 }
 
 /** Many worlds as core uses them (each made and mounted where app.ts did it). Opaque values (the social source,
@@ -289,7 +296,7 @@ export interface TenancyArea {
     };
   }): void;
   /** a signup made a working world. */
-  mountTesterWorlds(o: { api: Hono; db: DB; reposRoot: string; campaigns: unknown; socialUrl: string; wake?: (id: string, note: string) => Promise<{ id: string } | undefined>; browser?: object; consoleUrl: string; wakeHold: (world: string) => string | undefined; notify?: (text: string) => void }): TesterWorldsArea;
+  mountTesterWorlds(o: { api: Hono; db: DB; reposRoot: string; campaigns: unknown; socialUrl: string; wake?: (id: string, note: string) => Promise<{ id: string } | undefined>; browser?: object; consoleUrl: string; wakeHold: (world: string) => string | undefined; notify?: (text: string) => void; onClinicWorkspace?: ClinicWorkspaceHook; deskHost?: string }): TesterWorldsArea;
 }
 
 
@@ -467,3 +474,6 @@ export async function loadHosted(dir: string, env: NodeJS.ProcessEnv = process.e
   await import(pathToFileURL(`${base}.js`).href);
   return true;
 }
+
+/** A new EpicDesk Clinic workspace gets its clinic file (clinicWorkspace.ts makeWorkspaceClinic). */
+export type ClinicWorkspaceHook = (w: { tenant: string; name: string; email?: string; owner?: string }) => Promise<{ state: string; slug?: string; detail?: string }>;

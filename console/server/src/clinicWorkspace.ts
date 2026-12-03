@@ -1,7 +1,9 @@
+import fs from "node:fs";
+import path from "node:path";
 import type { Hono } from "hono";
 import { DEFAULT_TENANT, type DB } from "./db.js";
 import { currentAuth } from "./auth/identity.js";
-import type { Clinic } from "./clinicDemo.js";
+import { clinicIn, loadClinics, type Clinic } from "./clinicDemo.js";
 import type { ClinicDe } from "./clinicForward.js";
 import type { ChapterTab } from "./clinicChapters.js";
 
@@ -86,6 +88,80 @@ export function workspacePlanRows(db: DB, clinics: Map<string, Clinic>): Record<
     if (s) out.push({ subscription: `ws_${c.workspace}`, slug: c.slug, customer: s.customer, email: s.email, status: s.status, livemode: s.livemode, trial_end: null, started_at: s.started_at, updated_at: s.updated_at });
   }
   return out;
+}
+
+/**
+ * A new EpicDesk Clinic workspace gets its receptionist at once. The workspace's sign-up (or New workspace of
+ * the clinic line) writes the clinic file that names it, so GET /api/tenants/<ws>/clinic finds it, its set-up call link
+ * works and the clinic server (which pulls docs/clinics) answers its calls. Minimal and in English: the owner teaches the
+ * rest on the set-up call (objectives, greeting, roles). Its own checkout stays on Stripe test (`payTest`).
+ */
+export const WORKSPACE_CLINIC_CITY = "Barcelona";
+const kebab = (s: string) =>
+  s
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+
+/** a free slug for the clinic: from its name (or the owner's email when the name is only the line's), never one in `taken`. */
+export function workspaceClinicSlug(o: { name: string; email?: string; tenant: string }, taken: (slug: string) => boolean): string {
+  const generic = /^(epicdesk( clinic)?|.*'s epicdesk clinic|.*'s business)$/i.test(o.name.trim());
+  const mail = (o.email ?? "").split("@")[0];
+  let base = kebab(generic ? mail || o.name.replace(/'s (epicdesk clinic|business)$/i, "") : o.name).slice(0, 32).replace(/-+$/, "");
+  if (base.length < 3) base = `clinic-${base}`.replace(/-+$/, "");
+  if (!taken(base)) return base;
+  // the tenant id's short tail keeps the same workspace's slug stable; then a counter
+  const tail = (o.tenant.split("-").pop() ?? "").slice(0, 6);
+  if (tail && !taken(`${base}-${tail}`)) return `${base}-${tail}`;
+  for (let i = 2; i < 1000; i++) if (!taken(`${base}-${i}`)) return `${base}-${i}`;
+  throw new Error("no free clinic slug");
+}
+
+/** the clinic file of a new clinic-line workspace (it passes clinicIn, the clinic loader's own check). */
+export function workspaceClinic(o: { slug: string; name: string; tenant: string; owner?: string; city?: string }): Clinic {
+  const name = o.name.replace(/\s+/g, " ").trim().slice(0, 120) || "My business";
+  const open = ["09:00-18:00"];
+  const c = {
+    slug: o.slug,
+    clinic: name.length >= 2 ? name : `${name} business`,
+    payTest: true,
+    city: (o.city ?? "").trim().slice(0, 80) || WORKSPACE_CLINIC_CITY,
+    lang: "en" as const,
+    kind: "a business",
+    receptionist: "Clara",
+    memory: "calls" as const,
+    workspace: o.tenant,
+    hours: { lunes: open, martes: open, "miércoles": open, jueves: open, viernes: open },
+    services: [{ name: "Intro call", price: "the team gives the price once it knows what you need", minutes: 30 }],
+    ...(o.owner && o.owner.trim().length >= 2 ? { owner: { name: o.owner.trim().slice(0, 80), role: "owner" } } : {}),
+    followUpDays: 1,
+    notes: [`${name} set up this receptionist on EpicDesk Clinic and teaches her on its set-up call: until then, say what you do not know and file a ticket.`],
+  };
+  return clinicIn.parse(c) as Clinic;
+}
+
+/**
+ * writes the clinic file of a new clinic-line workspace through the clinics' repo writer (commit + push): once per
+ * workspace (a file that already names it is kept as it is).
+ */
+export async function makeWorkspaceClinic(o: {
+  dir: string | undefined;
+  write: (slug: string, make: (cur: string | undefined) => string, msg: string) => Promise<{ state: string; detail?: string }>;
+  tenant: string;
+  name: string;
+  email?: string;
+  owner?: string;
+  city?: string;
+}): Promise<{ state: string; slug?: string; detail?: string }> {
+  if (!o.dir) return { state: "failed", detail: "no clinics folder" };
+  const have = clinicOfWorkspace(loadClinics(o.dir), o.tenant);
+  if (have) return { state: "exists", slug: have.slug };
+  const slug = workspaceClinicSlug({ name: o.name, email: o.email, tenant: o.tenant }, (s) => fs.existsSync(path.join(o.dir!, `${s}.json`)));
+  const c = workspaceClinic({ slug, name: o.name, tenant: o.tenant, owner: o.owner, city: o.city });
+  const w = await o.write(slug, (cur) => cur ?? `${JSON.stringify(c, null, 2)}\n`, `EpicDesk Clinic: ${slug}'s receptionist for workspace ${o.tenant} (via console)`);
+  return { ...w, slug };
 }
 
 /** whether the request may read this workspace's clinic: a member of it, or the platform's own (home world) login. */
