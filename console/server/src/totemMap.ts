@@ -71,9 +71,24 @@ export interface ProductMap {
   order?: number;
   totems: Totem[];
   grows: Grows[];
+  /** its chapters, one tab each, in screen order: docs/totems/<product>.json `wheel.tabs`, the same list the console draws
+   * the objective's tab strip from (the wake map is generated from it, never a second hand-kept list). */
+  tabs: WheelTab[];
+}
+/** one chapter: a tab of the product's wheel (`wheel.tabs`), with the graph nodes it shows. */
+export interface WheelTab {
+  id: string;
+  label: string;
+  kind?: string;
+  shows: string[];
+  holds?: string;
+  lives?: string;
+  writes: string[];
 }
 export interface TotemMaps {
   statement: string;
+  /** every product's shared chapters (every-product.json `chapters.shared`), in their order. */
+  shared?: string[];
   every: { totems: Totem[]; grows: Grows[] };
   products: ProductMap[];
 }
@@ -97,6 +112,8 @@ function parseTotem(v: unknown): Totem[] {
     ...(str(l.note) ? { note: str(l.note) } : {}),
     ...(l.plan ? { plan: true } : {}),
     ...(l.wheelPlan ? { wheelPlan: true } : {}),
+    // a place said in words under its own key (the Blueprint: each objective's own file), shown as its note
+    ...(!str(l.note) && str(l.blueprint) ? { note: str(l.blueprint) } : {}),
   };
   return [{ id, name, shape: shape as TotemShape, tab, lives, ...(str(o.live) ? { live: str(o.live) } : {}), ...(str(o.read) ? { read: str(o.read) } : {}), ...(str(o.write) ? { write: str(o.write) } : {}) }];
 }
@@ -127,7 +144,19 @@ export function parseProductMap(text: string): ProductMap | null {
     ...(typeof o.order === "number" ? { order: o.order } : {}),
     totems: arr(o.totems).flatMap(parseTotem),
     grows: parseGrows(o.grows),
+    tabs: parseTabs(obj(o.wheel).tabs),
   };
+}
+
+const strs = (v: unknown): string[] => arr(v).flatMap((x) => (str(x) ? [str(x)!] : []));
+/** a product's `wheel.tabs` → its chapters, in screen order (a tab with no id or label is skipped). */
+export function parseTabs(v: unknown): WheelTab[] {
+  return arr(v).flatMap((x) => {
+    const o = obj(x);
+    const id = str(o.id), label = str(o.label);
+    if (!id || !label) return [];
+    return [{ id, label, ...(str(o.kind) ? { kind: str(o.kind) } : {}), shows: strs(o.shows), ...(str(o.holds) ? { holds: str(o.holds) } : {}), ...(str(o.lives) ? { lives: str(o.lives) } : {}), writes: strs(o.writes) }];
+  });
 }
 
 /** Product order: each file's `order` (the owner's order of his objectives), then by name. */
@@ -143,7 +172,7 @@ export function readMaps(homeDir: string | undefined): TotemMaps {
   } catch {
     return empty;
   }
-  let every = empty.every, statement = "";
+  let every = empty.every, statement = "", shared: string[] = [];
   const products: ProductMap[] = [];
   for (const f of files) {
     const text = fs.readFileSync(path.join(dir, f), "utf8");
@@ -151,6 +180,7 @@ export function readMaps(homeDir: string | undefined): TotemMaps {
       try {
         const o = obj(JSON.parse(text));
         statement = str(o.statement) ?? "";
+        shared = strs(obj(o.chapters).shared);
         every = { totems: arr(o.totems).flatMap(parseTotem), grows: parseGrows(o.grows) };
       } catch {
         /* a broken shared file: products still read */
@@ -184,7 +214,7 @@ export function readMaps(homeDir: string | undefined): TotemMaps {
       const at = p.objectives.map((o) => plans.get(o)).find(Boolean);
       return { ...t, lives: at ? { repo: at.repo, path: at.path, section: "Plan", plan: true } : { note: "no plan named yet (its objective has no campaignPlan entry in docs/pursuits.json)", plan: true } };
     });
-  return { statement, every, products };
+  return { statement, shared, every, products };
 }
 
 /** an objective's wheel plan has a line or a step: its own `plan` or its key results' (objectivesStore.ts card). */
@@ -221,24 +251,55 @@ const whereOf = (t: Totem): string =>
 export const MAP_HEAD = "## The map: read these chapters first, write back into them last (root L-77)";
 
 /**
- * the wake prompt's map section for one product: its hardwired totems and where each lives, what to read, what to write,
- * and what grows from his words. A product with no map file: nothing (the section is left out).
+ * the wake prompt's map section for one product: exactly its chapters, the tabs its objective's screen shows
+ * (`wheel.tabs`: one source with the tab strip, never the node list, which had drifted to name tabs no screen
+ * had), each with what it holds, where it lives, what to read and what to write back; then what grows from his words.
+ * A product with no tabs yet gets its places, said not to be chapters. A product with no map file: nothing.
  */
 export function mapSection(maps: TotemMaps, p: ProductMap | undefined): string {
   if (!p) return "";
-  const line = (t: Totem) => `- ${t.name} (${t.shape}, chapter ${t.tab}): ${whereOf(t)}${t.read ? `. Read: ${t.read}` : ""}${t.write ? `. Write back: ${t.write}` : ""}.`;
+  const nodes = [...p.totems, ...maps.every.totems];
+  const grows = `What grows from his words (not chapters): ${[...maps.every.grows, ...p.grows].map((g) => `${g.name} (${g.lives})`).join("; ")}.`;
+  const startEnd =
+    "Start: read every chapter below that touches your step (an empty one is a gap: name it). " +
+    "End: write what you learned or changed back into the chapter it belongs to (a section, a row, a line), in the same commit as your work; another app's chapter gets a desk note, never an edit.";
+  const head = [MAP_HEAD, maps.statement || "Each product's data graph is the known map its personas read from at the start and write back to at the end."];
+  if (!p.tabs.length) {
+    const line = (t: Totem) => `- ${t.name} (${t.shape}): ${whereOf(t)}${t.read ? `. Read: ${t.read}` : ""}${t.write ? `. Write back: ${t.write}` : ""}.`;
+    return [...head, `This milestone is ${p.name}'s. ${p.name} has no chapter tabs yet (docs/totems/${p.product}.json has no \`wheel.tabs\`), so no chapters: write into its places below. ${startEnd}`, ...p.totems.map(line), grows].join("\n");
+  }
+  const shared = new Set(maps.shared ?? []);
+  const tabLine = (t: WheelTab) => {
+    const shows = t.shows.flatMap((id) => nodes.filter((n) => n.id === id));
+    const where = shows.map(whereOf).filter((w) => w !== "not placed yet");
+    const read = shows.flatMap((n) => (n.read ? [n.read] : []));
+    const write = shows.flatMap((n) => (n.write ? [n.write] : []));
+    const lives = where.length ? where.join("; ") : t.lives;
+    const writes = write.length ? write.join("; ") : t.writes.join(", ");
+    return `- ${t.label} (${shared.has(t.label) ? "shared" : "its own"}): ${t.holds ?? ""}${lives ? ` Lives: ${lives}.` : ""}${read.length ? ` Read: ${read.join("; ")}.` : ""}${writes ? ` Write back: ${writes}.` : ""}`.replace(/\.\./g, ".");
+  };
   return [
-    MAP_HEAD,
-    maps.statement || "Each product's data graph is the known map its personas read from at the start and write back to at the end.",
-    `This milestone is ${p.name}'s. Start: read every chapter below that touches your step (an empty one is a gap: name it). ` +
-      "End: write what you learned or changed back into the chapter it belongs to (a section, a row, a line), in the same commit as your work; another app's chapter gets a desk note, never an edit.",
-    `${p.name}'s chapters (hardwired: they always exist, each shows in a chapter tab on its objective's screen):`,
-    ...p.totems.map(line),
-    "Every product's chapters:",
-    ...maps.every.totems.map(line),
-    `What grows from his words: ${[...maps.every.grows, ...p.grows].map((g) => `${g.name} (${g.lives})`).join("; ")}.`,
+    ...head,
+    `This milestone is ${p.name}'s. ${chapterCountLine(p, maps.shared)} No other chapter exists for it. ${startEnd}`,
+    ...p.tabs.map(tabLine),
+    grows,
   ].join("\n");
 }
+
+/** the one line naming a product's chapters: its count, every label in screen order, which are its own. */
+export function chapterCountLine(p: ProductMap, sharedList: string[] | undefined): string {
+  const shared = new Set(sharedList ?? []);
+  const own = p.tabs.filter((t) => !shared.has(t.label)).map((t) => t.label);
+  return `Its ${p.tabs.length} chapters, one tab each on its objective's screen (docs/totems/${p.product}.json \`wheel.tabs\`, the list the tabs are drawn from): ${p.tabs.map((t) => t.label).join(", ")}.` +
+    (own.length ? ` Its own: ${own.join(", ")}; the rest are shared by every product.` : "");
+}
+
+/** the chapter names a map section gives (its `- <name> (` lines), for checking it against the tabs. */
+export const chaptersNamed = (section: string): string[] =>
+  section.split("\n").flatMap((l) => {
+    const m = /^- (.+?) \((shared|its own)\):/.exec(l);
+    return m ? [m[1]] : [];
+  });
 
 /** the worker brief's rule: one line, the same map by its script (the brief is plain text, its row's product varies). */
 export const MAP_RULE =

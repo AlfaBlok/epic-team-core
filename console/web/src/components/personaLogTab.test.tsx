@@ -41,7 +41,7 @@ describe("a wheel's Log tab", () => {
     expect(screen.getByTestId("step-label-next").textContent).toContain("did c");
     fireEvent.click(screen.getByTestId("label-correct"));
     await waitFor(() => expect(label).toHaveBeenCalledWith(step("c", false).id, "correct"));
-    expect(screen.getByTestId("step-label-count").textContent).toBe("2 of 10 labelled");
+    await waitFor(() => expect(screen.getByTestId("step-label-count").textContent).toBe("2 of 10 labelled"));
     expect(screen.getByTestId("step-label-next").textContent).toContain("did d");
     fireEvent.click(screen.getByTestId("label-incorrect"));
     await waitFor(() => expect(label).toHaveBeenCalledWith(step("d", false).id, "incorrect"));

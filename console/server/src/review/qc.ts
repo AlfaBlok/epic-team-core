@@ -44,6 +44,8 @@ export interface QcResult {
   held?: string[];
   /** the fresh reader's one sentence on what the card asks, and its most ambiguous part ("" = nothing). */
   reader?: { asked: string; ambiguous: string };
+  /** his own words that already settle the card's decision (card_qc.py asks_back), "" or absent = none. */
+  asksBack?: string;
   /** the press-every-button walk of the evidence page; dead = the step where it dead-ends (null = none). */
   clicks?: { dead: string | null; shot?: string };
   shots: QcShot[];
@@ -84,6 +86,7 @@ export function readQc(repoDir: string, row: string): QcResult | undefined {
       pass: v.pass === true,
       ...(Array.isArray(v.held) ? { held: v.held.map(String) } : {}),
       ...(v.reader && typeof v.reader === "object" ? { reader: { asked: String(v.reader.asked ?? ""), ambiguous: String(v.reader.ambiguous ?? "") } } : {}),
+      ...(typeof v.asksBack === "string" && v.asksBack.trim() ? { asksBack: v.asksBack.trim() } : {}),
       ...(v.clicks && typeof v.clicks === "object"
         ? { clicks: { dead: v.clicks.dead ? String(v.clicks.dead) : null, ...(typeof v.clicks.shot === "string" && !v.clicks.shot.includes("/") ? { shot: v.clicks.shot } : {}) } }
         : {}),
@@ -153,6 +156,9 @@ export function qcVerdict(o: { row: string; required: boolean; qc: QcResult | un
   // "Ambiguity is our enemy": held until the fresh reader finds nothing ambiguous
   if (qc.reader?.ambiguous)
     return { kind: "fails-qc", reason: "ambiguous", problems: [`a fresh reader found this most ambiguous: ${qc.reader.ambiguous}`, ...(qc.reader.asked ? [`they read the card as asking: ${qc.reader.asked}`] : [])] };
+  // the owner tapped Duplicate or already answered on a card like this: the decision asks back what his own words settle
+  if (qc.asksBack)
+    return { kind: "fails-qc", reason: "asks what he already said", problems: [`its decision asks ${ownerName()} what his own words already settle ("${qc.asksBack}"): act on his words, show it done, and ask only what is still open: ${RUN(row)}`] };
   if (!qc.pass) return { kind: "fails-qc", reason: "failed the quality check", problems: qc.held?.length ? qc.held : ["the check did not pass"] };
   return undefined;
 }
@@ -181,8 +187,15 @@ export const qcPicture = (q: CardQc | undefined) => (q?.pass ? (q.shots.find((s)
 export const QC_JUDGE_SCHEMA = {
   type: "object",
   additionalProperties: false,
-  required: ["words", "visual", "reader"],
+  required: ["words", "visual", "reader", "asksBack"],
   properties: {
+    // the point of his (its number, 0 = none) whose words already settle the card's decision (card_qc.py asks_back)
+    asksBack: {
+      type: "object",
+      additionalProperties: false,
+      required: ["n", "quote"],
+      properties: { n: { type: "integer" }, quote: { type: "string" } },
+    },
     // the fresh reader says what the card asks in one sentence and its most ambiguous part; changesAnswer: whether that
     // part would change what he answers (card_qc.py holds only then; without the field the judge wrote it into the text)
     reader: {

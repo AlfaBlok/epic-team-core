@@ -45,7 +45,7 @@ export function findFocus(root: ParentNode & { getElementById?: (id: string) => 
   if (needle.length < 3) return null;
   let best: HTMLElement | null = null;
   let bestLen = Infinity;
-  root.querySelectorAll<HTMLElement>("h1,h2,h3,h4,h5,h6,p,li,tr,td,th,dt,dd,section,article,div,span,a,strong,b").forEach((el) => {
+  root.querySelectorAll<HTMLElement>("h1,h2,h3,h4,h5,h6,p,li,tr,td,th,dt,dd,figcaption,section,article,div,span,a,strong,b").forEach((el) => {
     if (el.closest(SKIP)) return;
     const text = norm(el.textContent ?? "");
     if (!text.includes(needle) || text.length >= bestLen) return;

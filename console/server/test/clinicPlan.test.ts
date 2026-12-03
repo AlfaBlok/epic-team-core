@@ -40,15 +40,15 @@ describe("a clinic's receptionist turns on when it pays", () => {
     const s = setup();
     const r = await s.app.request("/api/public/clinic/real-clinica/activar");
     expect(r.status).toBe(200);
-    expect(await r.text()).toContain("la primera semana gratis, luego 0,30 € el minuto de llamada atendida");
+    expect(await r.text()).toContain("la primera semana gratis, luego 40 € al mes con 150 minutos incluidos");
     expect(isOpen("GET", "/api/public/clinic/real-clinica/activar")).toBe(true);
     expect(isOpen("POST", "/api/public/clinic/real-clinica/checkout")).toBe(true);
   });
-  it("an English-speaking clinic's activation page reads in English at €0.30 a minute", async () => {
+  it("an English-speaking clinic's activation page reads in English at €40 a month with 150 minutes", async () => {
     const s = setup();
     const html = await (await s.app.request("/api/public/clinic/harbour-demo/activar")).text();
     expect(html).toContain('lang="en-IE"');
-    expect(html).toContain("Start Harbour Dental&#39;s receptionist: the first week free, then €0.30 a minute of call answered.");
+    expect(html).toContain("Start Harbour Dental&#39;s receptionist: the first week free, then €40 a month with 150 minutes included.");
     expect(html).toContain("Start: 7 days free");
     expect(html).not.toContain("días gratis");
     startClinicPlan(s.db, { slug: "harbour-demo", subscription: "sub_en", livemode: false, trialEnd: "2026-12-11T10:00:00Z", at: new Date(NOW).toISOString() });

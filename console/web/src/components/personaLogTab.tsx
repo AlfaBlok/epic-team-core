@@ -87,19 +87,23 @@ export function PersonaLogTab({ wheel }: { wheel: string }) {
 export function useStepLabels(from: PersonaStep[] | undefined) {
   const [mine, setMine] = useState<Record<string, StepLabel | "clear">>({});
   const [failed, setFailed] = useState<string | undefined>();
+  const [saving, setSaving] = useState(0);
   const steps = useMemo(() => (from ?? []).map((s) => (mine[s.id] ? { ...s, label: mine[s.id] === "clear" ? undefined : (mine[s.id] as StepLabel) } : s)), [from, mine]);
   const tap = async (s: PersonaStep, label: StepLabel) => {
     const next = s.label === label ? "clear" : label;
     setMine((m) => ({ ...m, [s.id]: next }));
     setFailed(undefined);
+    setSaving((n) => n + 1);
     try {
       await api.labelStep(s.id, next);
     } catch (e) {
       setMine((m) => ({ ...m, [s.id]: s.label ?? "clear" }));
       setFailed(e instanceof Error ? e.message : String(e));
+    } finally {
+      setSaving((n) => n - 1);
     }
   };
-  return { steps, tap, failed };
+  return { steps, tap, failed, saving };
 }
 
 /** the two buttons on a step the team chose: the Log tab's and his inbox card's are this one piece. */
@@ -137,7 +141,7 @@ export function logTabWheel(...texts: (string | null | undefined)[]): string | u
  */
 export function StepLabelQueue({ wheel, target = 10 }: { wheel: string; target?: number }) {
   const { data, error, loading } = useQuery(() => api.getPersonaLog(wheel), [wheel]);
-  const { steps, tap, failed } = useStepLabels(data?.steps);
+  const { steps, tap, failed, saving } = useStepLabels(data?.steps);
   const [done, setDone] = useState<string[]>([]);
   if (error) return <ErrorBox error={error} />;
   if (loading || !data) return <Loading />;
@@ -148,7 +152,8 @@ export function StepLabelQueue({ wheel, target = 10 }: { wheel: string; target?:
   return (
     <div className="mt-3 grid min-w-0 gap-2 rounded-lg border p-3" data-testid="step-label-queue" data-wheel={wheel} data-labelled={labelled}>
       <p className="text-sm font-medium tabular-nums" data-testid="step-label-count">
-        {labelled} of {target} labelled
+        {labelled < target ? `${labelled} of ${target} labelled` : `${labelled} labelled, the ${target} asked for are done`}
+        {saving > 0 && <span className="ml-2 font-normal text-muted-foreground" data-testid="step-label-saving">Saving {saving}, keep this open</span>}
       </p>
       {failed && <p className="text-sm text-destructive">Not saved: {failed}</p>}
       {next ? (

@@ -560,7 +560,8 @@ export function createRealClient(): ApiClient {
     getLearnings: (wheel) => call("GET", `/learnings/${encodeURIComponent(wheel)}`),
     getPersonaLog: (wheel, days) => call("GET", `/persona-log/${encodeURIComponent(wheel)}${days ? `?days=${days}` : ""}`),
     getConsumption: (wheel) => call("GET", `/consumption/${encodeURIComponent(wheel)}`),
-    labelStep: (id, label) => call("POST", "/persona-log/labels", { id, label }),
+    // one git commit per label, written one after another: fast taps queue, so wait up to 2 min; setting a label twice is harmless
+    labelStep: (id, label) => call("POST", "/persona-log/labels", { id, label }, { idempotent: true, timeoutMs: 120_000 }),
     getOnboarding: (tenantId) => call("GET", `/tenants/${encodeURIComponent(tenantId)}/onboarding`),
     getSocials: (tenantId) => call("GET", `/tenants/${encodeURIComponent(tenantId)}/socials`),
     startSocials: (tenantId, body) => call("POST", `/tenants/${encodeURIComponent(tenantId)}/socials/start`, body),

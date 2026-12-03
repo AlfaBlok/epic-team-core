@@ -161,6 +161,20 @@ describe("E948-S62 the card quality check in the review gate", () => {
     expect(byRef("E941-S2").verdict.kind).toBe("card");
   });
 
+  it("a decision his own words already settle is held, naming them; a check with none passes", () => {
+    const back = qcFile("E941-S1", cardText("E941-S1"), {
+      pass: false,
+      held: ['asks what he already said: "300 minutes ... 20 cents per minute": act on his words'],
+      asksBack: "300 minutes ... 20 cents per minute",
+    });
+    const made = repo({ "E941-S1": back, "E941-S2": qcFile("E941-S2", cardText("E941-S2"), { asksBack: "  " }) });
+    expect(readQc(made.dir, "E941-S1")?.asksBack).toBe("300 minutes ... 20 cents per minute");
+    expect(byRef("E941-S1").verdict).toMatchObject({ kind: "fails-qc", reason: "asks what he already said" });
+    expect(byRef("E941-S1").verdict.problems?.[0]).toMatch(/already settle \("300 minutes \.\.\. 20 cents per minute"\): act on his words/);
+    expect(readQc(made.dir, "E941-S2")?.asksBack).toBeUndefined();
+    expect(byRef("E941-S2").verdict.kind).toBe("card");
+  });
+
   it("a broken result file never passes: it reads as no check", () => {
     const made = repo({ "E941-S1": "{not json", "E941-S2": qcFile("E941-S2", cardText("E941-S2")) });
     expect(readQc(made.dir, "E941-S1")).toBeUndefined();
@@ -184,6 +198,9 @@ describe("E948-S62 judge fix: the model answers breaches as a list", () => {
   it("the card judge and the ask dry run both answer what is asked and the most ambiguous part", () => {
     expect(QC_JUDGE_SCHEMA.required).toContain("reader");
     expect(QC_JUDGE_SCHEMA.properties.reader.required).toEqual(["asked", "ambiguous", "changesAnswer"]);
+    // and which point of his already settles the decision (0 = none)
+    expect(QC_JUDGE_SCHEMA.required).toContain("asksBack");
+    expect(QC_JUDGE_SCHEMA.properties.asksBack.required).toEqual(["n", "quote"]);
     expect(JUDGE_SCHEMAS.dryrun.required).toEqual(["steps", "asked", "ambiguous", "verdict", "firstProblem", "changed", "notStated", "answeredBy", "changesAnswer"]);
     expect(JUDGE_SCHEMAS.dryrun.properties.ambiguous.type).toBe("string");
   });
@@ -220,7 +237,7 @@ describe("the judge route answers the delivery check's two questions by name", (
     const bad = await ask({ prompt: "x", schema: "anything" });
     expect(bad.status).toBe(400);
     expect(await bad.json()).toMatchObject({ error: { code: "bad_schema" } });
-    expect(Object.keys(JUDGE_SCHEMAS)).toEqual(["qc", "groups", "live", "dryrun", "match"]);
+    expect(Object.keys(JUDGE_SCHEMAS)).toEqual(["qc", "groups", "live", "dryrun", "match", "objchanges", "briefpicture"]);
     expect(DELIVERY_LIVE_SCHEMA.properties.live.enum).toEqual(["yes", "partly", "no"]);
     expect(DELIVERY_GROUPS_SCHEMA.properties.groups.items.required).toEqual(["ask", "items", "quotes", "screen"]);
   });

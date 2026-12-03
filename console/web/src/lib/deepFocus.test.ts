@@ -22,4 +22,9 @@ describe("deep focus", () => {
     expect(findFocus(document, { value: "chat-ticket-line", words: true })?.textContent).toBe("old");
     expect(findFocus(document, { value: "chat-ticket-line:last", words: true })?.textContent).toBe("new");
   });
+
+  it("lands on a diagram by its caption", () => {
+    document.body.innerHTML = `<div><p>Long text before</p><figure><img alt="x"/><figcaption>Her context in three layers: set once</figcaption></figure><p>after</p></div>`;
+    expect(findFocus(document, { value: "Her context in three layers", words: true })?.tagName).toBe("FIGURE");
+  });
 });
