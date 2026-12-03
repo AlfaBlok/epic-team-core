@@ -88,14 +88,6 @@ export function objectiveCard(home: string | undefined, id: string): Obj | undef
 
 /** the card as JSON text: what the screens' builders parse (parseScorecardFile). */
 export function objectiveCardText(home: string | undefined, id: string): string | undefined {
-  // TRANSITION (until the data has moved): a checkout not yet moved still has its card file; removed once it has
-  if (home && /^[\w-]{1,80}$/.test(id) && !mtime(path.join(home, KEY_RESULTS_FILE))) {
-    try {
-      return fs.readFileSync(path.join(home, "docs/scorecards", `${id}.json`), "utf8");
-    } catch {
-      return undefined;
-    }
-  }
   const c = objectiveCard(home, id);
   return c ? JSON.stringify(c) : undefined;
 }
@@ -116,14 +108,6 @@ export function linesOf(krs: Obj[]): Obj[] {
  */
 export function readObjectivesText(home: string | undefined | null): string | undefined {
   if (!home) return undefined;
-  // TRANSITION (until the data has moved): a checkout not yet moved still keeps `lines` in its objectives file; removed once it has
-  if (!mtime(path.join(home, KEY_RESULTS_FILE))) {
-    try {
-      return fs.readFileSync(path.join(home, OBJECTIVES_FILE), "utf8");
-    } catch {
-      return undefined;
-    }
-  }
   const t = readTables(home);
   if (!t) return undefined;
   const by = new Map<string, Obj[]>();

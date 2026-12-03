@@ -298,8 +298,8 @@ export function TeamSkillsPage() {
         <div className="space-y-6">
           <section className="space-y-2" data-testid="world-skills-section">
             <div>
-              <h2 className="text-sm font-semibold">This world's own skills</h2>
-              <p className="text-xs text-muted-foreground">You added these. Only this world's personas get them.</p>
+              <h2 className="text-sm font-semibold">This workspace's own skills</h2>
+              <p className="text-xs text-muted-foreground">You added these. Only this workspace's personas get them.</p>
             </div>
             {own.length ? (
               <SkillTable skills={own} onRemove={setRemoving} testId="world-skills" />
@@ -309,7 +309,7 @@ export function TeamSkillsPage() {
           </section>
           <section className="space-y-2" data-testid="base-skills-section">
             <div>
-              <h2 className="text-sm font-semibold">Skills every world has</h2>
+              <h2 className="text-sm font-semibold">Skills every workspace has</h2>
               <p className="text-xs text-muted-foreground">These come with the team. You cannot remove them here, but you can untick them on a persona.</p>
             </div>
             {base.length ? <SkillTable skills={base} testId="team-skills" /> : <Empty>No team skills yet.</Empty>}

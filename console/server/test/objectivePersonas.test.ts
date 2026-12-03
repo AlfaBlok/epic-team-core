@@ -121,6 +121,10 @@ describe("an assignment names its objective", () => {
     expect(l).toContain("kr_orphans.py --objective vault");
     expect(redFirstLine("vault", JSON.stringify({ keyResults: [{ label: "Cap", colour: "green" }] }))).toBe("");
     expect(redFirstLine("vault", "not json")).toBe("");
+    // a red one carries its owner and its plan's next station
+    const four = JSON.stringify({ keyResults: [{ label: "Five testers", colour: "red", ownedBy: { persona: "objective manager" }, plan: { stations: [{ do: "Invite", done: true }, { do: "Call five people" }] } }] });
+    expect(redFirstLine("vault", four)).toContain("Red key results (1): Five testers (owner objective manager, next: Call five people).");
+    expect(objectiveSection("vault")).toContain("kr_order.py show vault");
   });
 
   it("an objective manager's wake opens with its red key results that nothing moves", () => {

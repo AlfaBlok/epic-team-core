@@ -37,6 +37,15 @@ describe("the owner's objectives in his own worlds", () => {
     expect(judge(d, session("own-social", "owner", true), "GET", "/api/pursuits/goal-1/kit")).toMatchObject({ allow: false, status: 403 });
     expect(judge(d, session("own-social"), "GET", "/api/pursuits/goal-1/kit/other/x.webp")).toMatchObject({ allow: false, status: 403 });
   });
+  // the engine chapters every app shares (Learnings, Log, Consumption) on his objective or its campaign there.
+  it("an owner login in his own social world reads the Learnings, Log and Consumption chapters; a customer's world and an agent token do not", () => {
+    for (const p of ["/api/learnings/epicteam-launch", "/api/persona-log/milestone%3Ams_1", "/api/consumption/epicteam-launch"]) {
+      expect(judge(d, session("own-social"), "GET", p)).toEqual({ allow: true });
+      expect(judge(d, session("customer"), "GET", p)).toMatchObject({ allow: false, status: 403 });
+      expect(judge(d, { kind: "token", tenant: "own-social", tokenId: "t", label: "x" }, "GET", p)).toMatchObject({ allow: false, status: 403 });
+    }
+    expect(judge(d, session("own-social"), "POST", "/api/persona-log/labels")).toMatchObject({ allow: false, status: 403 });
+  });
   it("a customer's world, a member, a door login and an agent token stay refused", () => {
     expect(judge(d, session("customer"), "GET", "/api/scorecards")).toMatchObject({ allow: false, status: 403 });
     expect(judge(d, session("own-social", "member"), "GET", "/api/scorecards")).toMatchObject({ allow: false, status: 403 });

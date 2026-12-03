@@ -328,7 +328,7 @@ function MilestoneScreen() {
   const project = useProject();
   const five = !!card && skinId === "social";
   const ftab = fiveTabFromParams(params);
-  // an Epic Clinic workspace opens on its receptionist (the clinic file that names the workspace)
+  // an EpicDesk Clinic workspace opens on its receptionist (the clinic file that names the workspace)
   const { data: clinic } = useWorkspaceClinic();
   const home: Tab = card ? "pipeline" : clinic ? "clinic" : "summary";
   const { data: m, error, loading } = useQuery(() => api.getMilestone(id), [id]);
@@ -650,34 +650,9 @@ function ChapterFromGraph({ id }: { id: string }) {
   );
 }
 
-function CampaignFiveTabs({ m, tab, scope, waitingCount, onTab }: { m: Milestone; tab: FiveTab; scope: Parameters<typeof CampaignProvider>[0]["scope"]; waitingCount: number; onTab: (t: FiveTab) => void }) {
-  // the campaign's Trackers tab reads the tables of the wheel it serves.
-  const loadTrackers = useCallback(async () => api.getCampaignTrackers(await worldId(), m.id), [m.id]);
-  const [params] = useSearchParams();
-  const part = FOLDED_PART[params.get("tab") ?? ""];
-  // an old link to a tab now folded into another brings that part into view once it has drawn.
-  useEffect(() => {
-    if (!part) return;
-    let tries = 0;
-    const timer = setInterval(() => {
-      const el = document.getElementById(part);
-      if (!el && ++tries < 40) return;
-      clearInterval(timer);
-      el?.scrollIntoView?.({ block: "start" });
-    }, 150);
-    return () => clearInterval(timer);
-  }, [part]);
-  const oldHistory = (
-    <CampaignProvider scope={scope}>
-      <HistoryPage />
-    </CampaignProvider>
-  );
-  const runs = (
-    <>
-      <OwnerActivityList milestoneId={m.id} />
-      <ActivityTab m={m} />
-    </>
-  );
+type CampaignScope = Parameters<typeof CampaignProvider>[0]["scope"];
+
+function CampaignFiveTabs({ m, tab, scope, waitingCount, onTab }: { m: Milestone; tab: FiveTab; scope: CampaignScope; waitingCount: number; onTab: (t: FiveTab) => void }) {
   return (
     <Tabs value={tab === "settings" ? "" : tab} onValueChange={(v) => onTab(v as FiveTab)}>
       <TabsList className="h-auto w-full flex-wrap justify-start gap-y-1 [&>button]:shrink-0" data-testid="five-tabs">
@@ -710,6 +685,62 @@ function CampaignFiveTabs({ m, tab, scope, waitingCount, onTab }: { m: Milestone
         <MadeOfLink kind="campaign" />
       </div>
       <div className="mt-4 min-w-0">
+        <CampaignChapter m={m} tab={tab} scope={scope} />
+      </div>
+    </Tabs>
+  );
+}
+
+/**
+ * An objective in the social skin draws its app's chapters over the campaign it names in this workspace
+ * (goalSets.tsx GoalSetPage): the same chapter bodies as the campaign's own page, read by milestone id.
+ */
+export function CampaignChapterOf({ milestoneId, tab }: { milestoneId: string; tab: FiveTab }) {
+  const camps = useCampaigns();
+  const card = campaignsByMilestone(camps.data?.campaigns).get(milestoneId);
+  const { data: m, error, loading } = useQuery(() => api.getMilestone(milestoneId), [milestoneId]);
+  if (error) return <ErrorBox error={error} />;
+  if (loading || !m || (camps.loading && !camps.data)) return <Loading />;
+  if (!card) return <Empty>This campaign has no card in this workspace yet.</Empty>;
+  const scope = { repo: card.repo, card, milestoneId: m.id, ...(card.campaign ? { campaign: card.campaign.code } : {}) };
+  return (
+    <div className="min-w-0" data-testid="objective-campaign-chapter" data-milestone-id={m.id}>
+      <CampaignChapter m={m} tab={tab} scope={scope} />
+    </div>
+  );
+}
+
+/** one chapter of a campaign: the body under its tab strip, on its own page and on an objective's in the social skin. */
+function CampaignChapter({ m, tab, scope }: { m: Milestone; tab: FiveTab; scope: CampaignScope }) {
+  // the campaign's Trackers tab reads the tables of the wheel it serves.
+  const loadTrackers = useCallback(async () => api.getCampaignTrackers(await worldId(), m.id), [m.id]);
+  const [params] = useSearchParams();
+  const part = FOLDED_PART[params.get("tab") ?? ""];
+  // an old link to a tab now folded into another brings that part into view once it has drawn.
+  useEffect(() => {
+    if (!part) return;
+    let tries = 0;
+    const timer = setInterval(() => {
+      const el = document.getElementById(part);
+      if (!el && ++tries < 40) return;
+      clearInterval(timer);
+      el?.scrollIntoView?.({ block: "start" });
+    }, 150);
+    return () => clearInterval(timer);
+  }, [part]);
+  const oldHistory = (
+    <CampaignProvider scope={scope}>
+      <HistoryPage />
+    </CampaignProvider>
+  );
+  const runs = (
+    <>
+      <OwnerActivityList milestoneId={m.id} />
+      <ActivityTab m={m} />
+    </>
+  );
+  return (
+    <>
         {/* where this chapter is read from (the list in the social data repo, or the product's social repo). */}
         <ChapterHome m={m} tab={tab} />
         {tab === "table" && (
@@ -788,8 +819,7 @@ function CampaignFiveTabs({ m, tab, scope, waitingCount, onTab }: { m: Milestone
             </section>
           </div>
         )}
-      </div>
-    </Tabs>
+    </>
   );
 }
 
@@ -1650,8 +1680,8 @@ export function NextWake({ a, paused }: { a: Assignment; paused: boolean }) {
 
 export function PersonasTab({ m, objective }: { m: Milestone; /** shown on an objective's page: only that objective's personas, its Delivery Manager first. */ objective?: { id: string; shared?: boolean } }) {
   const w = useWords();
-  const { data: assignments = [] } = useQuery(() => api.listAssignments(), []);
-  const { data: personas = [] } = useQuery(() => api.listPersonas(), []);
+  const { data: assignments = [] } = useQuery(() => api.listAssignments({ of: m.id }), [m.id]);
+  const { data: personas = [] } = useQuery(() => api.listPersonas({ of: m.id }), [m.id]);
   const { data: ownRuns = [] } = useQuery(() => api.listRuns({ milestoneId: m.id }), [m.id]);
   // an objective's personas may wake on other milestones (a second manager from its own world): their runs and that world's name
   const elsewhere = objective ? [...new Set(personasOfObjective(assignments, { id: objective.id, milestoneId: m.id, shared: objective.shared }).map((a) => a.milestoneId))].filter((x) => x !== m.id).sort() : [];
@@ -1694,7 +1724,7 @@ export function PersonasTab({ m, objective }: { m: Milestone; /** shown on an ob
             <CardContent className="flex min-w-0 flex-col gap-3 p-4 sm:flex-row sm:items-center">
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-medium">{objective && isDm(a) ? (isManager(a) ? "Objective manager" : `Second manager · ${milestones.find((x) => x.id === a.milestoneId)?.title ?? "own world"}`) : (p?.name ?? a.personaId)}</span>
+                  <span className="font-medium">{objective && isDm(a) ? (isManager(a) ? "Objective manager" : `Second manager · ${milestones.find((x) => x.id === a.milestoneId)?.title ?? "its own workspace"}`) : (p?.name ?? a.personaId)}</span>
                   {p && <Badge variant="outline">{p.model}</Badge>}
                   {p && !a.writeEnabled && <Badge variant="gray">diagnose only</Badge>}
                   <ParkedBadge a={a} />
@@ -1864,8 +1894,8 @@ function PersonaFilter({ persona, id, onClear }: { persona?: Persona; id: string
 }
 
 export function ActivityTab({ m, only }: { m: Milestone; /** an objective's page: only these assignments' runs. */ only?: string[] }) {
-  const { data: assignments = [] } = useQuery(() => api.listAssignments(), []);
-  const { data: personas = [] } = useQuery(() => api.listPersonas(), []);
+  const { data: assignments = [] } = useQuery(() => api.listAssignments({ of: m.id }), [m.id]);
+  const { data: personas = [] } = useQuery(() => api.listPersonas({ of: m.id }), [m.id]);
   const { data: runs, loading } = useQuery(() => api.listRuns({ milestoneId: m.id }), [m.id]);
   // Spine commits per run; failures just hide them.
   const { data: commits } = useQuery(() => api.getRunCommits(m.id).catch(() => ({})), [m.id]);

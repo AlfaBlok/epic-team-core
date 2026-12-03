@@ -20,7 +20,7 @@ const FILE = {
   brand: { color: "#000000", logo: "https://example.com/logo.png" },
   hours: { lunes: ["09:00-17:00"] },
   services: [{ name: "Check-up", price: "60 euro" }],
-  sales: { company: "Epic Clinic", what: "An AI receptionist.", price: "150 euro a month per clinic", trialDays: 14, setup: "One call.", followUp: "a short call with Sam" },
+  sales: { company: "EpicDesk Clinic", what: "An AI receptionist.", price: "150 euro a month per clinic", trialDays: 14, setup: "One call.", followUp: "a short call with Sam" },
   trial: { from: "https://two.example.com/", read: "2026-12-01", days: 14 },
 };
 fs.writeFileSync(path.join(DIR, "two-test-clinic.json"), JSON.stringify(FILE));
@@ -57,13 +57,13 @@ describe("the clinic demo as two agents", () => {
   });
   it("the rep explains the offer, every channel, never claims a certification or EU data, and never asks about health", () => {
     const p = salesPromptEn(c);
-    expect(p).toContain("You are Conor, the sales rep of Epic Clinic");
+    expect(p).toContain("You are Conor, the sales rep of EpicDesk Clinic");
     expect(p).toMatch(/WhatsApp voice and the web/);
     expect(p).toContain("Never claim a certification");
     expect(p).toContain("Never say data stays in the EU");
     expect(p).not.toContain("Never say no audio is kept");
     expect(p).toContain("never ask anyone about symptoms");
-    expect(salesGreeting(c)).toBe("Hi, Conor here, from Epic Clinic. What would you like to know?");
+    expect(salesGreeting(c)).toBe("Hi, Conor here, from EpicDesk Clinic. What would you like to know?");
   });
   it("each agent carries a transfer to the other, in its own voice", () => {
     const body = clinicAgentBody({ voiceId: "voice-conor", lang: "en" }, 360, undefined, [{ agent_id: "agent-clara", condition: "back" }])("p", "hi", [], "Sales rep", [], "en") as any;
@@ -119,7 +119,7 @@ describe("the clinic demo as two agents", () => {
     demo.openTrial("two-test-clinic", k);
     const r = await demo.start("two-test-clinic", "203.0.113.9", undefined, "reception", k);
     const out = await demo.tool("two-test-clinic", r.call, "note_for_team", { need: "Do you keep call recordings?" });
-    expect(tickets[0].clinic).toBe("The Epic Clinic team");
+    expect(tickets[0].clinic).toBe("The EpicDesk Clinic team");
     expect(out.result).toContain("Do not name the practice");
   });
 });

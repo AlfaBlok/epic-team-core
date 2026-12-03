@@ -44,7 +44,9 @@ import { useHomeTab, useWheelPages, WheelPagesTab } from "@/components/wheelPage
 import { BlueprintTab } from "@/components/blueprint";
 import { WheelPlanTab } from "@/components/wheelPlan";
 import { TotemTab, productOfObjective, useTotemMaps } from "@/components/totemTabs";
-import { wheelTabsOf } from "@/lib/wheelTabs";
+import { WHEEL_TABS, wheelTabsOf } from "@/lib/wheelTabs";
+import { fiveTabFromParams } from "@/lib/totems";
+import { useCampaigns, campaignsByMilestone } from "@/lib/campaign";
 import { MadeOfLink } from "@/pages/MadeOf";
 import type { Totem } from "@/api/totem-types";
 import { TrackersTab } from "@/components/trackersTab";
@@ -62,6 +64,8 @@ import { knownDoor } from "@/lib/useSocial";
 const ChatView = lazyPage(() => import("@/pages/Chat"), "ChatView");
 const WaitingForReview = lazyPage(() => import("@/components/review"), "WaitingForReview");
 const WaitingOnYou = lazyPage(() => import("@/components/waiting"), "WaitingOnYou");
+// An objective in the social skin draws its app's chapters over its campaign, with the campaign page's own bodies.
+const CampaignChapterOf = lazyPage(() => import("@/pages/Milestone"), "CampaignChapterOf");
 const ObjectivePersonas = lazyPage(() => import("@/components/objectivePersonas"), "ObjectivePersonas");
 const ObjectiveApprovals = lazyPage(() => import("@/components/objectivePersonas"), "ObjectiveApprovals");
 
@@ -731,6 +735,25 @@ export function pinDeciding<T extends { decides?: boolean }>(rows: T[]): T[] {
  * A row opens its whole status, its evidence and the work under it. `plain` (a new workspace's Get set up): the same
  * table, nothing to open and no work count (the workspace's chat works them).
  */
+/** one of a key result's four parts: its number, its name, and "draft" while its objective manager's first draft
+ * is not yet confirmed. */
+function KrPartBox({ n, title, draft, testId, children }: { n: number; title: string; draft?: boolean; testId: string; children: ReactNode }) {
+  return (
+    <div className="grid grid-cols-[1.5rem_minmax(0,1fr)] gap-x-2 rounded-md border bg-card px-2.5 py-2 text-sm" data-testid={testId} data-part={n}>
+      <span className="mt-0.5 grid h-5 w-5 place-items-center rounded-full bg-foreground text-[11px] font-semibold text-background" aria-hidden="true">
+        {n}
+      </span>
+      <span className="grid min-w-0 gap-1">
+        <span className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+          {title}
+          {draft && <span className="ml-2 rounded border px-1 py-px text-[10px] font-normal normal-case tracking-normal" data-testid="kr-part-draft">draft</span>}
+        </span>
+        {children}
+      </span>
+    </div>
+  );
+}
+
 export function KeyResultSheet({ krs: given, setId, open, onOpen, plain = false, marked }: { krs: ScorecardRow[]; setId: string; open?: string | null; onOpen?: (label: string | null) => void; plain?: boolean; marked?: string | null }) {
   const krs = pinDeciding(byRingColour(given));
   const by = { green: 0, amber: 0, red: 0, unknown: 0 };
@@ -799,9 +822,9 @@ export function KeyResultSheet({ krs: given, setId, open, onOpen, plain = false,
               </button>
       {isOpen && (
                 <div className="grid gap-1.5 border-t bg-muted/20 px-3 py-3 sm:px-5" data-testid="kr-detail">
+                  {/* every key result opens on the same four parts, in one order. */}
                   {/* the whole status and target, cut to two lines in the row above: the full text on tap. */}
-                  <div className="grid gap-1 rounded-md border bg-card px-2.5 py-2 text-sm" data-testid="kr-detail-status">
-                    <span className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Status now</span>
+                  <KrPartBox n={1} title="Light" draft={r.parts?.drafts.includes("light")} testId="kr-detail-status">
                     <KrNow r={r} full />
                     {r.target && (
                       <span className="text-xs text-muted-foreground">
@@ -810,7 +833,62 @@ export function KeyResultSheet({ krs: given, setId, open, onOpen, plain = false,
                     )}
                     <KrEvidence r={r} />
                     <KrFromLine r={r} full />
-                  </div>
+                  </KrPartBox>
+                  <KrPartBox n={2} title="Owner" draft={r.parts?.drafts.includes("owner")} testId="kr-part-owner">
+                    {r.parts?.owner ? (
+                      <span className="text-foreground">
+                        {r.parts.owner.persona.replace(/^./, (c) => c.toUpperCase())}
+                        {r.parts.owner.kind ? <span className="text-muted-foreground"> · {r.parts.owner.kind}</span> : null}
+                      </span>
+                    ) : (
+                      <span className="text-[hsl(0_72%_45%)]">No owner yet</span>
+                    )}
+                  </KrPartBox>
+                  <KrPartBox n={3} title="Plan to green" draft={r.parts?.drafts.includes("plan")} testId="kr-part-plan">
+                    {r.parts?.plan ? (
+                      <>
+                        {r.parts.plan.how && <span className="text-foreground">{r.parts.plan.how}</span>}
+                        <ol className="grid gap-0.5" data-testid="kr-part-stations">
+                          {r.parts.plan.stations.map((st, i) => (
+                            <li key={i} className="grid grid-cols-[1.25rem_minmax(0,1fr)] gap-x-1.5">
+                              <span className={st.done ? "text-[hsl(142_60%_32%)]" : "text-muted-foreground"}>{st.done ? "✓" : `${i + 1}`}</span>
+                              <span className={cn("[overflow-wrap:anywhere]", st.done && "text-muted-foreground")}>
+                                {st.do}
+                                {(st.owner || st.by) && <span className="text-xs text-muted-foreground"> · {[st.owner, st.by].filter(Boolean).join(" · ")}</span>}
+                              </span>
+                            </li>
+                          ))}
+                        </ol>
+                        {r.parts.plan.greenWhen && <span className="text-xs text-muted-foreground">Green when {r.parts.plan.greenWhen}</span>}
+                        {r.parts.plan.ifStuck && <span className="text-xs text-muted-foreground">If it stalls: {r.parts.plan.ifStuck}</span>}
+                      </>
+                    ) : (
+                      <span className="text-[hsl(0_72%_45%)]">No plan yet</span>
+                    )}
+                  </KrPartBox>
+                  <KrPartBox n={4} title="Rules" draft={r.parts?.drafts.includes("rules")} testId="kr-part-rules">
+                    {r.parts?.rules.length ? (
+                      <ul className="grid gap-1">
+                        {r.parts.rules.map((ru, i) => (
+                          <li key={i} className="grid gap-0">
+                            <span className={cn("[overflow-wrap:anywhere]", ru.state === "replaced" && "text-muted-foreground line-through")}>{ru.rule}</span>
+                            {ru.quote && (
+                              <span className="text-xs text-muted-foreground [overflow-wrap:anywhere]">
+                                {ru.url ? (
+                                  <a href={ru.url} target="_blank" rel="noreferrer" className="underline underline-offset-2">
+                                    {ru.quote.length > 160 ? `${ru.quote.slice(0, 157)}…` : ru.quote}
+                                  </a>
+                                ) : ru.quote.length > 160 ? `${ru.quote.slice(0, 157)}…` : ru.quote}
+                                {ru.state === "replaced" ? " · replaced" : ""}
+                              </span>
+                            )}
+                          </li>
+                        ))}
+                      </ul>
+                    ) : (
+                      <span className="text-[hsl(0_72%_45%)]">No rules yet</span>
+                    )}
+                  </KrPartBox>
                   <p className="text-sm text-foreground">Work under this key result</p>
                   {!all.length && <p className="text-xs text-muted-foreground">Nothing is working on this yet. The Delivery Manager opens a row for it on the next wake.</p>}
                   {byRingColour(all.map((w) => ({ w, state: stateOfWork(w) }))).map(({ w, state: st }) => {
@@ -1126,6 +1204,50 @@ export function SlimInbox({ rows, showSet = true, loading, sortKey }: { rows: In
  * inside one of these tabs (TOTEM_HOME), never a tab of its own; an empty tab says what goes there.
  */
 export const OBJECTIVE_TABS = wheelTabsOf("objective");
+/**
+ * (his chat 3 Dec: the social product's Launch objective showed the team product's Blueprint and Plan, and its
+ * tabs errored): each app shows the chapters its own graph file names (docs/totems/<product>.json `wheel.tabs`), the
+ * social skin its campaign chapters, every other skin the objective's. Never one app's list in the other.
+ */
+export const APP_OBJECTIVE_TABS = { social: wheelTabsOf("campaign"), team: OBJECTIVE_TABS };
+/**
+ * in the social skin the objective's own Key results, Inbox and Board (the rows its sidebar pills count) are drawn here;
+ * every other chapter is the campaign the objective names in this workspace, drawn by the campaign page itself.
+ */
+const SOCIAL_OWN: Record<string, Tab> = { table: "table", waiting: "inbox", work: "kanban" };
+/** a social chapter the objective also has itself (same id in both tab sets), drawn from the objective when no campaign holds it. */
+export const objectiveChapterOf = (tab: Tab): Tab | undefined => (OBJECTIVE_TABS.some((t) => t.id === tab) ? tab : undefined);
+/**
+ * the campaign an objective names in this workspace: its own milestone, else the first of its epics' that has a live
+ * campaign card here, else the live card of the repo one of its epics lives in (an epic id is `<objective>~<repo>:<path>`;
+ * the scorecards read does not always carry the epic's milestone, the repo it lives in is fixed); undefined when none.
+ */
+export function campaignOfObjective(
+  node: Pick<ScorecardNode, "milestoneId" | "children"> | undefined,
+  live: ReadonlySet<string>,
+  byRepo: ReadonlyMap<string, string> = new Map(),
+): string | undefined {
+  if (!node) return undefined;
+  const kids = node.children ?? [];
+  const ids = [node.milestoneId, ...kids.map((c) => c.milestoneId)];
+  const own = ids.find((id): id is string => !!id && live.has(id));
+  if (own) return own;
+  for (const c of kids) {
+    const repo = /~([^:~]+):/.exec(c.id ?? "")?.[1];
+    const id = repo ? byRepo.get(repo) : undefined;
+    if (id) return id;
+  }
+  return undefined;
+}
+/** each repo's one live campaign milestone in this workspace: its repo card's when it has one, else its first live campaign. */
+export function campaignByRepo(cards: readonly { repo: string; milestoneId?: string | null; retired?: boolean | null; campaign?: unknown }[] | undefined): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const c of cards ?? []) {
+    if (c.retired || !c.milestoneId) continue;
+    if (!out.has(c.repo) || !c.campaign) out.set(c.repo, c.milestoneId);
+  }
+  return out;
+}
 type Tab = string;
 /** the tab each product totem and extra lives inside: the launch board on the Board, the social kit in the Plan, the
  * product deck, pricing, feature list and lean core (and any totem not named here) in the Context. */
@@ -1560,7 +1682,9 @@ function ObjectiveCall({ id, name }: { id: string; name: string }) {
 export function GoalSetPage() {
   const { id = "" } = useParams();
   const [params, setParams] = useSearchParams();
-  const baseTab = objectiveTab(params.get("tab"));
+  const social = !!useSkin().campaigns;
+  const appTabs = social ? APP_OBJECTIVE_TABS.social : APP_OBJECTIVE_TABS.team;
+  const baseTab = social ? fiveTabFromParams(params) : objectiveTab(params.get("tab"));
   const { data: pursuitsBody } = usePursuits();
   const totemMaps = useTotemMaps();
   const kr = params.get("kr");
@@ -1604,7 +1728,16 @@ export function GoalSetPage() {
   const boardSkin = useSkin().id;
   const priority = node && node.kind === "pursuit" ? skinObjectives(data?.nodes, boardSkin).findIndex((n) => n.id === node.id) + 1 : 0;
   const dates = keyDatesOf(krs);
-  const tab: Tab = baseTab;
+  const tab: Tab = social && !appTabs.some((t) => t.id === baseTab) ? "table" : baseTab;
+  const camps = useCampaigns();
+  const liveCampaigns = useMemo(() => new Set([...campaignsByMilestone(camps.data?.campaigns).entries()].filter(([, c]) => !c.retired).map(([id]) => id)), [camps.data]);
+  const repoCampaigns = useMemo(() => campaignByRepo(camps.data?.campaigns), [camps.data]);
+  const campaignId = social ? campaignOfObjective(node, liveCampaigns, repoCampaigns) : undefined;
+  // which of the objective's own drawings shows: in the social skin Key results, Inbox and Board (SOCIAL_OWN), and, once
+  // the campaigns are read and it names none here, every chapter the objective has itself (its personas, chat, learnings,
+  // context, pages, trackers, consumption, log, plan): an objective with no campaign in this workspace still shows its
+  // own, never an empty chapter (the owner, 3 Dec: "make every chapter work in every product").
+  const own: Tab | undefined = social ? (SOCIAL_OWN[tab] ?? (camps.data && !campaignId ? objectiveChapterOf(tab) : undefined)) : tab;
   // an old link to an extra's own tab (?tab=launch) opens its home tab and brings that part into view.
   const askedTab = params.get("tab");
   useEffect(() => {
@@ -1690,12 +1823,14 @@ export function GoalSetPage() {
               <ObjectiveOffButton id={node.id} openBoxes={node.children.reduce((n, c) => n + Math.max(0, c.total - c.greens), 0)} />
             </span>
           </GoalHeader>
-          <TabStrip tabs={OBJECTIVE_TABS} tab={tab} pills={{ inbox: counts }} counts={{ kanban: boardOf(data, node).length + counts.review, ...(pagesList.data ? { pages: myPages.length + myFiles.length } : {}) }} />
+          <TabStrip tabs={appTabs} tab={tab} pills={social ? { waiting: counts } : { inbox: counts }} counts={social ? { work: boardOf(data, node).length + counts.review } : { kanban: boardOf(data, node).length + counts.review, ...(pagesList.data ? { pages: myPages.length + myFiles.length } : {}) }} />
           {/* each tab is a property of the objective; the made-of screen says what each holds and where it lives. */}
           <div className="-mt-2 flex justify-end">
-            <MadeOfLink kind="objective" />
+            <MadeOfLink kind={social ? "campaign" : "objective"} />
           </div>
-          {tab === "table" && (
+          {/* the social skin: every chapter but its own three is the objective's campaign here, or says it has none yet. */}
+          {social && !own && (campaignId ? <CampaignChapterOf milestoneId={campaignId} tab={tab} /> : camps.data ? <NoCampaignChapter tab={tab} /> : camps.error && !camps.loading ? <p className="text-sm text-muted-foreground" data-testid="objective-campaigns-unread">This chapter could not be read just now. Reload the page to try again.</p> : null)}
+          {own === "table" && (
             <div className="grid gap-4">
               {/* a ticket found by Search opens here with ?row=<code>: its line is marked and brought into view. */}
               <KeyResultSheet krs={krs} setId={pursuit.id} open={kr} onOpen={openKr} marked={params.get("row")} />
@@ -1715,7 +1850,7 @@ export function GoalSetPage() {
               </details>
             </div>
           )}
-          {tab === "kanban" && (
+          {own === "kanban" && (
             <div className="grid gap-6">
               {/* the launch board: what must be true before the product launches, inside the Board (root L-100). */}
               {/* only on the objective that names its launch board itself, never every objective of the product. */}
@@ -1723,7 +1858,7 @@ export function GoalSetPage() {
               <Kanban body={data!} node={node} reviews={mine.filter((r) => r.kind === "review")} />
             </div>
           )}
-          {tab === "inbox" && (
+          {own === "inbox" && (
             <InboxSearchProvider>
               <InboxSearchBox />
               <SlimInbox rows={mine} showSet={false} loading={inbox.loading} sortKey="set-inbox" />
@@ -1734,8 +1869,8 @@ export function GoalSetPage() {
               </div>
             </InboxSearchProvider>
           )}
-          {tab === "chat" && <SetChat node={node} />}
-          {tab === "context" &&
+          {own === "chat" && <SetChat node={node} />}
+          {own === "context" &&
             (node.kind === "pursuit" ? (
               // an objective's Context is its one where-we-are and nothing else: no product page, pricing or feature list,
               // which belong to a campaign (the owner: "What the fuck is this doing here?").
@@ -1745,19 +1880,32 @@ export function GoalSetPage() {
             ) : (
               <Context node={node} pursuit={pursuit} />
             ))}
-          {tab === "personas" && <Personas node={node} />}
+          {own === "personas" && <Personas node={node} />}
           {/* the wheel's plan and nothing else: a social kit or marketing material stays on its campaign. */}
-          {tab === "plan" && <WheelPlanTab id={pursuit.id} keyResults={keyResultsOf(node)} />}
+          {own === "plan" && <WheelPlanTab id={pursuit.id} keyResults={keyResultsOf(node)} />}
           {/* the build-out's hard truths and basic blueprint, EpicTeam's twin of the social product's message house. */}
-          {tab === "blueprint" && <BlueprintTab id={pursuit.id} />}
-          {tab === "trackers" && <TrackersTab wheel={pursuit.id} />}
-          {tab === "log" && <PersonaLogTab wheel={pursuit.id} />}
-          {tab === "learnings" && <LearningsTab wheel={pursuit.id} />}
-          {tab === "consumption" && <ConsumptionTab wheel={pursuit.id} />}
-          {tab === "pages" && <WheelPagesTab pages={myPages} loading={pagesList.loading} what={SET_NAME.one.toLowerCase()} files={{ entries: myFiles, loading: homeFiles.loading }} />}
+          {own === "blueprint" && <BlueprintTab id={pursuit.id} />}
+          {own === "trackers" && <TrackersTab wheel={pursuit.id} />}
+          {own === "log" && <PersonaLogTab wheel={pursuit.id} />}
+          {own === "learnings" && <LearningsTab wheel={pursuit.id} />}
+          {own === "consumption" && <ConsumptionTab wheel={pursuit.id} />}
+          {own === "pages" && <WheelPagesTab pages={myPages} loading={pagesList.loading} what={SET_NAME.one.toLowerCase()} files={{ entries: myFiles, loading: homeFiles.loading }} />}
         </>
       )}
     </div>
+  );
+}
+
+/** a social-skin objective that names no campaign in this workspace: what the chapter holds, from the graph file. */
+function NoCampaignChapter({ tab }: { tab: Tab }) {
+  const t = WHEEL_TABS.campaign.find((x) => x.id === tab);
+  if (!t) return null;
+  return (
+    <section className="grid gap-2 rounded-xl border bg-card p-4" data-testid="objective-no-campaign" data-chapter={t.id}>
+      <h2 className="text-lg font-semibold">{t.label}</h2>
+      {t.holds && <p className="text-sm">{t.holds}</p>}
+      <p className="text-sm text-muted-foreground">This objective has no campaign in this workspace yet, so this chapter is empty.</p>
+    </section>
   );
 }
 

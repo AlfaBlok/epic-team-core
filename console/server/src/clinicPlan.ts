@@ -1,13 +1,13 @@
 import type { DB } from "./db.js";
 
 /**
- * A clinic pays for Epic Voice Clinic (the owner: "que un usuario pueda pagar").
+ * A clinic pays for EpicDesk Clinic (the owner: "que un usuario pueda pagar").
  *
  *   clinic set up (docs/clinics/<slug>.json) ──▶ GET /api/public/clinic/<slug>/activar ── one button ──▶ Stripe Checkout
  *        ▲                                                                                         │ 7 días gratis, luego 0,30 €/minuto
  *        └── its receptionist answers ◀── clinic_plans: trialing / active ◀── the webhook (hosted stripeTeam.ts) ◀──┘
  *
- * The plan is the owner's price sketch on the Epic Clinic deck (its price slide, his yes 29 Nov: "Your yes sets
+ * The plan is the owner's price sketch on the EpicDesk Clinic deck (its price slide, his yes 29 Nov: "Your yes sets
  * €150"; it was 149, the price Lucía said on the call): 150 euros a month a clinic, after 14 free days; now the
  * owner's per-minute price below. A real
  * clinic's receptionist answers only while its plan is on (trialing, active or past_due); our made-up demo clinics always
@@ -20,7 +20,7 @@ import type { DB } from "./db.js";
 // (e108s93EpicDeskLive) reads that file so the two cannot drift. The activation page sells the per-minute plan; the
 // packs are bought once a clinic's minutes reach the meter (the next step).
 export const CLINIC_PLAN = {
-  name: "Epic Desk",
+  name: "EpicDesk",
   eurPerMinute: 0.3,
   packs: [
     { eur: 100, minutes: 400 },

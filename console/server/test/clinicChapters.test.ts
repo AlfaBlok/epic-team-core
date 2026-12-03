@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 import { CLINIC_TOOLS, clinicPrompt, createClinicDemo, loadClinics, mountClinicDemo } from "../src/clinicDemo.js";
 import { clinicTabs, customerKey } from "../src/clinicChapters.js";
 
-// Epic Clinic's Customers, Training and Monday briefing on the made-up Harbour Dental.
+// EpicDesk Clinic's Customers, Training and Monday briefing on the made-up Harbour Dental.
 const DIR = fs.mkdtempSync(path.join(os.tmpdir(), "clinic-chapters-"));
 const base = { clinic: "Harbour Dental", city: "Galway", lang: "en", receptionist: "Aoife", hours: { lunes: ["08:30-13:00"], martes: ["08:30-13:00"], miércoles: ["08:30-13:00"], jueves: ["08:30-13:00"], viernes: ["08:30-13:00"] }, services: [{ name: "Scale and polish", price: "80 euro", minutes: 30 }] };
 fs.writeFileSync(path.join(DIR, "harbour-dental-demo.json"), JSON.stringify({ slug: "harbour-dental-demo", madeUp: true, ...base, training: [{ lesson: "Emergencies are booked the same day.", from: "Set-up meeting with the practice manager", at: "2026-11-29" }] }));
@@ -16,7 +16,7 @@ fs.writeFileSync(path.join(DIR, "real-clinic.json"), JSON.stringify({ slug: "rea
 fs.writeFileSync(path.join(DIR, "our-desk.json"), JSON.stringify({ slug: "our-desk", clinic: "Our Co", city: "Cork", lang: "en", ours: { name: "Sam's agent", person: "Sam" }, hours: { lunes: ["10:00-18:00"] }, services: [{ name: "Front desk", price: "150 euro a month" }], sales: { company: "Our Co", what: "One AI receptionist.", price: "150 euro a month", trialDays: 30, setup: "One call.", followUp: "a call with Sam" } }));
 const HOME = fs.mkdtempSync(path.join(os.tmpdir(), "clinic-home-"));
 fs.mkdirSync(path.join(HOME, "docs", "totems"), { recursive: true });
-fs.writeFileSync(path.join(HOME, "docs", "totems", "epic-clinic.json"), JSON.stringify({ wheel: { tabs: [{ id: "table", label: "Key results", kind: "engine" }, { id: "agent", label: "Agent", kind: "data" }, { id: "customers", label: "Customers", kind: "data", holds: "One record per person." }, { id: "calls", label: "Calls", kind: "data" }, { id: "training", label: "Training", kind: "data" }] } }));
+fs.writeFileSync(path.join(HOME, "docs", "totems", "epic-desk-clinic.json"), JSON.stringify({ wheel: { tabs: [{ id: "table", label: "Key results", kind: "engine" }, { id: "agent", label: "Agent", kind: "data" }, { id: "customers", label: "Customers", kind: "data", holds: "One record per person." }, { id: "calls", label: "Calls", kind: "data" }, { id: "training", label: "Training", kind: "data" }] } }));
 let now = Date.parse("2026-11-27T10:00:00Z"); // Friday
 
 function setup() {
@@ -28,7 +28,7 @@ function setup() {
   return { db, demo, app: new Hono().route("/api", api) };
 }
 
-describe("Epic Clinic chapters", () => {
+describe("EpicDesk Clinic chapters", () => {
   it("a demo clinic remembers callers and is taught; a real one keeps no customers", () => {
     const c = loadClinics(DIR);
     const demo = c.get("harbour-dental-demo")!;

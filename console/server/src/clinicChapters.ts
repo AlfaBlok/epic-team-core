@@ -8,7 +8,7 @@ import type { LearnProposal } from "./clinicLearn.js";
 import type { Learning } from "./learnings.js";
 
 /**
- * Epic Clinic's own chapters: Customers, Training and the Monday briefing (the owner's mock-up deck, 29 Nov:
+ * EpicDesk Clinic's own chapters: Customers, Training and the Monday briefing (the owner's mock-up deck, 29 Nov:
  * "She remembers a caller; you get Monday's briefing").
  *
  *   a call ──▶ find_customer(name) ──▶ Customers: one record per person, every earlier call and booking on it
@@ -17,7 +17,7 @@ import type { Learning } from "./learnings.js";
  *        │              measured each week: calls answered, booked, callers she remembered, questions she could not answer
  *        └──▶ the Monday briefing: the same week, one WhatsApp picture to the owner (a briefing script in the home repo)
  *
- * The chapters are the ones of Epic Clinic's product file (docs/totems/epic-clinic.json `wheel.tabs`, kind data), the
+ * The chapters are the ones of EpicDesk Clinic's product file (docs/totems/epic-desk-clinic.json `wheel.tabs`, kind data), the
  * same map every product has. Memory is on for the made-up demo clinics only: nothing about a real patient is kept.
  */
 
@@ -40,11 +40,14 @@ export const DEFAULT_TABS: ChapterTab[] = [
   { id: "training", label: "Training" },
 ];
 
-/** Epic Clinic's own chapters, read from its product file in the home repo (docs/totems/epic-clinic.json). */
+/** EpicDesk Clinic's own chapters, read from its product file in the home repo (docs/totems/epic-desk-clinic.json). */
 export function clinicTabs(home: string | undefined): ChapterTab[] {
   if (!home) return DEFAULT_TABS;
   try {
-    const f = JSON.parse(fs.readFileSync(path.join(home, "docs", "totems", "epic-clinic.json"), "utf8")) as { wheel?: { tabs?: ChapterTab[] } };
+    // the product was renamed EpicDesk Clinic; a checkout not yet pulled still has the old file name
+    const dir = path.join(home, "docs", "totems");
+    const file = ["epic-desk-clinic.json", "epic-clinic.json"].map((n) => path.join(dir, n)).find((f) => fs.existsSync(f)) ?? path.join(dir, "epic-desk-clinic.json");
+    const f = JSON.parse(fs.readFileSync(file, "utf8")) as { wheel?: { tabs?: ChapterTab[] } };
     const own = (f.wheel?.tabs ?? []).filter((t) => t.kind === "data" && t.id && t.label);
     return own.length ? own : DEFAULT_TABS;
   } catch {
@@ -542,9 +545,9 @@ ${w.couldNot.length ? `<ul class="list">${w.couldNot.map((n) => `<li>${esc(n)}<s
   const tabs = d.tabs.filter((t) => section[t.id]);
   return `<!doctype html>
 <html lang="en"><head>${brandHead(`${c.clinic} · chapters`, PAGE_CSS)}</head><body>
-${brandNav(c.sales?.company ?? "Epic Desk")}
+${brandNav(c.sales?.company ?? "EpicDesk")}
 <main class="container">
-<span class="tag">Epic Desk${c.madeUp ? " · demo clinic, made-up calls" : ""}</span>
+<span class="tag">EpicDesk${c.madeUp ? " · demo clinic, made-up calls" : ""}</span>
 <h1>${esc(c.clinic)}</h1>
 <p class="answer" id="answer">${esc(answer)}</p>
 <div class="flow" aria-label="How it works">
@@ -561,6 +564,6 @@ ${tabs.map((t) => `<section class="ch" id="${esc(t.id)}"><h2>${esc(t.label)}</h2
 <table><tbody>${b.rows.map(([k, v]) => `<tr><td>${esc(k)}</td><td class="n">${esc(v)}</td></tr>`).join("")}</tbody></table></div>
 </section>
 </main>
-${brandFoot({ company: c.sales?.company ?? "Epic Desk", contact: c.sales?.contact, legal: c.sales?.legal, note: c.madeUp ? "A demo clinic: its patients and calls are made up or test calls. Only the clinic's owner sees this page." : "Only the clinic's owner sees this page." })}
+${brandFoot({ company: c.sales?.company ?? "EpicDesk", contact: c.sales?.contact, legal: c.sales?.legal, note: c.madeUp ? "A demo clinic: its patients and calls are made up or test calls. Only the clinic's owner sees this page." : "Only the clinic's owner sees this page." })}
 </body></html>`;
 }

@@ -1,5 +1,6 @@
 import { leanJson } from "./leanJson.js";
 import { worldCompact } from "./inbox/compactGroups.js";
+import { compactWorldsStore, mountCompactWorlds } from "./inbox/compactWorlds.js";
 import { answerCache } from "./answerCache.js";
 import { productsAdded } from "./voice/productNamed.js";
 import { phased } from "./timerPhase.js";
@@ -303,6 +304,7 @@ import { identityIndex, originFile } from "./identityPage.js";
 import { chatCopyMessages, createRequestRows, hisMessages, requestsIn } from "./desk/requests.js";
 import { passesPartsOf } from "./desk/unplaced.js";
 import { saidInAny, saidRequest, saidWords } from "./desk/said.js";
+import { bodyRefusal, noRouteRefusal } from "./rightCall.js";
 
 /** an API request slower than this is logged (the bar Blocked on you is held to). */
 export const SLOW_REQUEST_MS = 1_000;
@@ -358,7 +360,7 @@ async function body<T extends ZodSchema>(c: Context, schema: T, fill?: (raw: unk
   }
   if (fill) raw = fill(raw);
   const parsed = schema.safeParse(raw);
-  if (!parsed.success) throw new ApiError(400, "validation_error", "invalid request body", parsed.error.issues);
+  if (!parsed.success) throw new ApiError(400, "validation_error", bodyRefusal(parsed.error.issues), parsed.error.issues);
   return parsed.data;
 }
 
@@ -2019,7 +2021,10 @@ export function createApp(
       return i?.kind === "legacy" && i.peer === PRESS_TEST_RUN ? "the daily press test" : ownerName();
     },
   });
-  mountReview(api, review, store, attachments, () => worldPriorities(store, read.reposRoot), () => worldCompact(store, read.reposRoot));
+  // E948-S246: another world's compact record is the console's, per workspace (inbox/compactWorlds.ts)
+  const compactWorlds = compactWorldsStore(db);
+  const compactOf = () => worldCompact(store, read.reposRoot, (w) => compactWorlds.get(w));
+  mountReview(api, review, store, attachments, () => worldPriorities(store, read.reposRoot), compactOf);
   // the card quality check's model (scripts/card_qc.py on the worker host sends the screens and his words)
   mountQcJudge(api, opts.qcJudge ?? anthropicQcJudge(anthropicKey));
   // a card whose row left review before his press (another press, the team moved it) is found in its earlier
@@ -2027,7 +2032,7 @@ export function createApp(
   cardOfPress = (id) => review.card(id) ?? cardFromPresses(db, id);
   // after a card closes: Add comment (a last thought, any time later) and Bring it back once the press landed.
   const afterClose = createAfterClose({ db, showTest: process.env.REVIEW_SHOW_TEST_CARDS === "1", store, reposRoot: read.reposRoot, writer: spine, cycle: cycle.enabled ? cycle : undefined, wrote: dropSpines, ...(attachments ? { attachments } : {}), who: () => (currentAuth()?.identity?.kind === "legacy" && (currentAuth()?.identity as { peer?: string }).peer === PRESS_TEST_RUN ? "the daily press test" : ownerName()) });
-  mountAfterClose(api, afterClose, () => worldCompact(store, read.reposRoot));
+  mountAfterClose(api, afterClose, compactOf);
   flagHeldRow = async (p) => {
     const card = heldCard(p, (id) => review.cardFresh(id));
     if (!card) return undefined;
@@ -2202,15 +2207,27 @@ export function createApp(
   // repo connected it has no objectives file yet, so it reads an empty list, never the home world's.
   const customerWorld = (w: string | undefined) =>
     !!w && w !== DEFAULT_TENANT && (db.prepare("SELECT plan FROM tenants WHERE id = ?").get(w) as { plan?: string } | undefined)?.plan !== "internal";
-  api.get("/pursuits", async (c) => {
-    const w = connectedWorld();
-    if (w) return c.json(withMilestones(await worldPursuits(w).get(), forTenant(db, w)));
-    if (customerWorld(credentialWorld())) return c.json({ pursuits: [], staleDays: (await pursuits.get()).staleDays });
+  // a world's objectives as its own inbox reads them (the caller's world; E948-S246's compaction pass names one)
+  const pursuitsOfWorld = async (cw: string | undefined) => {
+    const cr = cw && cw !== DEFAULT_TENANT ? connectedRepo(db, cw) : undefined;
+    const w = cw && cr && !cr.made ? cw : undefined; // a new repo made from the starter keeps Get set up
+    if (w) return withMilestones(await worldPursuits(w).get(), forTenant(db, w));
+    if (customerWorld(cw)) return { pursuits: [], staleDays: (await pursuits.get()).staleDays };
     const body = withMilestones(await pursuits.get(), store, pursuitEffort);
-    const product = ownProductOf(credentialWorld());
-    if (product === undefined) return c.json(body);
-    const cw = credentialWorld();
-    return c.json({ ...body, pursuits: body.pursuits.filter((p) => inOwnWorld(product, cw, p)) });
+    const product = ownProductOf(cw);
+    if (product === undefined) return body;
+    return { ...body, pursuits: body.pursuits.filter((p) => inOwnWorld(product, cw, p)) };
+  };
+  api.get("/pursuits", async (c) => c.json(await pursuitsOfWorld(credentialWorld())));
+  // E948-S246: every world's inbox compacted by the one pass; another world's record is kept here, per workspace
+  mountCompactWorlds(api, {
+    db,
+    store: compactWorlds,
+    cards: async () => {
+      const titles = new Map(store.listMilestones({ includeSettled: true }).map((m) => [m.id, m.title]));
+      return (await review.list({ state: "review" })).map((i) => (i.milestoneId && titles.has(i.milestoneId) ? { ...i, milestoneTitle: titles.get(i.milestoneId) } : i));
+    },
+    objectives: async (w) => ((await pursuitsOfWorld(w)) as { pursuits?: unknown[] }).pursuits ?? [],
   });
   // goal sets: every pursuit a scorecard, its epics scorecards inside it, each with its queue and the codes its inbox matches.
   // built on the tree worker (scorecardsOff.ts: the spines, each objective's card from docs/pursuits.json and
@@ -2525,6 +2542,8 @@ export function createApp(
   // (wheel.ts); scripts/wheel.py reads these. Home world only, as the objectives file is.
   const wheels = () => wheelReader(totemHome(), storePersonas(createStore(db)));
   const homeOnly = () => { const w = credentialWorld(); return !w || w === DEFAULT_TENANT; };
+  // the engine chapters (Learnings, Log, Consumption) read in the home world and in the owner's own worlds
+  // (plan internal, the route scope lets only his login through), never a customer's: `!homeOnly() && customerWorld(…)`.
   api.get("/wheels", (c) => (homeOnly() ? c.json({ wheels: wheels().all() }) : c.json({ error: { code: "not_found" } }, 404)));
   api.get("/wheels/:id", (c) => {
     const w = homeOnly() ? wheels().one(c.req.param("id")) : null;
@@ -2539,13 +2558,13 @@ export function createApp(
   // the wheel's Consumption chapter: its share of his whole AI subscription and of what was used this week,
   // and each persona's part with what it made true, from docs/consumption/latest.json (consumption.ts); `all` for every wheel.
   api.get("/consumption/:wheel", (c) => {
-    if (!homeOnly()) return c.json({ error: { code: "not_found" } }, 404);
+    if (!homeOnly() && customerWorld(credentialWorld())) return c.json({ error: { code: "not_found" } }, 404);
     return c.json(readConsumption(totemHome(), c.req.param("wheel")));
   });
   // the wheel's Learnings chapter: each agent on it, a persona or a voice agent, and what it learned, from
   // docs/learnings/agents/<agent>.md (learnings.ts); read by its every wake and every voice build.
   api.get("/learnings/:wheel", (c) => {
-    if (!homeOnly()) return c.json({ error: { code: "not_found" } }, 404);
+    if (!homeOnly() && customerWorld(credentialWorld())) return c.json({ error: { code: "not_found" } }, 404);
     const wheel = c.req.param("wheel");
     // an objective id, or `milestone:<id>` for a campaign (the Log tab's key)
     const onIt = (a: { objective?: string | null; milestoneId: string }) => (wheel.startsWith("milestone:") ? a.milestoneId === wheel.slice(10) : a.objective === wheel);
@@ -2554,7 +2573,7 @@ export function createApp(
     return c.json(wheelLearnings(wheel, on, totemHome() ? path.join(totemHome()!, LEARNINGS_DIR) : undefined));
   });
   api.get("/persona-log/:wheel", (c) => {
-    if (!homeOnly()) return c.json({ error: { code: "not_found" } }, 404);
+    if (!homeOnly() && customerWorld(credentialWorld())) return c.json({ error: { code: "not_found" } }, 404);
     const days = Math.min(30, Math.max(1, Number(c.req.query("days")) || 7));
     return c.json(readPersonaLog(totemHome(), c.req.param("wheel"), days));
   });
@@ -5185,7 +5204,7 @@ export function createApp(
     // an approved learning is one line in the receptionist's Learnings chapter (clinicLearn.ts)
     writeRepo: clinicWrite,
     clinics: clinicsIn(clinicsDir),
-    // Epic Clinic's product file names the clinic's chapters (docs/totems/epic-clinic.json)
+    // EpicDesk Clinic's product file names the clinic's chapters (docs/totems/epic-desk-clinic.json)
     home: () => (process.env.CONSOLE_CLINICS_DIR ? path.dirname(path.dirname(process.env.CONSOLE_CLINICS_DIR)) : resolveRepo(read.reposRoot, homeRepo())?.path),
     key: elevenKey,
     ...(opts.voice?.clinicEleven ? { eleven: opts.voice.clinicEleven } : {}),
@@ -5200,7 +5219,7 @@ export function createApp(
   // the demo clinic opens from the internet by invite only, each invite one email (clinicInvites.ts).
   const clinicInvites = createInvites({ db, send: opts.clinicInviteMail ?? cloudflareSender().send, ...(opts.voice?.now ? { now: opts.voice.now } : {}) });
   mountClinicDemo(api, clinicDemo, { invites: clinicInvites, letterOk: (code) => !!clinicLetters.find(code) });
-  // a clinic's receptionist inside its own Epic Clinic workspace (the clinic file names the workspace); the
+  // a clinic's receptionist inside its own EpicDesk Clinic workspace (the clinic file names the workspace); the
   // records are read from the clinic server when one is set, else here.
   const clinicHome = () => (process.env.CONSOLE_CLINICS_DIR ? path.dirname(path.dirname(process.env.CONSOLE_CLINICS_DIR)) : resolveRepo(read.reposRoot, homeRepo())?.path);
   mountClinicWorkspace(api, {
@@ -6661,7 +6680,8 @@ export function createApp(
   services?.mountRoutes({ recordAccess: (k, p, v, set) => assignmentRecord.access(k, p, v, set), recordCap: (p, cap, set) => assignmentRecord.mailCap(p, cap, set) }); // access file first
 
   hostsArea?.mountReleases(app, api); // GET /releases and /api/releases, production and staging revisions and the release log
-  api.all("*", (c) => c.json({ error: { code: "not_found", message: `no route ${c.req.method} ${c.req.path}` } }, 404));
+  // a path no route serves names the nearest routes for that method (the right call).
+  api.all("*", (c) => c.json({ error: { code: "not_found", message: noRouteRefusal(c.req.method, c.req.path, api.routes.map((r) => ({ method: r.method, path: `/api${r.path}` }))) } }, 404));
   app.route("/api", api);
   ensureWorldStamps(db); // rows written outside the scoped store take their milestone's world (after every side table exists)
   browserArea?.mountScript(app); // M4 the Mac's sync script (hosted/browser.ts)

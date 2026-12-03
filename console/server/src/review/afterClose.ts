@@ -86,7 +86,7 @@ export function createAfterClose(o: AfterCloseOptions) {
     if (!REF.test(c.ref)) return { error: 400, code: "validation_error", message: "ref must be a row or ask code" };
     // the caller's world only: a repo none of its milestones read is not there (the store is the request's world)
     if (!o.store.listMilestones({ includeSettled: true }).some((m) => sameRepo(m.repo, c.repo)))
-      return { error: 404, code: "not_found", message: `repo ${c.repo} is not in this world` };
+      return { error: 404, code: "not_found", message: `repo ${c.repo} is not in this workspace` };
     const dir = resolveRepo(o.reposRoot, c.repo)?.path;
     if (!dir) return { error: 503, code: "repo_missing", message: `repo ${c.repo} is not checked out on the console host; nothing changed` };
     const abs = path.resolve(dir, c.path);

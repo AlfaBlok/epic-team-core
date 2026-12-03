@@ -119,7 +119,7 @@ describe("T53-S6 a world's own skills", () => {
     const r = await t.call("GET", "/api/team-skills", t.who.tOwner);
     expect(r.status).toBe(200);
     expect(r.json).toMatchObject({ canEdit: true, world: { id: T, repo: T } });
-    expect(r.json.syncNote).toMatch(/this world's repo/);
+    expect(r.json.syncNote).toMatch(/this workspace's repo/);
     expect(r.json.skills).toEqual([expect.objectContaining({ name: "diagram-design", scope: "base", removable: false, useWhen: "a branded editorial diagram" })]);
     // a member and an agent see the page, without the buttons
     expect((await t.call("GET", "/api/team-skills", t.who.tMember)).json.canEdit).toBe(false);

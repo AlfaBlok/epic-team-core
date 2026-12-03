@@ -130,7 +130,9 @@ export function pickAll<T extends SwitchCard>(cards: T[], to: string): T[] {
   return best;
 }
 
-export const isDesk = (to: string) => /^(desk|back|team desk|the desk|home|all|everything)$/i.test(to.trim()) || /\bdesk\b/i.test(to);
+// "EpicDesk Clinic" is a product, never the desk: "desk" inside "EpicDesk" names the objective
+export const isDesk = (to: string) =>
+  /^(desk|back|team desk|the desk|home|all|everything)$/i.test(to.trim()) || (/\bdesk\b/i.test(to) && !/\bepic\s*desk\b/i.test(to));
 
 /**
  * the switch_to answer: `{ name, result }`. `name` is who is on the line now (the page shows it); `result` goes into the

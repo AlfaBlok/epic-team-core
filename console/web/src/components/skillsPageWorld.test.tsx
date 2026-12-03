@@ -38,7 +38,7 @@ const WORLD_VIEW: TeamSkillsView = {
   ],
   unknown: [],
   canEdit: true,
-  syncNote: "A skill you add lives in this world's repo (skills/world-skills.json) and only this world's personas get it.",
+  syncNote: "A skill you add lives in this workspace's repo (skills/world-skills.json) and only this workspace's personas get it.",
   world: { id: "social", repo: "social" },
 };
 
@@ -96,7 +96,7 @@ describe("T53-S6 persona editor in a world: base and the world's own skills", ()
     const picker = await screen.findByTestId("skill-picker");
     const pdf = (await within(picker).findByLabelText("pdf")) as HTMLInputElement;
     expect(pdf.checked).toBe(false);
-    expect(within(picker).getByText("this world's")).toBeTruthy();
+    expect(within(picker).getByText("this workspace's")).toBeTruthy();
     expect((within(picker).getByLabelText("diagram-design") as HTMLInputElement).checked).toBe(true);
     fireEvent.click(pdf);
     fireEvent.click(within(picker).getByLabelText("diagram-design"));

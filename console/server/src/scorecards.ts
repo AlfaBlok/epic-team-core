@@ -82,6 +82,38 @@ export interface ScorecardRow {
   /** the key result that decides the objective (the owner, vn_617e3481: "the first, the key result is a house was
    * bought"): pinned at the top of its table whatever its colour. */
   decides?: boolean;
+  /** parts 2 to 4 of the key result's one order; part 1, the light, is the row itself. */
+  parts?: KrParts;
+}
+/** a key result's owner, plan to green and rules (scripts/kr_order.py), and which of its parts are drafts of its objective
+ * manager, never his words yet. */
+export interface KrParts {
+  owner?: { persona: string; kind?: string };
+  plan?: { how?: string; stations: { do: string; owner?: string; by?: string; row?: string; done?: boolean }[]; greenWhen?: string; ifStuck?: string };
+  rules: { rule: string; quote?: string; url?: string; state: "in force" | "replaced" }[];
+  drafts: ("light" | "owner" | "plan" | "rules")[];
+}
+const str = (v: unknown): string | undefined => (typeof v === "string" && v.trim() ? v.trim() : undefined);
+/** the file's ownedBy, plan, rules and draft as the four-part order's parts 2 to 4; undefined when it holds none. */
+export function krParts(k: Record<string, unknown>): KrParts | undefined {
+  const ob = k.ownedBy && typeof k.ownedBy === "object" ? (k.ownedBy as Record<string, unknown>) : {};
+  const persona = str(ob.persona);
+  const pl = k.plan && typeof k.plan === "object" ? (k.plan as Record<string, unknown>) : undefined;
+  const stations = (Array.isArray(pl?.stations) ? pl!.stations : [])
+    .filter((x): x is Record<string, unknown> => !!x && typeof x === "object" && !!str((x as Record<string, unknown>).do))
+    .map((x) => ({ do: str(x.do)!, ...(str(x.owner) ? { owner: str(x.owner) } : {}), ...(str(x.by) ? { by: str(x.by) } : {}), ...(str(x.row) ? { row: str(x.row) } : {}), ...(x.done === true ? { done: true } : {}) }));
+  const rules = (Array.isArray(k.rules) ? k.rules : [])
+    .filter((x): x is Record<string, unknown> => !!x && typeof x === "object" && !!str((x as Record<string, unknown>).rule))
+    .map((x) => ({ rule: str(x.rule)!, ...(str(x.quote) ? { quote: str(x.quote) } : {}), ...(str(x.url) && /^https?:\/\//.test(str(x.url)!) ? { url: str(x.url) } : {}), state: x.state === "replaced" ? ("replaced" as const) : ("in force" as const) }));
+  const d = k.draft && typeof k.draft === "object" ? (k.draft as Record<string, unknown>) : {};
+  const drafts = (Array.isArray(d.parts) ? d.parts : []).filter((x): x is KrParts["drafts"][number] => ["light", "owner", "plan", "rules"].includes(x as string));
+  if (!persona && !stations.length && !rules.length) return undefined;
+  return {
+    ...(persona ? { owner: { persona, ...(str(k.owner) ? { kind: str(k.owner) } : {}) } } : {}),
+    ...(stations.length ? { plan: { stations, ...(str(pl?.how) ? { how: str(pl?.how) } : {}), ...(str(pl?.greenWhen) ? { greenWhen: str(pl?.greenWhen) } : {}), ...(str(pl?.ifStuck) ? { ifStuck: str(pl?.ifStuck) } : {}) } } : {}),
+    rules,
+    drafts,
+  };
 }
 /** one link to the evidence behind a key result's colour. `url` is absolute, or a console path ("/sets/…"). */
 export interface KrEvidence {
@@ -318,7 +350,7 @@ export interface ScorecardFile {
   /** where the shape came from. */
   proposal?: string;
   /** the key results: label, the Done-means id it measures, value, note (due date, aim), colour, work codes. */
-  keyResults?: { label: string; doneMeans?: string; value?: string; note?: string; target?: string; colour?: RowState; work?: string[]; live?: LiveSpec; measuredAt?: string; evidence?: unknown; targetFrom?: string; fromUrl?: string; decides?: boolean; posts?: number; readings?: number }[];
+  keyResults?: { label: string; doneMeans?: string; value?: string; note?: string; target?: string; colour?: RowState; work?: string[]; live?: LiveSpec; measuredAt?: string; evidence?: unknown; targetFrom?: string; fromUrl?: string; decides?: boolean; posts?: number; readings?: number; owner?: string; ownedBy?: unknown; plan?: unknown; rules?: unknown; draft?: unknown }[];
   /** "repo CODE" of the epic whose Goal sentence is the objective. */
   spine?: string;
   /** the child epics the sidebar shows, short names: { epic: "EPIC-907" or a spine path, name }. */
@@ -575,6 +607,7 @@ export function buildScorecards(
         ...(krEvidence(k.evidence) ? { evidence: krEvidence(k.evidence) } : {}),
         ...(krFrom(k.targetFrom, k.fromUrl) ? { from: krFrom(k.targetFrom, k.fromUrl) } : {}),
         ...(k.decides === true ? { decides: true } : {}),
+        ...(krParts(k as Record<string, unknown>) ? { parts: krParts(k as Record<string, unknown>) } : {}),
         work,
       };
     });

@@ -116,7 +116,7 @@ export interface SignupInput {
  * the site's own product as before.
  */
 export type SignupLine = "leads" | "clinic";
-/** a start at /clinic is the Epic Clinic line, the same way /leads is Epic Leads. */
+/** a start at /clinic is the EpicDesk Clinic line, the same way /leads is Epic Leads. */
 export const lineOfNext = (next: string | undefined): SignupLine | undefined => {
   const m = next ? /^\/(leads|clinic)(?:[/?#]|$)/.exec(next) : null;
   return m ? (m[1] as SignupLine) : undefined;
@@ -863,7 +863,7 @@ export function mountOAuth(api: Hono, o: OAuthOptions) {
     }
     try {
       const done = await waitFor(job.p, envMs(env.CONSOLE_MAKING_WAIT_MS, 20_000));
-      if (!done) return c.json({ pending: true, message: "Your world is being made: this takes about two minutes the first time." }, 202);
+      if (!done) return c.json({ pending: true, message: "Your workspace is being made: this takes about two minutes the first time." }, 202);
       makingTokens.delete(k);
       startSession(c, host, done.userId, done.world, m.via);
       return c.json({ ok: true, next: m.next });

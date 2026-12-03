@@ -20,9 +20,16 @@ export class ApiError extends Error {
     /** 404 other_world: the world (one of this login's) the id lives in, so the page switches there. */
     public world?: { id: string; name: string },
   ) {
-    super(message);
+    super(plainWords(message));
   }
 }
+
+/**
+ * what the owner reads says workspace, never world (an objective's tab once showed "no route or id ... in this world").
+ * Every failed call's message reaches a page through ApiError, so the word is changed here once, whatever the server said.
+ */
+export const plainWords = (m: string): string =>
+  m.replace(/\b([Ww])orld(s?)('s)?\b/g, (_x, w: string, s: string, a: string) => `${w === "W" ? "W" : "w"}orkspace${s ? "s" : ""}${a ?? ""}`);
 
 /** a page switching to another world of this login: a call the old session started may answer 401 meanwhile, never a login redirect. */
 export const worldSwitching = { on: false };
@@ -280,13 +287,13 @@ export function createRealClient(): ApiClient {
     deleteMilestone: (id) => call("DELETE", `/milestones/${id}`),
     bootstrapMilestone: (input) => call("POST", "/milestones/bootstrap", input),
 
-    listPersonas: () => call("GET", "/personas"),
+    listPersonas: (q) => call("GET", `/personas${q?.of ? qs({ of: q.of }) : ""}`),
     listPersonaTemplates: () => call("GET", "/persona-templates"),
     createPersona: (input) => call("POST", "/personas", input),
     updatePersona: (id, patch) => call("PATCH", `/personas/${id}`, patch),
     deletePersona: (id) => call("DELETE", `/personas/${id}`),
 
-    listAssignments: () => call("GET", "/assignments"),
+    listAssignments: (q) => call("GET", `/assignments${q?.of ? qs({ of: q.of }) : ""}`),
     createAssignment: (input) => call("POST", "/assignments", input),
     updateAssignment: (id, patch) => call("PATCH", `/assignments/${id}`, patch),
     deleteAssignment: (id) => call("DELETE", `/assignments/${id}`),

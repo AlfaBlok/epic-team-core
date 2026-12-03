@@ -24,7 +24,7 @@ export function ObjectivePersonas({
   fallback?: React.ReactNode;
 }) {
   // an objective whose epics sit under no milestone of its own (one on another repo's spine) wakes its personas on the milestone they name
-  const { data: all = [], loading: listing } = useQuery(() => (objective ? api.listAssignments() : Promise.resolve([])), [objective?.id]);
+  const { data: all = [], loading: listing } = useQuery(() => (objective ? api.listAssignments(milestoneId ? { of: milestoneId } : undefined) : Promise.resolve([])), [objective?.id, milestoneId]);
   const msId = milestoneId ?? (objective ? personasOfObjective(all, { id: objective.id })[0]?.milestoneId : undefined);
   const { data: m, error, loading } = useQuery(() => (msId ? api.getMilestone(msId) : Promise.resolve(undefined)), [msId]);
   // no milestone and no persona naming it (yet): the objective's own teams list, once the assignments are read

@@ -93,7 +93,7 @@ export const LOGIN_PAGE = (): string => `<!doctype html>
     <label for="rsPw2">Again</label><input id="rsPw2" type="password" autocomplete="new-password" minlength="12" required>
     <button type="submit">Save new password</button><p class="err" id="errRs"></p>
   </form>
-  <section id="making" hidden><h1>Your world is being made</h1><p class="note" id="mkNote">We are setting up your own space. This takes about two minutes the first time: keep this page open, it opens by itself when it is ready.</p>
+  <section id="making" hidden><h1>Your workspace is being made</h1><p class="note" id="mkNote">We are setting up your own space. This takes about two minutes the first time: keep this page open, it opens by itself when it is ready.</p>
     <p class="note" id="mkTime" aria-live="polite"></p><p class="err" id="errMk"></p>
     <p class="links" id="mkBack" hidden><a href="/login" class="toLogin">Back to sign in</a></p>
   </section>
@@ -131,13 +131,13 @@ export const LOGIN_PAGE = (): string => `<!doctype html>
     if ($("oauthNote")) { $("oauthNote").textContent = "The whole sales cycle, one person at a time. Log in with your EpicTeam account, or sign up: 49 euros a month."; $("oauthNote").hidden = false; }
     document.querySelectorAll("[data-brand-name]").forEach((n) => { n.textContent = "Epic Leads"; });
   }
-  // a start at /clinic is the Epic Clinic line, the same way
+  // a start at /clinic is the EpicDesk Clinic line, the same way
   const clinic = next === "/clinic" || ["/clinic/", "/clinic?", "/clinic#"].some((p) => next.startsWith(p));
   if (clinic) {
-    document.title = "Start Epic Desk";
-    for (const id of ["oauthTitle", "loginTitle"]) if ($(id)) $(id).textContent = "Start Epic Desk";
+    document.title = "Start EpicDesk";
+    for (const id of ["oauthTitle", "loginTitle"]) if ($(id)) $(id).textContent = "Start EpicDesk";
     if ($("oauthNote")) { $("oauthNote").textContent = "A receptionist for your clinic that answers every patient. Log in with your EpicTeam account, or sign up: 150 euros a month."; $("oauthNote").hidden = false; }
-    document.querySelectorAll("[data-brand-name]").forEach((n) => { n.textContent = "Epic Desk"; });
+    document.querySelectorAll("[data-brand-name]").forEach((n) => { n.textContent = "EpicDesk"; });
   }
   // the sign-up steps, told to the first-party page counter when one is set (sites().pageCounter): the step's name and
   // this site's host only, no cookie, nothing about the visitor; ?s=TEST marks a test (kept apart, never counted).
@@ -170,7 +170,7 @@ export const LOGIN_PAGE = (): string => `<!doctype html>
     signup_full: "Today's new accounts are full. Try again tomorrow.",
     signup_failed: "Your account could not be made. We have been told; try again in a few minutes.",
     no_account: "No account uses that email here.",
-    no_world: "Your account has no world yet.",
+    no_world: "Your account has no workspace yet.",
     disabled: "This account is switched off.",
     platform_private: "The platform is managed from the private console.",
   };

@@ -449,7 +449,7 @@ export function SkillPicker({ value, onChange }: { value: string[]; onChange: (s
                 {s.name}
                 {s.scope === "world" && (
                   <Badge variant="secondary" className="ml-1.5 align-middle text-[10px]">
-                    this world's
+                    this workspace's
                   </Badge>
                 )}
               </span>

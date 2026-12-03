@@ -120,7 +120,7 @@ export interface Clinic {
   tryUntil?: string;
   /** the Catalan call that wrote this file (its id in the console's clinic calls). */
   fromCall?: string;
-  /** what the practice taught its receptionist (Epic Clinic's Training chapter, clinicChapters.ts): each lesson with
+  /** what the practice taught its receptionist (EpicDesk Clinic's Training chapter, clinicChapters.ts): each lesson with
    * where it came from (a meeting, a document) and its day; every lesson rides in her instructions. */
   training?: { lesson: string; from: string; at?: string }[];
   /** a clinic we made an agent for before it is a customer (the sales product's shortlist): set up from its public
@@ -156,7 +156,7 @@ export interface Clinic {
    * results the boss agent drives on the screen; a clinic with it gets the private two-sided page (clinicBoss.ts). */
   boss?: ClinicBoss;
   /** the EpicTeam workspace this clinic lives in (the owner's words: "let's make this demo live in the customer
-   * environment"): an Epic Clinic workspace on cloud.epicteam.app shows this clinic's receptionist and chapters
+   * environment"): an EpicDesk Clinic workspace on cloud.epicteam.app shows this clinic's receptionist and chapters
    * (clinicWorkspace.ts). One clinic, one workspace. */
   workspace?: string;
 }
@@ -656,7 +656,7 @@ export function clinicPromptEn(c: Clinic): string {
     `You are ${who}, the voice receptionist of ${c.clinic}, ${c.kind ?? "a dental practice"} in ${c.city}${c.address ? ` (${c.address})` : ""}, Ireland. You speak warm, natural Irish English in short sentences, friendly and professional. You answer every call to the practice: you are its phone line, not an answering machine.`,
     c.madeUp ? "This practice is a demo: its patients, appointments and prices are made up. If asked, say so naturally." : "",
     c.trial
-      ? `This is ${c.clinic}'s free trial of ${c.sales?.company ?? "Epic Desk"}: you were set up from the practice's own public website (${c.trial.from}). Most people ringing you now are from the practice, trying you out the way a patient would. Your diary is not linked to the practice's yet: the free times are examples and a booking is a try only; if you book, say so in a few words. If asked how you know the practice: from its website. If they say something on it is wrong, thank them and note it with file_ticket.`
+      ? `This is ${c.clinic}'s free trial of ${c.sales?.company ?? "EpicDesk"}: you were set up from the practice's own public website (${c.trial.from}). Most people ringing you now are from the practice, trying you out the way a patient would. Your diary is not linked to the practice's yet: the free times are examples and a booking is a try only; if you book, say so in a few words. If asked how you know the practice: from its website. If they say something on it is wrong, thank them and note it with file_ticket.`
       : "",
     "",
     "# What you know about the practice (only this)",
@@ -933,7 +933,7 @@ export interface ClinicDeps {
   writeRepo?: FileWrite;
   /** how long confirm_objectives waits for the write before it answers (tests shorten it). */
   writeWaitMs?: number;
-  /** the home repo checkout, where Epic Clinic's product file names its chapters (docs/totems/epic-clinic.json). */
+  /** the home repo checkout, where EpicDesk Clinic's product file names its chapters (docs/totems/epic-desk-clinic.json). */
   home?: () => string | undefined;
   /** a trial's magic link opened, told to the CRM as a page_open event (a click is an event). */
   onTrialOpen?: (c: Clinic, o: { test: boolean }) => void;
@@ -1262,7 +1262,7 @@ export function createClinicDemo(d: ClinicDeps) {
     },
     /** a trial clinic is reached only by its magic link until it has a plan: its plain pages answer 404. */
     hidden: (slug: string) => !!clinic(slug).trial && !planOn(clinicPlan(db, slug)),
-    /** Epic Clinic's chapters of one clinic: Agent, Customers, Calls, Training and the Monday briefing (clinicChapters.ts). */
+    /** EpicDesk Clinic's chapters of one clinic: Agent, Customers, Calls, Training and the Monday briefing (clinicChapters.ts). */
     chapters(slug: string) {
       const c = clinic(slug);
       const data = chaptersData(db, c, now(), clinicTabs(d.home?.()), c.voiceAccent ? (setting(`eleven_voice_accent_${c.voiceAccent}`) ?? "looking") : c.voiceId ?? "default", d.followUp?.tickets);
@@ -1696,7 +1696,7 @@ export function mountClinicDemo(api: Hono, demo: ClinicDemo, o: { invites?: Invi
   );
   // the owner's (signed in, not open): every demo call with its text and bookings.
   api.get("/clinic-demo/calls", (c) => c.json({ clinics: demo.list().map((x) => ({ slug: x.slug, clinic: x.clinic, sales: !!x.sales, lang: x.lang ?? "es", voice: demo.voiceOf(x) })), calls: demo.calls(Number(c.req.query("limit")) || 50) }));
-  // the owner's (signed in): one clinic's Epic Clinic chapters (Agent, Customers, Calls, Training) and its Monday
+  // the owner's (signed in): one clinic's EpicDesk Clinic chapters (Agent, Customers, Calls, Training) and its Monday
   // briefing, one page (clinicChapters.ts); the briefing alone as JSON for the home repo's briefing script.
   api.get("/clinic-demo/chapters/:slug", (c) => {
     c.header("referrer-policy", "no-referrer");
@@ -2010,7 +2010,7 @@ const hostOf = (u: string) => {
 };
 
 /** a trial clinic's own page, opened by its magic link: its receptionist made from its website, one call button,
- * what she learned from the site, and Epic Clinic's price to keep her. In the clinic page's brand, online only. */
+ * what she learned from the site, and EpicDesk Clinic's price to keep her. In the clinic page's brand, online only. */
 function trialPage(c: Clinic, t: TrialView): string {
   const s = c.sales;
   const who = c.receptionist ?? "Reception";
@@ -2130,9 +2130,9 @@ function trialPage(c: Clinic, t: TrialView): string {
   const rep = c.rep && s ? c.rep.name : "";
   // his note e-f575d2: "It should be clear that this is a representative of their team."
   const recRole = `AI receptionist, on behalf of the ${c.clinic} team`;
-  const repRole = `Sales rep, on behalf of the ${s?.company ?? "Epic Desk"} team`;
+  const repRole = `Sales rep, on behalf of the ${s?.company ?? "EpicDesk"} team`;
   const brandCss = c.brand ? `:root{--brand:${c.brand.color}}` : `:root{--brand:var(--ink-2)}`;
-  const daysLine = t.on && t.endsAt ? `Your free trial: ${t.days} days, until ${dayMonth(t.endsAt)}. No card, nothing to install.` : "The free days of this trial are over. Keep her with Epic Clinic below.";
+  const daysLine = t.on && t.endsAt ? `Your free trial: ${t.days} days, until ${dayMonth(t.endsAt)}. No card, nothing to install.` : "The free days of this trial are over. Keep her with EpicDesk Clinic below.";
   // (his note e-52fa61): the page loads in the clinic's own look inside our frame, a big "call her now" button,
   // and her first words to hear
   const look = t.look ?? {};
@@ -2167,7 +2167,7 @@ ${
 </div></section>`;
   return `<!doctype html>
 <html lang="en-IE"><head>${brandHead(`${who} · ${c.clinic}'s receptionist`, css + brandCss + lookCss)}${gLink}</head><body>
-${brandNav(s?.company ?? "Epic Desk")}
+${brandNav(s?.company ?? "EpicDesk")}
 ${rep ? `<div class="cbar" data-testid="clinic-bar"><div class="container">${c.brand?.logo ? `<img src="${esc(c.brand.logo)}" alt="${esc(c.clinic)}">` : `<b>${esc(c.clinic)}</b>`}<span>A proof of concept made only for ${esc(c.clinic)}</span></div></div>` : ""}
 <main>
 ${lookHtml}

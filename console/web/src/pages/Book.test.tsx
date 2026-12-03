@@ -243,7 +243,7 @@ describe("Epic Book page", () => {
     expect(eg.map((e) => e.getAttribute("data-kind"))).toEqual(["laptop", "api", "server"]);
     expect(eg[0].textContent).toContain("Sam's Mac (laptop egress)");
     expect(eg[0].textContent).toContain("When offline: refused, nothing sent");
-    expect(eg[0].textContent).toContain("Tester world: the tester's own browser, direct from server");
+    expect(eg[0].textContent).toContain("Tester workspace: the tester's own browser, direct from server");
     expect(within(table).getByText("went out via laptop (MX 189.128.x.x)")).toBeTruthy();
     const legend = within(table).getByTestId("cap-egress-legend");
     expect(legend.textContent).toContain("none (API): the service's own API from the server");

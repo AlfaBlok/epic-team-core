@@ -70,7 +70,7 @@ export function sampleCapabilities(): CapabilityTable {
     checkedAt: "2026-11-01T15:13:29Z",
     plainStatus: [
       { world: "Your account (home)", platform: "Reddit", word: "partly", text: "Works only while your Mac is online." },
-      { world: "Tester worlds", platform: "Reddit", word: "not yet", text: "Needs a residential proxy per world." },
+      { world: "Tester workspaces", platform: "Reddit", word: "not yet", text: "Needs a residential proxy per workspace." },
     ],
     states: { works: "tested live and working", gap: "does not work today: why, and what fixes it", "n/a": "the service has no such thing" },
     capabilities: [

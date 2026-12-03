@@ -45,7 +45,7 @@ export function HomePage() {
   const leads = useOnboardingLeads();
   // an onboarding call that wrote the first objective reads Home again at its end
   const [ended, setEnded] = useState(0);
-  // an Epic Clinic workspace leads with its receptionist: who answers, Call, and the clinic's chapters
+  // an EpicDesk Clinic workspace leads with its receptionist: who answers, Call, and the clinic's chapters
   const { data: clinic } = useWorkspaceClinic(!campaigns && w ? w : false);
   // a customer world that can buy the paid plan sees one line with the Buy button on top of Home
   return (

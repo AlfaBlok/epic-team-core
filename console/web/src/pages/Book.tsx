@@ -219,7 +219,7 @@ function EgressCell({ e }: { e: CapabilityEgress | undefined }) {
       )}
       {e.tester && (
         <span className="text-xs text-muted-foreground">
-          <span className="font-medium">Tester world:</span> {e.tester}
+          <span className="font-medium">Tester workspace:</span> {e.tester}
         </span>
       )}
     </div>

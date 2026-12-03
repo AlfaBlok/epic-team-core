@@ -3,8 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { api, type DeskChat } from "@/api";
-import type { ScorecardsBody } from "@/api/pursuit-types";
-import { GoalSetPage, GoalSetsPage, SidebarGoalSets, filterChat, krNumber, objectiveTab, pinDeciding } from "@/components/goalSets";
+import type { ScorecardRow, ScorecardsBody } from "@/api/pursuit-types";
+import { GoalSetPage, GoalSetsPage, KeyResultSheet, SidebarGoalSets, filterChat, krNumber, objectiveTab, pinDeciding } from "@/components/goalSets";
 import { SCORECARD_PATH, SCORECARDS_PATH, SET_NAME, indexScorecards, homeOf, sortInbox, type InboxRow } from "@/lib/scorecards";
 
 /**
@@ -248,10 +248,15 @@ describe("goal sets: the screens", () => {
     // ...and a tap opens the whole status and target, uncut, above its work
     const whole = within(screen.getAllByTestId("kr-item")[1]).getByTestId("kr-detail-status");
     expect(within(whole).getByTestId("kr-now-full").className).not.toContain("line-clamp");
-    expect(whole.textContent).toBe("Status nowBehind: 0 of 5 · read 13 Novnothing measures this yetTarget 5 by 17 NovEvidence: no evidence yet. Nothing we can open shows why it is this colour.");
+    expect(whole.textContent).toBe("1LightBehind: 0 of 5 · read 13 Novnothing measures this yetTarget 5 by 17 NovEvidence: no evidence yet. Nothing we can open shows why it is this colour.");
     // the owner: "I want to see a link to the evidence for the color"; none named reads plainly, in grey
     expect(within(whole).getByTestId("kr-evidence-none").className).toContain("text-muted-foreground");
     expect(within(whole).queryByTestId("kr-evidence-link")).toBeNull();
+    // the four parts in one order, light, owner, plan to green, rules; one with none says so in red
+    const open = screen.getAllByTestId("kr-item")[1];
+    expect(within(open).getAllByText(/^(Light|Owner|Plan to green|Rules)$/).map((e) => e.textContent)).toEqual(["Light", "Owner", "Plan to green", "Rules"]);
+    expect(within(open).getByTestId("kr-part-owner").textContent).toContain("No owner yet");
+    expect(within(open).getByTestId("kr-part-rules").textContent).toContain("No rules yet");
     // the work under it goes green first too
     const items = within(screen.getAllByTestId("kr-item")[1]).getAllByTestId("kr-work-item");
     expect(items.map((x) => [x.textContent, x.dataset.state])).toEqual([
@@ -268,7 +273,7 @@ describe("goal sets: the screens", () => {
     // progress: rows turned green today and this week, for this set
     expect(screen.getByTestId("set-progress-today").textContent).toContain("1");
     expect(screen.getByTestId("set-progress-week").textContent).toContain("3");
-    expect(screen.getAllByTestId(/^set-tab-/).map((t) => t.textContent?.replace(/\d+$/, ""))).toEqual(["Key results", "Blueprint", "Plan", "Inbox", "Chat", "Personas", "Board", "Context", "Pages", "Trackers", "Consumption", "Log"]);
+    expect(screen.getAllByTestId(/^set-tab-/).map((t) => t.textContent?.replace(/\d+$/, ""))).toEqual(["Key results", "Blueprint", "Plan", "Inbox", "Chat", "Personas", "Learnings", "Board", "Context", "Pages", "Trackers", "Consumption", "Log"]);
   });
 
   it("the kanban shows ready, running, waiting and review for the set and the sets inside it", async () => {
@@ -785,5 +790,35 @@ describe("his objectives in the sidebar: one plain list in his order (the owner,
     const shown = (await screen.findAllByTestId("sidebar-set")).map((x) => x.dataset.set);
     expect(shown).toEqual(BODY.nodes.filter((n) => !n.foldedInto && !n.parked).map((n) => n.id));
     expect(screen.queryByTestId("sidebar-group")).toBeNull();
+  });
+});
+
+describe("a key result opens on its four parts", () => {
+  it("shows owner, stations, rules in order and marks drafts", () => {
+    const r: ScorecardRow = {
+      label: "A clinic pays for Epic Voice Clinic",
+      kind: "key-result",
+      state: "amber",
+      value: "in test only",
+      target: "1 paid checkout",
+      parts: {
+        owner: { persona: "objective manager", kind: "build" },
+        plan: { how: "One clinic pays through the live checkout.", stations: [{ do: "Open the checkout", done: true }, { do: "A clinic pays", owner: "Delivery Manager", by: "2026-12-10" }], greenWhen: "one real payment lands", ifStuck: "one ask on his inbox" },
+        rules: [{ rule: "A test payment never counts", quote: "take a real payment", url: "https://example.com/n", state: "in force" }],
+        drafts: ["owner"],
+      },
+    };
+    render(
+      <MemoryRouter>
+        <KeyResultSheet krs={[r]} setId="voice-clinic" open={r.label} />
+      </MemoryRouter>,
+    );
+    const parts = screen.getAllByTestId(/^kr-(detail-status|part-(owner|plan|rules))$/);
+    expect(parts.map((p) => p.getAttribute("data-part"))).toEqual(["1", "2", "3", "4"]);
+    expect(screen.getByTestId("kr-part-owner").textContent).toBe("2Ownerdraft" + "Objective manager · build");
+    expect(within(screen.getByTestId("kr-part-plan")).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["✓Open the checkout", "2A clinic pays · Delivery Manager · 2026-12-10"]);
+    expect(screen.getByTestId("kr-part-rules").textContent).toContain("A test payment never counts");
+    expect(within(screen.getByTestId("kr-part-rules")).getByRole("link").getAttribute("href")).toBe("https://example.com/n");
+    expect(screen.getAllByTestId("kr-part-draft")).toHaveLength(1);
   });
 });

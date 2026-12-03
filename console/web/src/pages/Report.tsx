@@ -88,7 +88,7 @@ export function ReportPage({ now: nowProp }: { now?: Date }) {
               <Stat label="Waiting on you" value={report.posts.waiting} />
             </div>
             {social?.sample && <p className="mt-2 text-xs text-muted-foreground">Sample posts: no console server here.</p>}
-            {social && !social.sample && !social.repo && <p className="mt-2 text-xs text-muted-foreground">No social repo in this world yet.</p>}
+            {social && !social.sample && !social.repo && <p className="mt-2 text-xs text-muted-foreground">No social repo in this workspace yet.</p>}
           </Section>
 
           <CreditsCard />

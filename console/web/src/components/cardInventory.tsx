@@ -433,7 +433,7 @@ export const NO_PARK: Record<string, string> = {
   "mac-ticket": "a Mac ticket waits on the Mac list until you run it",
   "mac-no-page": "a Mac ticket waits on the Mac list until you run it",
   connect: "it stays until the account is connected, and the connect list lives on the server, not on a task line to park",
-  "campaign-goal": "the question lives in the campaign's own world until its number is set: nothing here to park it on",
+  "campaign-goal": "the question lives in the campaign's own workspace until its number is set: nothing here to park it on",
   "team-advisor": "the week's suggestions close with the week; Park per suggestion is a follow-up",
 };
 

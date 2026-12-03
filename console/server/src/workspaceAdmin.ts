@@ -39,7 +39,7 @@ export interface WorkspaceRow {
   joined: boolean;
 }
 
-const LINE_NAMES: Record<string, string> = { leads: "Epic Leads", clinic: "Epic Desk" };
+const LINE_NAMES: Record<string, string> = { leads: "Epic Leads", clinic: "EpicDesk Clinic" };
 const esc = (s: string) => s.replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch]!);
 
 export function listWorkspaces(db: DB, clinics: Map<string, Clinic>, me?: string): WorkspaceRow[] {

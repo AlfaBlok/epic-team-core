@@ -33,7 +33,7 @@ export const MANIFEST = "skills/team-skills.json";
 /** a world's own skills, in the world's repo. */
 export const WORLD_MANIFEST = "skills/world-skills.json";
 export const WORLD_SYNC_NOTE =
-  "A skill you add lives in this world's repo (skills/world-skills.json) and only this world's personas get it: at each wake it is linked into the checkout they work in.";
+  "A skill you add lives in this workspace's repo (skills/world-skills.json) and only this workspace's personas get it: at each wake it is linked into the checkout they work in.";
 export const CLI = "skills/team-skills.py";
 /** What the screen says about seats once a change is pushed. */
 export const syncNote = (): string =>
@@ -448,7 +448,7 @@ export function mountTeamSkills(api: Hono, o: TeamSkillsOptions) {
   const baseClash = (c: Context, name: string) => {
     try {
       if (readLibrary(o.repoDir).some((s) => s.name === name))
-        return err(c, 409, "base_skill", `${name} is already one of the team skills every world has: tick it on a persona instead`);
+        return err(c, 409, "base_skill", `${name} is already one of the team skills every workspace has: tick it on a persona instead`);
     } catch {
       /* no library: nothing to clash with */
     }
@@ -564,7 +564,7 @@ export function mountTeamSkills(api: Hono, o: TeamSkillsOptions) {
         /* no library */
       }
       return base
-        ? err(c, 403, "base_skill", `${name} is one of the team skills every world has: it cannot be removed here, untick it on the personas that use it`)
+        ? err(c, 403, "base_skill", `${name} is one of the team skills every workspace has: it cannot be removed here, untick it on the personas that use it`)
         : err(c, 404, "not_found", `no skill named ${name} among ${world}'s own skills`);
     }
     const users = o.personas().filter((p) => p.skills.includes(name));

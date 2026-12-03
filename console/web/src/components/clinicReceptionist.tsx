@@ -7,8 +7,8 @@ import { cn } from "@/lib/utils";
 
 /**
  * The owner's words, 2 Dec 2026 ("let's make this demo live in the customer environment to begin with"): an
- * Epic Clinic workspace's receptionist, inside the workspace. The clinic file that names this workspace gives her name,
- * the call link and Epic Clinic's own chapters (docs/totems/epic-clinic.json): Inbox, Agent, Customers, Calls, Training.
+ * EpicDesk Clinic workspace's receptionist, inside the workspace. The clinic file that names this workspace gives her name,
+ * the call link and EpicDesk Clinic's own chapters (docs/totems/epic-desk-clinic.json): Inbox, Agent, Customers, Calls, Training.
  * The chapters are the clinic's one chapters page (clinicChapters.ts), read from the clinic records' server in Germany
  * through this workspace's own route (clinicWorkspace.ts), so the screen and the data stay one.
  */

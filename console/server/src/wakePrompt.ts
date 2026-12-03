@@ -407,13 +407,21 @@ export function buildWakePrompt(
  * long prompt a long-lived thread diffs against its last one, so the red ones and the one command come first there.
  */
 export function redFirstLine(id: string, scorecardText: string | null): string {
-  let krs: { label?: unknown; colour?: unknown }[] = [];
+  let krs: { label?: unknown; colour?: unknown; ownedBy?: { persona?: unknown }; plan?: { stations?: { do?: unknown; done?: unknown }[] } }[] = [];
   try {
     krs = (scorecardText ? (JSON.parse(scorecardText) as { keyResults?: typeof krs }).keyResults : undefined) ?? [];
   } catch {
     return "";
   }
-  const red = krs.filter((k) => String(k?.colour ?? "").toLowerCase() === "red").map((k) => String(k?.label ?? "").slice(0, 80));
+  // each red one with parts 2 and 3 of its one order: its owner and its plan's next station
+  const red = krs
+    .filter((k) => String(k?.colour ?? "").toLowerCase() === "red")
+    .map((k) => {
+      const owner = typeof k?.ownedBy?.persona === "string" ? k.ownedBy.persona : "";
+      const next = (Array.isArray(k?.plan?.stations) ? k.plan!.stations! : []).find((st) => st && st.done !== true && typeof st.do === "string");
+      const tail = [owner && `owner ${owner}`, next && `next: ${String(next.do).slice(0, 80)}`].filter(Boolean).join(", ");
+      return String(k?.label ?? "").slice(0, 80) + (tail ? ` (${tail})` : "");
+    });
   if (!red.length) return "";
   return `- Red key results (${red.length}): ${red.join(" · ")}. If you are its objective manager, first of all: run \`python3 ~/github/${homeRepo()}/scripts/kr_orphans.py --objective ${id}\` and act on each ORPHAN and STARTABLE line's \`do now\` in this wake (write and start its plan ticket, restart its row, or one ask). Report \`red with nothing moving it: <n at start> -> <n at end>\`.`;
 }
@@ -449,6 +457,8 @@ export function objectiveSection(id: string, o?: { name: string; epics: string[]
     `- ${what}: you work this objective only, never the milestone's other objectives.`,
     ...(o?.epics.length ? [`- Its epics (bind and dispatch from these): ${o.epics.join(" · ")}`] : []),
     "- Its key results, plan and tickets are its Key results and Plan tabs; a row of another objective is left to that objective's own personas.",
+    // the owner, 1 Dec: "the key results, they have like a certain internal organization themselves"
+    `- Every key result holds four parts in one order: 1 light (read by a check), 2 owner, 3 plan to green (its stations), 4 rules (his words, in force or replaced); read them with \`python3 ~/github/${homeRepo()}/scripts/kr_order.py show ${id}\`. A part marked draft is your own first draft, never his: each wake confirm or rewrite one from his words and drop it from its \`draft.parts\`; a new key result gets all four before it is saved (\`kr_order.py draft --write\`).`,
     // E907-S66, the owner on E907-A2, 24 Nov: "I think it's the third time I get this question and answer it ... Why same problem keeps coming back?"
     "- You own its key result list: workers hand you a proposed key result (a desk note or their report), never their own ask. Each wake, a key result his own words already name (a voice note, a card note: \"another key result is ...\") you add the same wake with `workspace_data.py commit` and show him on its card with one way to drop it, never an ask; one his words do not name waits until you ask once, with the whole list in one card.",
     // the owner, 23 Nov 11:21Z: "These guys wake up and their goal is to get the things to green and they dispatch ... as needed"

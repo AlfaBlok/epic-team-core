@@ -21,7 +21,7 @@ export const PLAN_WORDS =
 /** one plain price per server size (cents a minute, a month at most), never how it was set. */
 /** what Epic Leads says before its payment (same engine, same checkout as EpicTeam). */
 export const LEADS_WORDS = "Your sales team starts once your plan is paid: your first objective is one product and one audience.";
-/** an Epic Clinic workspace's welcome. */
+/** an EpicDesk Clinic workspace's welcome. */
 export const CLINIC_WORDS = "Your receptionist starts once your plan is paid: she answers your patients and every call lands in this workspace.";
 export const centsLabel = (c: number) => `${c.toLocaleString("en-GB", { maximumFractionDigits: 2 })} cents`;
 export function ComputePrices({ plan }: { plan: PlanState }) {
@@ -224,7 +224,7 @@ export function HomeBuyLine() {
   return (
     <div className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md border border-border bg-muted/40 p-3 text-sm" data-testid="home-buy-line">
       <p className="min-w-0 flex-1 basis-56">
-        Your world is on the free plan. {plan.price.name} keeps your team working on your own AI, €{plan.price.eurPerMonth.toLocaleString("en-GB")} a month.{" "}
+        Your workspace is on the free plan. {plan.price.name} keeps your team working on your own AI, €{plan.price.eurPerMonth.toLocaleString("en-GB")} a month.{" "}
         <Link to="/credits" className="underline underline-offset-2">
           See the plan
         </Link>
@@ -248,7 +248,7 @@ export function PayNote({ world }: { world: string | undefined }) {
       ) : (
         <div className="flex flex-col gap-2">
           <p className="min-w-0">
-            {plan?.line === "leads" ? `Welcome to Epic Leads. Your workspace is ready. ${LEADS_WORDS}` : plan?.line === "clinic" ? `Welcome to Epic Desk. Your workspace is ready. ${CLINIC_WORDS}` : <>Welcome to EpicTeam. Your account is ready. Your team starts working once your plan is paid. {PLAN_WORDS}</>}
+            {plan?.line === "leads" ? `Welcome to Epic Leads. Your workspace is ready. ${LEADS_WORDS}` : plan?.line === "clinic" ? `Welcome to EpicDesk. Your workspace is ready. ${CLINIC_WORDS}` : <>Welcome to EpicTeam. Your account is ready. Your team starts working once your plan is paid. {PLAN_WORDS}</>}
           </p>
           {plan && <BundleButtons plan={plan} size="sm" testid="billing-pay" />}
         </div>

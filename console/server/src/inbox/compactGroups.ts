@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { resolveRepo } from "../adapters/repos.js";
 import type { Store } from "../store.js";
+import { DEFAULT_TENANT } from "../db.js";
 import type { CardFace } from "../review/face.js";
 
 /**
@@ -213,8 +214,13 @@ export function stampCompact<T extends { id: string; repo?: string; ref?: string
   });
 }
 
-/** the world's groups: the first checkout its milestones track (milestone order) that holds the file; read again only when it changes. */
-export function worldCompact(store: Pick<Store, "listMilestones">, reposRoot: string): CompactFile | undefined {
+/**
+ * the world's groups. The home world: the first checkout its milestones track (milestone order) that holds the file; read
+ * again only when it changes. Any other world (E948-S246): its own record kept by the console per workspace (`other`,
+ * inbox/compactWorlds.ts), never a repo file another world's milestone happens to share.
+ */
+export function worldCompact(store: Pick<Store, "listMilestones"> & { tenant?: string }, reposRoot: string, other?: (world: string) => CompactFile | undefined): CompactFile | undefined {
+  if (store.tenant && store.tenant !== DEFAULT_TENANT) return other?.(store.tenant);
   const seen = new Set<string>();
   for (const m of store.listMilestones({ includeSettled: true })) {
     const r = m.repo ? resolveRepo(reposRoot, m.repo) : undefined;

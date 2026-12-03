@@ -807,7 +807,7 @@ export function CampaignsElsewhere() {
     return (
       <Empty>
         <span data-testid="campaigns-elsewhere">
-          No campaigns run in this world: its projects are team work and stay on the team side.
+          No campaigns run in this workspace: its projects are team work and stay on the team side.
           {worlds[0] && (
             <>
               {" "}

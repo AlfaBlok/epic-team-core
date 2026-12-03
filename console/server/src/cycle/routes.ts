@@ -6,6 +6,7 @@ import { CycleError, type Cycle } from "./service.js";
 import { handoverIn } from "./handover.js";
 import { workerLaunchIn } from "./workerLaunch.js";
 import { ownerName } from "../identity.js";
+import { bodyRefusal } from "../rightCall.js";
 
 const bootstrapIn = z
   .object({
@@ -143,7 +144,7 @@ export function mountCycle(api: Hono, store: Store, cycle: Cycle) {
       const raw = await c.req.json().catch(() => undefined);
       const p = workerLaunchIn.safeParse(raw ?? {});
       if (!p.success)
-        return c.json({ error: { code: "invalid_worker", message: p.error.issues.map((i) => `${i.path.join(".") || "body"}: ${i.message}`).join("; ") } }, 400);
+        return c.json({ error: { code: "invalid_worker", message: bodyRefusal(p.error.issues, "invalid worker") } }, 400);
       const { run, replayed } = await cycle.launchWorker(c.req.param("id")!, p.data);
       return c.json(run, replayed ? 200 : 201);
     }),
@@ -220,7 +221,7 @@ export function mountCycle(api: Hono, store: Store, cycle: Cycle) {
         return c.json({ error: { code: "invalid_json", message: "request body must be valid JSON" } }, 400);
       }
       const p = bootstrapIn.safeParse(raw);
-      if (!p.success) return c.json({ error: { code: "validation_error", message: "invalid request body", details: p.error.issues } }, 400);
+      if (!p.success) return c.json({ error: { code: "validation_error", message: bodyRefusal(p.error.issues), details: p.error.issues } }, 400);
       return c.json(await cycle.bootstrap(p.data), 201);
     }),
   );

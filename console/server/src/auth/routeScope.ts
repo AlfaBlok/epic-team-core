@@ -6,6 +6,7 @@ import { homeRepo } from "../identity.js";
 import { WORKSPACE_DATA_POINTER } from "../workspaceData.js";
 import type { Identity } from "./identity.js";
 import { hasOwnerPower } from "./owner.js";
+import { loginRefusal } from "../rightCall.js";
 
 /**
  * what CONSOLE_AUTH=on allows, per request (shadow judges the same and only logs). Four rules, in order:
@@ -259,6 +260,7 @@ export const TENANT_SAFE: [string, RegExp][] = [
   ["GET", /^\/api\/(waiting-on-owner|owner-responses|messages|owner-activity|usage|status|next-wake|moving-now|tickets|repos|threads|desk\/placements)$/],
   ["GET", new RegExp(`^/api/milestones/${ID}/(tree|status|approvals|claims|run-commits|backlog)$`)],
   ["GET|POST", /^\/api\/access\/(tokens|switch)$/],
+  ["GET", new RegExp(`^/api/access/open/${ID}$`)], // one tap into a workspace the login belongs to (gate.ts): a page whose script joins and switches
   ["DELETE", new RegExp(`^/api/access/tokens/${ID}$`)],
   // the browser routes go to the caller's world's own instance (browser/worlds.ts), never another world's.
   ["POST", /^\/api\/auth-sync$/],
@@ -685,6 +687,9 @@ const OWNER_WORLD_READS: [string, RegExp][] = [
   ["GET", new RegExp(`^/api/pursuits/${ID}/kit(/(previews|fonts)/[\\w.-]+)?$`)],
   // an objective's Plan tab, read from the campaign spine it names.
   ["GET", new RegExp(`^/api/pursuits/${ID}/(plan|desk)$`)],
+  // the engine chapters every app shares, on his objective or its campaign in the social product (his chat 3 Dec:
+  // its Learnings said "not available in this world yet"): Learnings, Log and Consumption, read only.
+  ["GET", new RegExp(`^/api/(learnings|persona-log|consumption)/${ID}$`)],
   // the Products section on the social site: each product's words, its kit, previews and fonts, read only
   ["GET", /^\/api\/products$/],
   ["GET", new RegExp(`^/api/products/${ID}(/kit(/(previews|fonts)/[\\w.-]+)?)?$`)],
@@ -805,7 +810,7 @@ const HOME_AGENT_CALLS: [string, RegExp][] = [
 ];
 export const isHomeAgentCall = (method: string, path: string) => matches(HOME_AGENT_CALLS, method === "HEAD" ? "GET" : method, path);
 /** pages served under /api that a signed-out browser opens from a link: sent to sign in and back, not a bare 401. */
-export const SIGN_IN_PAGES: RegExp[] = [new RegExp(`^/api/tenants/${ID}/clinic/calendar$`), /^\/api\/admin\/workspaces$/];
+export const SIGN_IN_PAGES: RegExp[] = [new RegExp(`^/api/tenants/${ID}/clinic/calendar$`), /^\/api\/admin\/workspaces$/, new RegExp(`^/api/access/open/${ID}$`)];
 export const isSignInPage = (method: string, path: string) => (method === "GET" || method === "HEAD") && SIGN_IN_PAGES.some((r) => r.test(path));
 export const isOpen = (method: string, path: string) => matches(OPEN, method === "HEAD" ? "GET" : method, path);
 export const isTenantSafe = (method: string, path: string) => matches(TENANT_SAFE, method === "HEAD" ? "GET" : method, path);
@@ -858,16 +863,45 @@ export function ownerOfPath(db: DB, path: string): string | undefined {
   }
 }
 
+/**
+ * An objective's chapters seen from the owner's own other workspace (his social product site): every objective on his
+ * one list is a home world objective, so its chapters read home world data (its milestone, chat, personas, runs,
+ * blueprint, learnings, trackers, log, consumption, where-we-are, pages). Judged as his social workspace they answered 404
+ * cross_tenant or 403 world_scope, so tabs broke there that work at home. For the owner's own login (never the door, never
+ * a member) in his own workspace (an internal plan, or one connected to the home data repo), a request that names a home
+ * world id (in the path, or `milestoneId=`) or is one of these chapter reads runs as the home world. Everything else in
+ * that workspace (its campaigns, its own milestones) stays its own.
+ */
+const OBJECTIVE_CHAPTERS: [string, RegExp][] = [
+  ["GET", new RegExp(`^/api/pursuits/${ID}/(blueprint|plan|desk)$`)],
+  ["GET", new RegExp(`^/api/scorecards/${ID}/where-we-are$`)],
+  ["GET", new RegExp(`^/api/(learnings|trackers|persona-log|consumption)/${ID}$`)],
+  ["POST", /^\/api\/persona-log\/labels$/],
+  ["GET", /^\/api\/(pages|totems|managers|pages\/pinned|priority-mode)$/],
+  ["GET", new RegExp(`^/api/homes/${ID}/${ID}$`)],
+  ["GET", new RegExp(`^/api/homes/file/${ID}/.+$`)],
+];
+const HOME_ID_KINDS = new Set(["milestones", "personas", "assignments", "runs", "needs-owner", "owner-responses"]);
+export function actsAsHomeWorld(db: DB, identity: Identity, method: string, path: string, milestoneId?: string): boolean {
+  if (identity.kind !== "session" || identity.role !== "owner" || identity.door || identity.plain || identity.tenant === DEFAULT_TENANT) return false;
+  const kind = /^\/api\/([a-z-]+)\//.exec(path)?.[1];
+  const namesHome =
+    (!!kind && HOME_ID_KINDS.has(kind) && ownerOfPath(db, path) === DEFAULT_TENANT) ||
+    (!!milestoneId && ownerOfPath(db, `/api/milestones/${encodeURIComponent(milestoneId)}`) === DEFAULT_TENANT) ||
+    matches(OBJECTIVE_CHAPTERS, method === "HEAD" ? "GET" : method, path);
+  return namesHome && (isOwnersOwnWorld(db, identity) || isOwnDataWorldOwner(db, identity));
+}
+
 export function judge(db: DB, identity: Identity, method: string, path: string): Verdict {
   if (isOpen(method, path)) return { allow: true };
   if (identity.kind === "none")
-    return { allow: false, status: 401, reason: "login_required", message: "log in to the console (or call with an agent token)" };
+    return { allow: false, status: 401, reason: "login_required", message: loginRefusal(path) }; // names the right call
   // a path-limited token (the seats' team-gmail MCP token) reaches its paths only.
   if (identity.kind === "token" && identity.paths && !identity.paths.includes(path))
     return { allow: false, status: 403, reason: "token_scope", message: `this token reaches ${identity.paths.join(", ")} only` };
   const owner = ownerOfPath(db, path);
   if (owner !== undefined && owner !== identity.tenant)
-    return { allow: false, status: 404, reason: "cross_tenant", message: `no route or id ${path} in this world` };
+    return { allow: false, status: 404, reason: "cross_tenant", message: `no route or id ${path} in this workspace` };
   // a door session into the home world (customer site) is judged like a customer world's, and more: only DOOR_SAFE.
   const door = identity.kind === "session" && (!!identity.door || !!identity.plain); // a plain home world login, judged like the door
   // the home world's owner reaches the home world's own parts through the door (DOOR_HOME), no one else.
@@ -884,14 +918,14 @@ export function judge(db: DB, identity: Identity, method: string, path: string):
     !(matches(CONNECTED_READS, method === "HEAD" ? "GET" : method, path) && isConnectedWorld(db, identity)) &&
     !(matches(OWN_DATA_WORLD_CALLS, method === "HEAD" ? "GET" : method, path) && isOwnDataWorldOwner(db, identity))
   )
-    return { allow: false, status: 403, reason: "world_scope", message: "this part of the console is not available in this world yet" };
+    return { allow: false, status: 403, reason: "world_scope", message: "this part of the console is not available in this workspace yet" };
   // owner powers need an owner login or the host owner token; never bare legacy trust or an agent token.
   if (isOwnerOnly(method, path) && !ownerPowerFor(identity, method, path))
     return {
       allow: false,
       status: 403,
       reason: "owner_only",
-      message: "owner only: log in as the world's owner (the console host sends its host owner token); legacy trust and agent tokens cannot do this",
+      message: "owner only: log in as the workspace's owner (the console host sends its host owner token); legacy trust and agent tokens cannot do this",
     };
   return { allow: true };
 }

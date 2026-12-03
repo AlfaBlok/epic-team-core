@@ -4,7 +4,7 @@ import { DEFAULT_TENANT, type DB } from "../db.js";
 import { forTenant, type Store } from "../store.js";
 import { hooks } from "../plug/hooks.js";
 import { AuthError, createAuth, currentAuth, runWithAuth, SESSION_COOKIE, SESSION_DAYS, type Auth, type AuthMode, type Identity } from "./identity.js";
-import { isSignInPage, judge, ownerOfPath } from "./routeScope.js";
+import { actsAsHomeWorld, isSignInPage, judge, ownerOfPath } from "./routeScope.js";
 import { apiPathRefusal } from "./pathGuard.js";
 import { LOGIN_PAGE } from "./loginPage.js";
 import { SOCIAL_HEAD, socialHead, TEAM_HEAD } from "../brand.js";
@@ -324,8 +324,10 @@ export function mountAuth(
 
   app.use("*", async (c, next) => {
     if (mode === "off" || currentAuth()?.via === "gateway") return next(); // the gateway judged and scoped it
-    const identity = resolve(c);
     const path = c.req.path;
+    // the owner's own other workspace reads an objective's chapters as the home world (routeScope.ts actsAsHomeWorld)
+    const asIs = resolve(c);
+    const identity = actsAsHomeWorld(o.db, asIs, c.req.method, path, c.req.query("milestoneId") ?? c.req.query("of")) ? { ...asIs, tenant: DEFAULT_TENANT } : asIs;
     const v = judge(o.db, identity, c.req.method, path);
     const header = (n: string) => c.req.header(n);
     if (!v.allow) {
@@ -487,7 +489,7 @@ export function mountAuth(
   };
   const tooMany = (c: Context) => {
     c.header("Retry-After", "60");
-    return c.json({ error: { code: "too_many_switches", message: "too many world switches in a minute: wait a minute and switch again" } }, 429);
+    return c.json({ error: { code: "too_many_switches", message: "too many workspace switches in a minute: wait a minute and switch again" } }, 429);
   };
   const addressOf = (c: Context) => clientAddress(peerOf(c), (n) => c.req.header(n));
 
@@ -508,7 +510,7 @@ export function mountAuth(
       // on a customer site the platform world is not one of this login's worlds; a login with only that one is refused.
       const members = all.filter((m) => !platformBlocked(hostOfReq(c), m.tenantId));
       if (all.length && !members.length) throw platformRefusal();
-      if (!members.length) return c.json({ error: { code: "no_world", message: "this login belongs to no world yet" } }, 403);
+      if (!members.length) return c.json({ error: { code: "no_world", message: "this login belongs to no workspace yet" } }, 403);
       const want = str(b.tenant);
       if (!want && members.length > 1) return c.json({ choose: members });
       const tenant = want || members[0].tenantId;
@@ -541,7 +543,7 @@ export function mountAuth(
   /** Switch world: a new session bound to another world the same user belongs to; the old one ends. */
   api.post("/access/switch", async (c) => {
     const i = caller(c);
-    if (i.kind !== "session") return c.json({ error: { code: "session_only", message: "only a logged-in person switches world" } }, 403);
+    if (i.kind !== "session") return c.json({ error: { code: "session_only", message: "only a logged-in person switches workspace" } }, 403);
     try {
       const want = str((await body(c)).tenant);
       // a world that lives on the other host (a social world on the social site, the rest on
@@ -564,6 +566,26 @@ export function mountAuth(
     } catch (e) {
       return fail(c, e);
     }
+  });
+
+  /**
+   * one tap into a workspace (the owner's ask to get into a demo workspace from his phone): a link in a steps
+   * page or a WhatsApp opens this page; it is side-effect free (a GET), and its script makes the two same-origin POSTs the
+   * app already has: Join for setup (workspaceAdmin.ts, the platform owner only; anyone else's 404 is ignored) and the world
+   * switch above, then opens that workspace's Home. Signed out: sign in first and come back (SIGN_IN_PAGES).
+   */
+  api.get("/access/open/:tenant", (c) => {
+    const want = c.req.param("tenant") ?? "";
+    if (!/^[a-z0-9][a-z0-9-]{0,79}$/.test(want)) return c.text("No workspace here.", 404);
+    const t = JSON.stringify(want).replace(/</g, "\\u003c");
+    c.header("cache-control", "no-store");
+    return c.html(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Opening the workspace</title>
+<style>:root{--paper:#f6f3ec;--ink:#1c1b19;--muted:#6b675f}@media (prefers-color-scheme:dark){:root{--paper:#171614;--ink:#ece8df;--muted:#a19c92}}
+body{margin:0;background:var(--paper);color:var(--ink);font:17px/1.5 system-ui,-apple-system,Segoe UI,sans-serif}main{max-width:560px;margin:0 auto;padding:40px 16px}button{font:inherit;padding:12px 18px;border:1px solid var(--ink);background:var(--ink);color:var(--paper);border-radius:6px}</style>
+</head><body><main><h1 style="font-size:24px;font-weight:600">Opening the workspace…</h1><p id="s" class="muted">One moment.</p><p><button id="b" hidden>Try again</button></p></main>
+<script>(function(){var T=${t},s=document.getElementById("s"),b=document.getElementById("b");var H={"content-type":"application/json"};
+function go(){b.hidden=true;s.textContent="One moment.";fetch("/api/admin/workspaces/"+encodeURIComponent(T)+"/join",{method:"POST",headers:H,body:"{}",credentials:"same-origin"}).catch(function(){}).then(function(){return fetch("/api/access/switch",{method:"POST",headers:H,body:JSON.stringify({tenant:T}),credentials:"same-origin"})}).then(function(r){return r.json().catch(function(){return {}}).then(function(j){if(!r.ok)throw new Error((j&&j.error&&j.error.message)||("status "+r.status));location.replace(j.handoff||"/")})}).catch(function(e){s.textContent="It did not open: "+e.message;b.hidden=false})}
+b.onclick=go;go()})()</script></body></html>`);
   });
 
   // the login page asks before it redeems: who and which world a link signs in, the link left unspent.
@@ -607,7 +629,7 @@ export function mountAuth(
     const i = caller(c);
     if ((i.kind === "session" || i.kind === "legacy") && hasOwnerPower(i, mode)) return i;
     return c.json(
-      { error: { code: "owner_only", message: "agent tokens are managed by the world's owner (logged in) or the console host (its host owner token)" } },
+      { error: { code: "owner_only", message: "agent tokens are managed by the workspace's owner (logged in) or the console host (its host owner token)" } },
       i.kind === "none" ? 401 : 403,
     );
   };

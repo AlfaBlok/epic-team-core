@@ -189,6 +189,15 @@ export interface ScorecardRow {
   from?: { said: string; when?: string; url?: string };
   /** the key result that decides the objective: first in its table whatever its colour (the owner, vn_617e3481). */
   decides?: boolean;
+  /** parts 2 to 4 of the key result's one order (owner, plan to green, rules); part 1, the light, is this row. */
+  parts?: KrParts;
+}
+/** a key result's owner, plan to green and rules (server scorecards.ts krParts), and which parts are drafts. */
+export interface KrParts {
+  owner?: { persona: string; kind?: string };
+  plan?: { how?: string; stations: { do: string; owner?: string; by?: string; row?: string; done?: boolean }[]; greenWhen?: string; ifStuck?: string };
+  rules: { rule: string; quote?: string; url?: string; state: "in force" | "replaced" }[];
+  drafts: ("light" | "owner" | "plan" | "rules")[];
 }
 export interface ScorecardWork {
   code: string;

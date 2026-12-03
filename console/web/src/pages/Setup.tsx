@@ -153,7 +153,7 @@ function ConnectionCard({ c }: { c: Connection }) {
         <Button size="sm" disabled title="Arrives with per-workspace sign-in">
           {c.state === "connected" ? "Reconnect" : "Connect"}
         </Button>
-        <span className="text-xs text-muted-foreground">Preview: connecting arrives with per-world sign-in.</span>
+        <span className="text-xs text-muted-foreground">Preview: connecting arrives with per-workspace sign-in.</span>
       </div>
     </section>
   );

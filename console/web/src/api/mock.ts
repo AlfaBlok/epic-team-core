@@ -1975,7 +1975,7 @@ const mockMail = () => ({
     },
     async addTeamService(input: AddTeamServiceInput) {
       const key = input.key || input.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
-      if (mockSvcs.some((x) => x.key === key)) throw new Error(`a service called "${key}" exists already in this world: pick another short name`);
+      if (mockSvcs.some((x) => x.key === key)) throw new Error(`a service called "${key}" exists already in this workspace: pick another short name`);
       const id = `svc_${Math.random().toString(16).slice(2, 14)}`;
       const name = `MCP_${key.toUpperCase().replace(/-/g, "_")}`;
       mockSvcs.push(

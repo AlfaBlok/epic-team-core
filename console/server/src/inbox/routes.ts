@@ -47,6 +47,7 @@ import { withAbout } from "./about.js";
 import { deployerName, opsRepo, ownerName } from "../identity.js";
 import { createAskLogReader } from "./askRepeat.js";
 import { isDuplicate, traceDuplicate, withTrace, type DupCandidate } from "./duplicate.js";
+import { bodyRefusal } from "../rightCall.js";
 
 /**
  * E996-S29: the other open asks that store the same key (same `secret: <app> <NAME>`) as `item`: one card and one box in
@@ -1284,7 +1285,7 @@ export function mountInbox(
       return err(c, 400, "invalid_json", "request body must be valid JSON");
     }
     const p = respondIn.safeParse(raw);
-    if (!p.success) return c.json({ error: { code: "validation_error", message: "invalid request body", details: p.error.issues } }, 400);
+    if (!p.success) return c.json({ error: { code: "validation_error", message: bodyRefusal(p.error.issues), details: p.error.issues } }, 400);
     const filed = withFiles(p.data);
     if (typeof filed !== "string") return err(c, filed.status, filed.code, filed.message);
     p.data.text = filed;
@@ -1332,7 +1333,7 @@ export function mountInbox(
     }
     // a world's token or login answers only its own world's asks (the item id is not a path id rule 3 can judge).
     const own = credentialWorld();
-    if (own && milestoneWorld(db, item.milestoneId) !== own) return err(c, 404, "not_found", `waiting item ${id} not found in this world`);
+    if (own && milestoneWorld(db, item.milestoneId) !== own) return err(c, 404, "not_found", `waiting item ${id} not found in this workspace`);
     // a card still showing an ask he already answered (a reworded line or an older view has another id)
     // gets that stored answer back, marked, and nothing is written twice; the card says when he answered it.
     if (!unresolved && item.state === "open" && !p.data.grantWrite) {
@@ -1431,7 +1432,7 @@ export function mountInbox(
     const r = getResponse(id);
     if (!r) return err(c, 404, "not_found", `response ${id} not found (brought back already?)`);
     const own = credentialWorld(); // as for /respond
-    if (own && (!r.milestoneId || milestoneWorld(db, r.milestoneId) !== own)) return err(c, 404, "not_found", `response ${id} not found in this world`);
+    if (own && (!r.milestoneId || milestoneWorld(db, r.milestoneId) !== own)) return err(c, 404, "not_found", `response ${id} not found in this workspace`);
     if (!jobs.cancel(id)) return err(c, 409, "landed", "it is being written or is in the project already");
     o.onAnswerUndone?.(id);
     return c.json({ undone: true, itemId: r.itemId });
@@ -1457,7 +1458,7 @@ export function mountInbox(
     const item = await findItem(id, { milestoneId: p.data.milestoneId });
     if (!item) return err(c, 404, "not_found", `waiting item ${id} not found (answered already, or the spine changed)`);
     const own = credentialWorld(); // as for /respond
-    if (own && milestoneWorld(db, item.milestoneId) !== own) return err(c, 404, "not_found", `waiting item ${id} not found in this world`);
+    if (own && milestoneWorld(db, item.milestoneId) !== own) return err(c, 404, "not_found", `waiting item ${id} not found in this workspace`);
     if (item.state !== "open") return err(c, 409, "conflict", "this ask is not open any more");
     if (item.source !== "ask" || !item.path) {
       // a card with no ask line (a red node, a free-text Waiting on): the console keeps the date and the inbox
@@ -1532,7 +1533,7 @@ export function mountInbox(
     const item = await findItem(id, { milestoneId: p.milestoneId });
     if (!item) return err(c, 404, "not_found", `waiting item ${id} not found (answered already, or the spine changed)`);
     const own = credentialWorld(); // as for /respond
-    if (own && milestoneWorld(db, item.milestoneId) !== own) return err(c, 404, "not_found", `waiting item ${id} not found in this world`);
+    if (own && milestoneWorld(db, item.milestoneId) !== own) return err(c, 404, "not_found", `waiting item ${id} not found in this workspace`);
     const r = await storeKey(item, p.value, p.wake);
     // E996-S29: asks that name the same key (`secret: <app> <NAME>`) are one card and one box: the save answers them all.
     if (r.ok) {
@@ -1682,7 +1683,7 @@ export function mountInbox(
       return err(c, 400, "invalid_json", "request body must be valid JSON");
     }
     const p = changeIn.safeParse(raw);
-    if (!p.success) return c.json({ error: { code: "validation_error", message: "invalid request body", details: p.error.issues } }, 400);
+    if (!p.success) return c.json({ error: { code: "validation_error", message: bodyRefusal(p.error.issues), details: p.error.issues } }, 400);
     const filed = withFiles(p.data);
     if (typeof filed !== "string") return err(c, filed.status, filed.code, filed.message);
     p.data.text = filed;
@@ -1789,7 +1790,7 @@ export function mountInbox(
       return err(c, 400, "invalid_json", "request body must be valid JSON");
     }
     const p = messageIn.safeParse(raw);
-    if (!p.success) return c.json({ error: { code: "validation_error", message: "invalid request body", details: p.error.issues } }, 400);
+    if (!p.success) return c.json({ error: { code: "validation_error", message: bodyRefusal(p.error.issues), details: p.error.issues } }, 400);
     const m = store.getMilestone(p.data.milestoneId);
     if (!m) return err(c, 404, "not_found", `milestone ${p.data.milestoneId} not found`);
     const a = store.getAssignment(p.data.assignmentId);
@@ -1817,7 +1818,7 @@ export function mountInbox(
       return err(c, 400, "invalid_json", "request body must be valid JSON");
     }
     const p = requestAsksIn.safeParse(raw);
-    if (!p.success) return c.json({ error: { code: "validation_error", message: "invalid request body", details: p.error.issues } }, 400);
+    if (!p.success) return c.json({ error: { code: "validation_error", message: bodyRefusal(p.error.issues), details: p.error.issues } }, 400);
     const m = store.getMilestone(p.data.milestoneId);
     if (!m) return err(c, 404, "not_found", `milestone ${p.data.milestoneId} not found`);
     const items = (await waitingOnJordi(o.deps, { milestoneId: m.id })).filter((i) => i.source === "heuristic" && !i.gate && i.spine?.path === p.data.path);

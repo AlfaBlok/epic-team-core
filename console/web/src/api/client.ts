@@ -208,14 +208,15 @@ export interface ApiClient {
   /** Creates a milestone with an empty path; an agent in the repo writes the file and sets the path. */
   bootstrapMilestone(input: BootstrapInput): Promise<BootstrapResult>;
 
-  listPersonas(): Promise<Persona[]>;
+  /** `of`: the milestone the list is read for. An objective's chapters seen from the owner's own other workspace read the workspace that milestone is in (the gate's actsAsHomeWorld); the list itself is not filtered. */
+  listPersonas(q?: { of?: string }): Promise<Persona[]>;
   /** the generic templates the New persona dialog starts from. */
   listPersonaTemplates(): Promise<PersonaTemplate[]>;
   createPersona(input: PersonaInput): Promise<Persona>;
   updatePersona(id: string, patch: Partial<PersonaInput>): Promise<Persona>;
   deletePersona(id: string): Promise<void>;
 
-  listAssignments(): Promise<Assignment[]>;
+  listAssignments(q?: { of?: string }): Promise<Assignment[]>;
   createAssignment(input: AssignmentInput): Promise<Assignment>;
   updateAssignment(id: string, patch: Partial<AssignmentInput>): Promise<Assignment>;
   deleteAssignment(id: string): Promise<void>;
@@ -346,7 +347,7 @@ export interface ApiClient {
   /** a paid EpicTeam workspace's one first objective, Get set up, with its key results; 404 no_first_objective elsewhere. */
   getFirstObjective(tenantId: string): Promise<FirstObjective | CleanWorkspace>;
   /** New workspace the owner of `tenantId` makes a second workspace in their own name, waiting for its payment. */
-  /** `product: "leads"` makes an Epic Leads workspace, `"clinic"` an Epic Clinic one, on the same engine (none = EpicTeam) */
+  /** `product: "leads"` makes an Epic Leads workspace, `"clinic"` an EpicDesk Clinic one, on the same engine (none = EpicTeam) */
   newWorkspace?(tenantId: string, name: string, product?: "leads" | "clinic"): Promise<{ tenantId: string; name: string; made: boolean }>;
   /** the repo an EpicTeam workspace points at (one that already holds a workspace), and pointing it there. */
   getWorldRepo?(tenantId: string): Promise<WorldRepoState>;

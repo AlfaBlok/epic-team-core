@@ -21,7 +21,7 @@ fs.writeFileSync(
     receptionist: "Aoife",
     hours: { lunes: ["09:00-17:00"], martes: ["09:00-17:00"] },
     services: [{ name: "Check-up", price: "60 euro" }],
-    sales: { company: "Epic Clinic", what: "An AI receptionist.", price: "150 euro a month per clinic", trialDays: 14, setup: "One call.", followUp: "a short call with Sam" },
+    sales: { company: "EpicDesk Clinic", what: "An AI receptionist.", price: "150 euro a month per clinic", trialDays: 14, setup: "One call.", followUp: "a short call with Sam" },
     trial: { from: "https://leetestdental.example.ie/", read: "2026-11-29", days: 14 },
   }),
 );
@@ -91,7 +91,7 @@ describe("a trial clinic's own agent and its magic link", () => {
     expect(p).toContain("set up from the practice's own public website (https://leetestdental.example.ie/)");
     expect(p).toContain("If the caller is from Lee Test Dental itself");
     expect(p).toContain("You answer nothing on the spot about the deal");
-    expect(p).not.toContain("the Epic Clinic demo");
+    expect(p).not.toContain("the EpicDesk Clinic demo");
     // her first words say she was made for the practice and already knows it, and that she is an AI
     expect(clinicGreeting(c)).toBe("Hello, Aoife here, the AI receptionist made for Lee Test Dental. I already know your hours, your prices and your team. Ring me the way a patient would, or ask me anything. How can I help?");
   });

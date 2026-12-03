@@ -772,7 +772,7 @@ export function ProjectSwitcher({ statuses, cards, onNavigate }: { statuses: Sta
   if (projects.length < 2) return null;
   return (
     <div className="grid min-w-0 gap-1" data-testid="project-switcher">
-      <div className="px-2.5 pb-0.5 text-[11px] font-medium uppercase tracking-wider text-muted-foreground" title="Each project is one repo in this world">
+      <div className="px-2.5 pb-0.5 text-[11px] font-medium uppercase tracking-wider text-muted-foreground" title="Each project is one repo in this workspace">
         Projects
       </div>
       <ul className="grid min-w-0 gap-0.5" aria-label="Your projects">

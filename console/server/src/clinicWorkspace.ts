@@ -9,7 +9,7 @@ import type { ChapterTab } from "./clinicChapters.js";
  * The owner's words, 2 Dec 2026 ("let's make this demo live in the customer environment to begin
  * with"): a clinic's receptionist lives inside its own EpicTeam workspace.
  *
- *   Epic Clinic workspace (cloud.epicteam.app, made by the same sign-up and checkout as any customer's)
+ *   EpicDesk Clinic workspace (cloud.epicteam.app, made by the same sign-up and checkout as any customer's)
  *        │  GET /api/tenants/<ws>/clinic            which clinic file names this workspace (docs/clinics/<slug>.json
  *        │                                           `workspace`), its receptionist, its chapters and the call link
  *        └─ GET /api/tenants/<ws>/clinic/chapters   that clinic's chapters page (Inbox, Agent, Customers, Calls, Training,
@@ -29,7 +29,7 @@ export interface WorkspaceClinicView {
   receptionist: string;
   lang: "es" | "ca" | "en";
   madeUp: boolean;
-  /** Epic Clinic's own chapters (docs/totems/epic-clinic.json, kind data): the tabs the workspace draws. */
+  /** EpicDesk Clinic's own chapters (docs/totems/epic-desk-clinic.json, kind data): the tabs the workspace draws. */
   tabs: { id: string; label: string; holds?: string }[];
   /** the receptionist's call page for this clinic (the two-sided demo's private link when it has one). */
   callLink?: string;
@@ -44,7 +44,7 @@ export interface WorkspaceClinicView {
 export interface ClinicWorkspaceDeps {
   /** every clinic file (clinicsIn of the home repo's docs/clinics). */
   clinics: () => Map<string, Clinic>;
-  /** Epic Clinic's chapters (clinicChapters.ts clinicTabs of the home repo). */
+  /** EpicDesk Clinic's chapters (clinicChapters.ts clinicTabs of the home repo). */
   tabs: () => ChapterTab[];
   /** the chapters page here, when the clinic records are kept here (no clinic server set). */
   chaptersHere: (slug: string) => string;
