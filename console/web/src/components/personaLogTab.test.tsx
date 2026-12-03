@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api } from "@/api";
-import { PersonaLogTab } from "./personaLogTab";
+import { logTabWheel, PersonaLogTab, StepLabelQueue } from "./personaLogTab";
 
 // the owner, 24 Nov 05:11Z: "I want to see a list of all the things that happened that I didn't necessarily
 // articulate ... we should be able to label, was this ... a correct one or an incorrect one?"
@@ -12,7 +12,7 @@ const step = (id: string, asked: boolean, label?: "correct" | "incorrect") => ({
 });
 
 describe("a wheel's Log tab", () => {
-  afterEach(() => vi.restoreAllMocks());
+  afterEach(() => (cleanup(), vi.restoreAllMocks()));
 
   it("opens on the count of correct steps nobody asked for, lists the chosen ones, and labels one in one tap", async () => {
     vi.spyOn(api, "getPersonaLog").mockResolvedValue({ wheel: "alignment", days: 7, file: "docs/persona-log", steps: [step("a", false, "correct"), step("b", false), step("c", true)], counts: { steps: 3, unasked: 2, correct: 1, incorrect: 0, unlabelled: 1 } });
@@ -25,5 +25,29 @@ describe("a wheel's Log tab", () => {
     expect(screen.getAllByTestId("persona-step")[1]!.getAttribute("data-label")).toBe("incorrect");
     fireEvent.click(screen.getByRole("tab", { name: /Every step/ }));
     expect(screen.getAllByTestId("persona-step")).toHaveLength(3);
+  });
+
+  // an ask that points at the Log tab: the card labels the steps in place, one at a time.
+  it("finds the objective from an ask's Log tab link", () => {
+    expect(logTabWheel(undefined, "1 open https://cloud.epicteam.app/sets/epicteam-multitenant?tab=log signed in")).toBe("epicteam-multitenant");
+    expect(logTabWheel("https://cloud.epicteam.app/sets/x?tab=plan")).toBeUndefined();
+  });
+
+  it("on his inbox card: one step the team chose at a time, the same two buttons, then the next", async () => {
+    vi.spyOn(api, "getPersonaLog").mockResolvedValue({ wheel: "w", days: 7, file: "docs/persona-log", steps: [step("a", false, "correct"), step("b", true), step("c", false), step("d", false)], counts: { steps: 4, unasked: 3, correct: 1, incorrect: 0, unlabelled: 2 } });
+    const label = vi.spyOn(api, "labelStep").mockResolvedValue({ id: "x", label: "correct" });
+    render(<StepLabelQueue wheel="w" />);
+    expect((await screen.findByTestId("step-label-count")).textContent).toBe("1 of 10 labelled");
+    expect(screen.getByTestId("step-label-next").textContent).toContain("did c");
+    fireEvent.click(screen.getByTestId("label-correct"));
+    await waitFor(() => expect(label).toHaveBeenCalledWith(step("c", false).id, "correct"));
+    expect(screen.getByTestId("step-label-count").textContent).toBe("2 of 10 labelled");
+    expect(screen.getByTestId("step-label-next").textContent).toContain("did d");
+    fireEvent.click(screen.getByTestId("label-incorrect"));
+    await waitFor(() => expect(label).toHaveBeenCalledWith(step("d", false).id, "incorrect"));
+    expect(screen.getByTestId("step-label-queue").textContent).toContain("No step waits for your tap");
+    fireEvent.click(screen.getByTestId("step-label-undo"));
+    await waitFor(() => expect(label).toHaveBeenLastCalledWith(step("d", false).id, "clear"));
+    expect(screen.getByTestId("step-label-next").textContent).toContain("did d");
   });
 });

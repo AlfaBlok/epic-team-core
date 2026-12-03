@@ -10,7 +10,7 @@ import { outcomeKind } from "../src/inbox/routes.js";
 import { parseAskLog, repeatOf } from "../src/inbox/askRepeat.js";
 import { fold, parseEvents } from "../src/asks/askLog.js";
 import { DUPLICATE_ANSWER, duplicateWords, isDuplicate, sameOpenProblem, sameQuestion, traceDuplicate, traceLine, withTrace } from "../src/inbox/duplicate.js";
-import { oneQuestionOneCard, type ReviewRow } from "../src/review/rows.js";
+import { heldAsRepeat, oneQuestionOneCard, oneRunOneCard, runOf, type ReviewRow } from "../src/review/rows.js";
 import { makeRepo, spineText, web } from "./reviewFixture.js";
 
 /**
@@ -168,5 +168,43 @@ describe("one question, one card: merged before he sees it", () => {
     expect(c.verdict.kind).toBe("card");
     // another repo's card is its own owner's question
     expect(d.verdict.kind).toBe("card");
+  });
+});
+
+describe("one run, one card", () => {
+  it("reads the run named first in an Owner cell", () => {
+    expect(runOf("run_0123abcd-4567-89ab-cdef-0123456789ab (with E907-S36, same fix) — claimed 2026-12-03T11:30Z")).toBe("run_0123abcd");
+    expect(runOf("run_89abcdef (host1)")).toBe("run_89abcdef");
+    expect(runOf("unassigned")).toBeUndefined();
+    expect(runOf(undefined)).toBeUndefined();
+  });
+
+  it("two rows one run sent to review together are one card", () => {
+    const row = (ref: string, verifiedAt: string, title: string, run?: string) =>
+      ({ id: ref, ref, title, repo: "acme", path: "docs/spines/x.md", status: "review", links: [], closes: {}, verifiedAt, ...(run ? { run } : {}), verdict: { kind: "card" }, face: { title, decision: "Does it now sit where you expect? We recommend yes." } }) as unknown as ReviewRow;
+    const s36 = row("E907-S36", "2026-12-03", "We moved the project pages under the main goal.", "run_0123abcd");
+    const s13 = row("E907-S13", "2026-12-03", "We hung the share page inside the main goal.", "run_0123abcd");
+    const other = row("E907-S42", "2026-12-03", "The one map, in pictures.", "run_fedcba98");
+    const none = row("E907-S40", "2026-12-03", "A helper was built.");
+    const none2 = row("E907-S50", "2026-12-03", "A helper proposes notes.");
+    oneRunOneCard([s13, s36, other, none, none2]);
+    expect(s13.verdict.kind).toBe("card");
+    expect(s36.verdict).toMatchObject({ kind: "needs-rewriting", reason: "card needs rewriting" });
+    expect(s36.verdict.problems?.[0]).toMatch(/^it asks the same as E907-S13's card, sent to review by the same run run_0123abcd: one run, one card/);
+    // held as a repeat: a press on it from a screen still showing it lands, never refused
+    expect(heldAsRepeat(s36.verdict)).toBe(true);
+    expect(other.verdict.kind).toBe("card");
+    expect(none.verdict.kind).toBe("card");
+    expect(none2.verdict.kind).toBe("card");
+  });
+
+  it("the fresher card stays when one run's cards were verified on different days", () => {
+    const row = (ref: string, verifiedAt: string) =>
+      ({ id: ref, ref, title: ref, repo: "acme", path: "docs/spines/x.md", status: "review", links: [], closes: {}, verifiedAt, run: "run_76543210", verdict: { kind: "card" } }) as unknown as ReviewRow;
+    const older = row("E907-S95", "2026-12-02");
+    const newer = row("E907-S101", "2026-12-03");
+    oneRunOneCard([older, newer]);
+    expect(newer.verdict.kind).toBe("card");
+    expect(older.verdict.kind).toBe("needs-rewriting");
   });
 });

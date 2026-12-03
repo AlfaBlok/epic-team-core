@@ -22,26 +22,13 @@ export function PersonaLogTab({ wheel }: { wheel: string }) {
   const { data, error, loading } = useQuery(() => api.getPersonaLog(wheel), [wheel]);
   const [all, setAll] = useState(false);
   const [shown, setShown] = useState(PAGE);
-  const [mine, setMine] = useState<Record<string, StepLabel | "clear">>({});
-  const [failed, setFailed] = useState<string | undefined>();
-  const steps = useMemo(() => (data?.steps ?? []).map((s) => (mine[s.id] ? { ...s, label: mine[s.id] === "clear" ? undefined : (mine[s.id] as StepLabel) } : s)), [data, mine]);
+  const { steps, tap, failed } = useStepLabels(data?.steps);
   if (error) return <ErrorBox error={error} />;
   if (loading || !data) return <Loading />;
   const chose = steps.filter((s) => !s.asked);
   const correct = chose.filter((s) => s.label === "correct").length;
   const wrong = chose.filter((s) => s.label === "incorrect").length;
   const list = (all ? steps : chose).slice(0, shown);
-  const tap = async (s: PersonaStep, label: StepLabel) => {
-    const next = s.label === label ? "clear" : label;
-    setMine((m) => ({ ...m, [s.id]: next }));
-    setFailed(undefined);
-    try {
-      await api.labelStep(s.id, next);
-    } catch (e) {
-      setMine((m) => ({ ...m, [s.id]: s.label ?? "clear" }));
-      setFailed(e instanceof Error ? e.message : String(e));
-    }
-  };
   return (
     <section className="grid min-w-0 gap-4" data-testid="persona-log-tab" data-wheel={wheel} data-steps={steps.length}>
       <div className="grid gap-1 rounded-xl border bg-card p-4" data-testid="persona-log-answer">
@@ -82,22 +69,7 @@ export function PersonaLogTab({ wheel }: { wheel: string }) {
                   {s.kr && <>Toward: {s.kr}</>}
                 </p>
               )}
-              {!s.asked && (
-                <div className="mt-1 flex gap-2">
-                  {(["correct", "incorrect"] as const).map((l) => (
-                    <button
-                      key={l}
-                      type="button"
-                      aria-pressed={s.label === l}
-                      data-testid={`label-${l}`}
-                      className={cn("min-h-11 rounded-md border px-4 text-sm", s.label === l && (l === "correct" ? "border-emerald-700 bg-emerald-700 text-white" : "border-foreground bg-foreground text-background"))}
-                      onClick={() => void tap(s, l)}
-                    >
-                      {l === "correct" ? "Correct" : "Not correct"}
-                    </button>
-                  ))}
-                </div>
-              )}
+              {!s.asked && <StepLabelButtons step={s} onTap={(l) => void tap(s, l)} />}
             </li>
           ))}
         </ol>
@@ -108,5 +80,100 @@ export function PersonaLogTab({ wheel }: { wheel: string }) {
         </button>
       )}
     </section>
+  );
+}
+
+/** his labels on a list of steps: one tap sets it, the same tap again clears it; shown at once, undone if the save fails. */
+export function useStepLabels(from: PersonaStep[] | undefined) {
+  const [mine, setMine] = useState<Record<string, StepLabel | "clear">>({});
+  const [failed, setFailed] = useState<string | undefined>();
+  const steps = useMemo(() => (from ?? []).map((s) => (mine[s.id] ? { ...s, label: mine[s.id] === "clear" ? undefined : (mine[s.id] as StepLabel) } : s)), [from, mine]);
+  const tap = async (s: PersonaStep, label: StepLabel) => {
+    const next = s.label === label ? "clear" : label;
+    setMine((m) => ({ ...m, [s.id]: next }));
+    setFailed(undefined);
+    try {
+      await api.labelStep(s.id, next);
+    } catch (e) {
+      setMine((m) => ({ ...m, [s.id]: s.label ?? "clear" }));
+      setFailed(e instanceof Error ? e.message : String(e));
+    }
+  };
+  return { steps, tap, failed };
+}
+
+/** the two buttons on a step the team chose: the Log tab's and his inbox card's are this one piece. */
+export function StepLabelButtons({ step, onTap }: { step: PersonaStep; onTap: (l: StepLabel) => void }) {
+  return (
+    <div className="mt-1 flex gap-2">
+      {(["correct", "incorrect"] as const).map((l) => (
+        <button
+          key={l}
+          type="button"
+          aria-pressed={step.label === l}
+          data-testid={`label-${l}`}
+          className={cn("min-h-11 rounded-md border px-4 text-sm", step.label === l && (l === "correct" ? "border-emerald-700 bg-emerald-700 text-white" : "border-foreground bg-foreground text-background"))}
+          onClick={() => onTap(l)}
+        >
+          {l === "correct" ? "Correct" : "Not correct"}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** an ask card's link to an objective's Log tab (`/sets/<id>?tab=log`): the wheel whose steps the card can label in place. */
+export function logTabWheel(...texts: (string | null | undefined)[]): string | undefined {
+  for (const t of texts) {
+    const m = t && /\/sets\/([\w:-]+)\?(?:[^\s#]*&)?tab=log\b/.exec(t);
+    if (m) return decodeURIComponent(m[1]!);
+  }
+  return undefined;
+}
+
+/**
+ * Label right on his inbox card, where he already looks. One step the team chose at a time, the Log tab's own
+ * two buttons, then the next; the count of his labels against the ten the ask names. The Log tab keeps every step.
+ */
+export function StepLabelQueue({ wheel, target = 10 }: { wheel: string; target?: number }) {
+  const { data, error, loading } = useQuery(() => api.getPersonaLog(wheel), [wheel]);
+  const { steps, tap, failed } = useStepLabels(data?.steps);
+  const [done, setDone] = useState<string[]>([]);
+  if (error) return <ErrorBox error={error} />;
+  if (loading || !data) return <Loading />;
+  const chose = steps.filter((s) => !s.asked);
+  const labelled = chose.filter((s) => s.label).length;
+  const next = chose.find((s) => !s.label && !done.includes(s.id));
+  const last = done.length ? chose.find((s) => s.id === done[done.length - 1]) : undefined;
+  return (
+    <div className="mt-3 grid min-w-0 gap-2 rounded-lg border p-3" data-testid="step-label-queue" data-wheel={wheel} data-labelled={labelled}>
+      <p className="text-sm font-medium tabular-nums" data-testid="step-label-count">
+        {labelled} of {target} labelled
+      </p>
+      {failed && <p className="text-sm text-destructive">Not saved: {failed}</p>}
+      {next ? (
+        <div className="grid min-w-0 gap-1" data-testid="step-label-next" data-step={next.id}>
+          <p className="text-xs text-muted-foreground">
+            {when(next.at)} · <span className="font-medium text-foreground">{next.persona}</span> chose this
+          </p>
+          <p className="min-w-0 break-words text-sm">{next.did}</p>
+          {next.kr && <p className="min-w-0 break-words text-xs text-muted-foreground">Toward: {next.kr}</p>}
+          <StepLabelButtons
+            step={next}
+            onTap={(l) => {
+              setDone((d) => [...d, next.id]);
+              void tap(next, l);
+            }}
+          />
+        </div>
+      ) : (
+        <p className="text-sm text-muted-foreground">No step waits for your tap.</p>
+      )}
+      {last && (
+        <button type="button" className="w-fit text-xs text-muted-foreground underline" data-testid="step-label-undo" onClick={() => (setDone((d) => d.slice(0, -1)), last.label && void tap(last, last.label))}>
+          Undo the last one
+        </button>
+      )}
+    </div>
   );
 }

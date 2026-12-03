@@ -51,6 +51,7 @@ import { askLead, askLeadUrl, cardBody, cardHeading, KIND_WORD, projectLabel, sp
 import { faceLabel, faceLinks, IMAGE_URL, isChoice } from "@/lib/faceLink";
 import { deployerName, keyVaultName, sites } from "@/lib/identity";
 import { FoldChevron } from "@/components/foldChevron";
+import { logTabWheel, StepLabelQueue } from "@/components/personaLogTab";
 
 /** the Mac list (tailnet, scripts/laptop_ticket.py --list): every needs-Mac-agent ticket with its one command. */
 /** the Mac list (a page on the worker server), from the sites the page carries */
@@ -1319,6 +1320,7 @@ function WaitingCardBody({
   const project = projectLabel(item.milestoneTitle);
   const asker = item.asker?.personaName ?? (item.owner.kind !== "none" ? item.owner.label : undefined);
   const go = goLink(item);
+  const labelWheel = item.ask === "do" ? logTabWheel(go?.href, item.steps, item.stepsLink?.url, item.question) : undefined;
   const doCard = item.ask === "do" && !canDecide;
   const pickOf = pick ?? (options.includes(item.recommendation ?? "") ? item.recommendation! : options[0]);
   // a yes or no question (no options, ends with "?"): Yes or No, the note with it
@@ -1595,6 +1597,8 @@ function WaitingCardBody({
               </a>
             )}
             {/* a step in his own signed-in browser: the prompt he pastes into Claude in Chrome, under the place it opens */}
+            {/* an ask that points at an objective's Log tab labels its steps right here, on his phone */}
+            {item.state === "open" && labelWheel && <StepLabelQueue wheel={labelWheel} />}
             {item.browserPrompt && item.state === "open" && <BrowserPrompt prompt={item.browserPrompt} />}
           </>
         )}

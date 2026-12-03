@@ -107,6 +107,8 @@ export interface ReviewRow {
   commit?: string;
   /** The row's Last Verified cell when it is a date (YYYY-MM-DD). */
   verifiedAt?: string;
+  /** the run named first in the row's Owner cell (`run_…`), for one run, one card. */
+  run?: string;
   /** ` — snoozed until: <until>` on the status cell: the card is hidden until then. */
   snoozedUntil?: string;
   /**
@@ -799,6 +801,7 @@ export function computeReviewRows(store: Pick<Store, "listMilestones">, reposRoo
             links: card?.evidenceUrl ? [{ url: card.evidenceUrl, title: evidenceLabelOf(card) }] : evidenceLinks(evidence, { ...(g.github ? { github: g.github } : {}), fileRel: rel, repoDir: g.dir }),
             ...(commit ? { commit: commit.toLowerCase() } : {}),
             ...(verified ? { verifiedAt: verified } : {}),
+            ...(runOf(r.col.owner >= 0 ? r.cells[r.col.owner] : undefined) ? { run: runOf(r.cells[r.col.owner]) } : {}),
             ...(until ? { snoozedUntil: until } : {}),
             ...(backlog ? { backlogSince: backlog } : {}),
             ...(unreviewed ? { doneUnreviewed: true } : {}),
@@ -846,6 +849,7 @@ export function computeReviewRows(store: Pick<Store, "listMilestones">, reposRoo
   for (const r of rows) ids.set(r.id, (ids.get(r.id) ?? 0) + 1);
   for (const r of rows) if ((ids.get(r.id) ?? 0) > 1) r.id = reviewLegacyId(r.repo, r.path, r.ref);
   onePageOneCard(rows, branchOf);
+  oneRunOneCard(rows);
   oneSubjectOneCard(rows);
   oneQuestionOneCard(rows);
   return { rows, goals, closedGoals };
@@ -880,6 +884,30 @@ export function onePageOneCard(rows: ReviewRow[], branchOf: Map<ReviewRow, strin
         ],
       };
     }
+  }
+}
+
+/** the run named first in an Owner cell (`run_0123abcd-… — claimed …`, `run_0123abcd (with another row)`), or undefined. */
+export function runOf(cell: string | undefined): string | undefined {
+  return /\b(run_[0-9a-f]{8})/i.exec(stripInline(cell ?? ""))?.[1]?.toLowerCase();
+}
+
+/**
+ * One run, one card (the owner's Duplicate or already answered taps: "no repeated taps in the last seven days"): one
+ * worker run sent two rows to review in one commit (its Owner cell even said "with <the other row>, same fix"), two cards
+ * asking "does it now sit where you expect?"; the meaning judges called them different and he tapped the second as a
+ * duplicate. Rows one run sends to review together are one deliverable: only one stays a card (the freshest Last
+ * Verified, then row order), the others go back to that run as "card needs rewriting", to fold into it.
+ */
+export const sameRunProblem = (ref: string, run: string): string =>
+  `it asks the same as ${ref}, sent to review by the same run ${run}: one run, one card. Fold what it delivered and his words into ${ref} and close this row \`done (folded into ${ref.replace(/'s card$/, "")})\``;
+export function oneRunOneCard(rows: ReviewRow[]): void {
+  const groups = new Map<string, ReviewRow[]>();
+  for (const x of rows) if (x.run && x.verdict.kind === "card" && !x.test) groups.set(x.run, [...(groups.get(x.run) ?? []), x]);
+  for (const [run, same] of groups) {
+    if (same.length < 2) continue;
+    const keep = same.reduce((a, b) => ((b.verifiedAt ?? "") > (a.verifiedAt ?? "") ? b : a));
+    for (const x of same) if (x !== keep) x.verdict = { kind: "needs-rewriting", reason: "card needs rewriting", problems: [sameRunProblem(`${keep.ref}'s card`, run)] };
   }
 }
 
