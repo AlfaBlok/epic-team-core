@@ -3,7 +3,7 @@ import type { Company, CompanyBuild, CompanyInput, CompanySaved, CompanyOps, Com
 import type { BuildingList } from "./building-types";
 import type { ObjectiveGroup, PersonaGapsBody, ProductView, ProductsBody, PursuitKitBody, PursuitsBody, ScorecardsBody, WhereWeAre, WheelPlan, ObjectiveBlueprint, EngineShare } from "./pursuit-types";
 import type { OneOffsBody } from "./oneoff-types";
-import type { CampaignTrackers, CampaignWheel, CampaignWheelPlan, Consumption, PersonaLog, StepLabel, TotemMaps, TotemView, WheelLearnings, WheelTrackers } from "./totem-types";
+import type { CampaignTrackers, CampaignWheel, CampaignWheelPlan, Consumption, PersonaLog, StepLabel, TacticsView, TotemMaps, TotemView, WheelLearnings, WheelTrackers } from "./totem-types";
 import type { OutcomeFilter, OutcomesBody } from "./outcome-types";
 import type { AdvisorVerdictBody, TeamCard, TeamCardAnswer, TeamCardKind, TeamCardsBody } from "./teamcard-types";
 import type { AskLogSummary, HomeTabBody, PagesBody, PageView, PinnedStatus, VoiceNotesBody, XStatsBody } from "./pages-types";
@@ -347,7 +347,7 @@ export interface ApiClient {
   /** a paid EpicTeam workspace's one first objective, Get set up, with its key results; 404 no_first_objective elsewhere. */
   getFirstObjective(tenantId: string): Promise<FirstObjective | CleanWorkspace>;
   /** New workspace the owner of `tenantId` makes a second workspace in their own name, waiting for its payment. */
-  /** `product: "leads"` makes an Epic Leads workspace, `"clinic"` an EpicDesk Clinic one, on the same engine (none = EpicTeam) */
+  /** `product: "leads"` makes an EpicLeads workspace, `"clinic"` an EpicDesk Clinic one, on the same engine (none = EpicTeam) */
   newWorkspace?(tenantId: string, name: string, product?: "leads" | "clinic"): Promise<{ tenantId: string; name: string; made: boolean }>;
   /** the repo an EpicTeam workspace points at (one that already holds a workspace), and pointing it there. */
   getWorldRepo?(tenantId: string): Promise<WorldRepoState>;
@@ -611,6 +611,8 @@ export interface ApiClient {
   /** root L-77: every product's map (its hardwired totems) and one totem's content for its tab. */
   getTotems(): Promise<TotemMaps>;
   getTotem(product: string, id: string): Promise<TotemView>;
+  /** the product's Tactics chapter (the tactics that fit it, each possible now or not). */
+  getTactics?(product: string): Promise<TacticsView>;
   /** a wheel's tracker tables (shortlists) with their rows. */
   getTrackers(wheel: string): Promise<WheelTrackers>;
   /** a wheel's persona log (an objective id, or `milestone:<id>` for a campaign): every step, what and why. */

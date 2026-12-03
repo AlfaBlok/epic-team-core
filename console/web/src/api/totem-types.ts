@@ -18,6 +18,26 @@ export interface ProductMap {
   objectives: string[];
   totems: Totem[];
   grows: { name: string; from: string; lives: string }[];
+  /** its chapters, one tab each, in screen order (docs/totems/<product>.json `wheel.tabs`). */
+  tabs?: { id: string; label: string; kind?: string }[];
+}
+/** one product's Tactics chapter, read from docs/engine/tactics.json and judged live (GET /api/tactics). */
+export interface TacticsView {
+  product: string;
+  chapter?: string;
+  readAt: string;
+  reachable: boolean;
+  tactics: {
+    id: string;
+    name: string;
+    behaviour: string;
+    products: string[];
+    acts: string[];
+    now: "yes" | "partly" | "no";
+    reason: string;
+    needs: { kind: string; what: string; ok: boolean | null; why: string }[];
+    knowHow: { line: string; source: string }[];
+  }[];
 }
 export interface TotemMaps {
   statement: string;

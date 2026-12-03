@@ -555,6 +555,7 @@ export function createRealClient(): ApiClient {
     getObjectiveBlueprint: (id) => call("GET", `/pursuits/${encodeURIComponent(id)}/blueprint`),
     getEngineShare: () => call("GET", "/engine/share"),
     getTotems: () => call("GET", "/totems"),
+    getTactics: (product) => call("GET", `/tactics?product=${encodeURIComponent(product)}`),
     getTotem: (product, id) => call("GET", `/totems/${encodeURIComponent(product)}/${encodeURIComponent(id)}`),
     getTrackers: (wheel) => call("GET", `/trackers/${encodeURIComponent(wheel)}`),
     getLearnings: (wheel) => call("GET", `/learnings/${encodeURIComponent(wheel)}`),

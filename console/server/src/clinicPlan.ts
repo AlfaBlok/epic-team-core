@@ -145,7 +145,12 @@ const T = (en: boolean, p = CLINIC_PLAN) =>
       };
 
 /** the page a clinic opens after its set-up call: the plan, one button to Stripe, and whether its receptionist is on. */
-export function activationPage(c: { slug: string; clinic: string; receptionist?: string; madeUp?: boolean; lang?: string }, plan: ClinicPlan | undefined, o: { back?: string } = {}): string {
+/**
+ * `pay`: the origin whose console takes payments (the public site). The Start button is a link to
+ * `<pay>/api/public/clinic/<slug>/start` (stripeClinic.ts: the one checkout, then Stripe), so the page works the same on
+ * the clinic address, which never takes payments, as on the public site; unset = its own address.
+ */
+export function activationPage(c: { slug: string; clinic: string; receptionist?: string; madeUp?: boolean; lang?: string }, plan: ClinicPlan | undefined, o: { back?: string; pay?: string } = {}): string {
   const on = planOn(plan);
   const en = c.lang === "en";
   const t = T(en);
@@ -160,7 +165,9 @@ export function activationPage(c: { slug: string; clinic: string; receptionist?:
       ? `<p id="wait" class="small">${esc(t.wait)}</p>`
       : o.back === "cancelled"
         ? `<p class="small">${esc(t.cancelled)}</p>`
-        : "";
+        : o.back === "unavailable"
+          ? `<p class="small">${esc(t.unavailable)}</p>`
+          : "";
   return `<!doctype html>
 <html lang="${t.lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex"><title>${esc(t.title)} · ${esc(c.clinic)}</title>
@@ -211,17 +218,10 @@ ${
   on
     ? ""
     : `<script type="module">
-const base = "/api/public/clinic/" + ${JSON.stringify(c.slug)};
+const start = ${JSON.stringify(`${(o.pay ?? "").replace(/\/+$/, "")}/api/public/clinic/${encodeURIComponent(c.slug)}/start`)};
 const btn = document.getElementById("pay"), status = document.getElementById("status");
-btn.onclick = async () => {
-  btn.disabled = true; status.textContent = ${JSON.stringify(t.opening)};
-  try {
-    const r = await fetch(base + "/checkout", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
-    const j = await r.json().catch(() => ({}));
-    if (!r.ok || !j.url) throw new Error((j.error && j.error.message) || ${JSON.stringify(t.unavailable)});
-    location.href = j.url;
-  } catch (e) { status.textContent = e.message; btn.disabled = false; }
-};
+btn.onclick = () => { btn.disabled = true; status.textContent = ${JSON.stringify(t.opening)}; location.href = start; };
+addEventListener("pageshow", (e) => { if (e.persisted) { btn.disabled = false; status.textContent = ${JSON.stringify(t.status)}; } });
 if (document.getElementById("wait")) { let n = 0; try { n = Number(sessionStorage.getItem("clinicWait") || 0); sessionStorage.setItem("clinicWait", String(n + 1)); } catch {} if (n < 15) setTimeout(() => location.reload(), 4000); }
 </script>`
 }</body></html>`;

@@ -28,7 +28,8 @@ import { EpicDeckView } from "@/pages/EpicDeck";
 import { deckCodeOf } from "@/lib/deck";
 import { cap, useRoutes, useSkin, useWords } from "@/lib/skin";
 import { MadeOfLink, madeOfHref } from "@/pages/MadeOf";
-import { WHEEL_TABS } from "@/lib/wheelTabs";
+import { CHAPTER_RULES, WHEEL_TABS } from "@/lib/wheelTabs";
+import { TacticsChapterTab } from "@/components/TacticsChapter";
 import { ClinicReceptionistTab, useWorkspaceClinic } from "@/components/clinicReceptionist";
 import { DATA_TABS, FIRST_TAB, FIVE_LABELS, FIVE_TABS, FOLDED_PART, fiveTabFromParams, type FiveTab } from "@/lib/totems";
 import { CampaignContextTab, CampaignKeyResultsTab, CampaignPagesTab, ChapterHome } from "./social/WheelTabs";
@@ -631,7 +632,7 @@ function MilestoneScreen() {
  * ?tab=product link opens the tab that holds it and scrolls to its part. Settings sit behind the header's Settings button.
  */
 /** the chapters this page draws itself; any other chapter in the graph file shows through ChapterFromGraph. */
-const DRAWN = new Set(["table", "plan", "waiting", "personas", "pipeline", "work", "context", "pages", "product", "channels", "benefits", "trackers", "log", "learnings", "history", "chat"]);
+const DRAWN = new Set(["table", "plan", "waiting", "personas", "pipeline", "work", "context", "pages", "product", "channels", "benefits", "tactics", "trackers", "log", "learnings", "history", "chat"]);
 const ENDED = /^(done|superseded|paused|retired|closed|ended)$/i;
 
 /** a chapter with no screen of its own yet: what it holds, where it lives, who reads and writes it, from the graph file. */
@@ -795,6 +796,8 @@ function CampaignChapter({ m, tab, scope }: { m: Milestone; tab: FiveTab; scope:
         {/* every campaign's Channels chapter, born with it: each channel on or off, its account, status and measure. */}
         {tab === "channels" && <ChannelsChapterTab chapter={scope?.card.channelsChapter} />}
         {tab === "benefits" && <PillarsTab m={m} repo={scope?.card.repo} campaign={scope?.card.campaign?.code} />}
+        {/* the tactics that fit this product, from the one tactics file every product reads. */}
+        {tab === "tactics" && <TacticsChapterTab product={CHAPTER_RULES.products?.campaign ?? ""} />}
         {tab === "trackers" && <CampaignTrackersTab load={loadTrackers} />}
         {/* a chapter added to the product's graph file with no screen of its own yet: what it holds and where, from the same file. */}
         {!DRAWN.has(tab) && tab !== "settings" && <ChapterFromGraph id={tab} />}

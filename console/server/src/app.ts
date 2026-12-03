@@ -17,6 +17,7 @@ import { compress } from "hono/compress";
 export const INBOX_LISTS = ["/waiting-on-owner", "/waiting-on-owner/:id", "/review-items", "/personas", "/status", "/milestones/:id/status", "/owner-activity", "/laptop"];
 import { HTTPException } from "hono/http-exception";
 import type { ZodSchema, z } from "zod";
+import { createTactics } from "./tactics.js";
 import { DEFAULT_TENANT, defaultDbPath, ensureTenancy, openDb, type DB } from "./db.js";
 import { createStore, forTenant, UnknownReference, type Milestone, type Persona, type Run } from "./store.js";
 import * as s from "./schemas.js";
@@ -143,7 +144,7 @@ import { readyAndReviewRows, type AskContext, type MemoryLookup, type VoiceNoteL
 import { companyPathStaysOff, companyViewOn } from "./plug/companyView.js";
 import { ensurePeople, mountPeople, mountPersonGate } from "./people/routes.js";
 import { clinicsIn, createClinicDemo, mountClinicDemo, publicDemo, clinicPublicBase } from "./clinicDemo.js";
-import { makeWorkspaceClinic, mountClinicWorkspace, workspacePlanRows } from "./clinicWorkspace.js";
+import { clinicOfWorkspace, makeWorkspaceClinic, mountClinicWorkspace, workspacePlanRows } from "./clinicWorkspace.js";
 import { CALENDAR_API, CALENDAR_ASK_SCOPES, ENABLE_SCOPES, calendarLive, createClinicCalendar } from "./clinicCalendar.js";
 import { inviteSender, mountApptInvites } from "./clinicAppointmentInvite.js";
 import { mountWorkspaceAdmin } from "./workspaceAdmin.js";
@@ -2563,6 +2564,16 @@ export function createApp(
     // a team page runs in its own origin, never with the console's sign-in (scripts and links still work).
     if (a.sandbox) headers["content-security-policy"] = "sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox allow-forms";
     return c.body(typeof a.body === "string" ? a.body : new Uint8Array(a.body), 200, headers);
+  });
+  // the Tactics chapter: one source (docs/engine/tactics.json), each product's tactics with what each needs and whether
+  // it is possible now, read live from the home world's Team Browser (10 min cache).
+  const tactics = createTactics({ homeDir: totemHome, browser: () => { const url = browserArea?.own(DEFAULT_TENANT); return url ? { url, headers: browserArea?.headersOfWorld(DEFAULT_TENANT) ?? {} } : undefined; } });
+  api.get("/tactics", async (c) => {
+    if (!homesHome()) return c.json({ error: { code: "not_found" } }, 404);
+    const product = (c.req.query("product") ?? "").trim();
+    if (!product) return c.json({ error: { code: "bad_request", message: "?product=<name> is required" } }, 400);
+    const v = await tactics.view(product);
+    return v ? c.json(v) : c.json({ error: { code: "not_found", message: "no tactics file in the home repo" } }, 404);
   });
   api.get("/homes/:product/:tab", async (c) => {
     if (!homesHome()) return c.json({ error: { code: "not_found" } }, 404);
@@ -5206,7 +5217,7 @@ export function createApp(
     const repo = process.env.CONSOLE_CLINICS_DIR ? dir : (resolveRepo(read.reposRoot, homeRepo())?.path ?? dir);
     return clinicWrite(repo, path.relative(repo, path.join(dir, `${slug}.json`)), make, msg);
   };
-  // the CRM behind Epic Leads (crm/crm.ts): agents file packets, the center classifies; a trial page opened is a click.
+  // the CRM behind EpicLeads (crm/crm.ts): agents file packets, the center classifies; a trial page opened is a click.
   const crm = createCrm(db);
   mountCrm(api, crm);
   mountCrmClicks(app, crm);
@@ -5419,6 +5430,8 @@ export function createApp(
   oauthArea = mountOAuth(api, {
     db,
     auth,
+    // EpicDesk's app opens the person's EpicDesk workspace (the one its clinic file names) when they have several
+    prefer: (tenant, host) => deskSiteHosts().has(host) && !!clinicOfWorkspace(clinicsIn(clinicsDir)(), tenant),
     grants: {
       "clinic-calendar": { scopes: CALENDAR_ASK_SCOPES, finish: (c, g) => clinicCalendar.finish(c, g) },
       "clinic-calendar-enable": { scopes: ENABLE_SCOPES, finish: (c, g) => clinicCalendar.finishEnable(c, g) },

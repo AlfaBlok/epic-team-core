@@ -106,17 +106,17 @@ export interface SignupInput {
   host: string;
   /** `TEST` for a test sign-up (`?s=TEST` on start): stored and counted as TEST, never a note to the owner. */
   visitSource?: string;
-  /** the product line picked on this site before sign-up (`leads` = Epic Leads, from a `next` of /leads), else none */
+  /** the product line picked on this site before sign-up (`leads` = EpicLeads, from a `next` of /leads), else none */
   line?: SignupLine;
 }
 
 /**
  * One sign-up for every product line on the engine (the owner: "a customer coming in that gets an Epic Social account or an
- * Epic Lead account or an Epic Team account ... It's always the same. We're reusing all the same engine"). A visitor who starts at /leads on the EpicTeam site (next=/leads) signs up into an Epic Leads workspace; any other start is
+ * Epic Lead account or an Epic Team account ... It's always the same. We're reusing all the same engine"). A visitor who starts at /leads on the EpicTeam site (next=/leads) signs up into an EpicLeads workspace; any other start is
  * the site's own product as before.
  */
 export type SignupLine = "leads" | "clinic";
-/** a start at /clinic is the EpicDesk Clinic line, the same way /leads is Epic Leads. */
+/** a start at /clinic is the EpicDesk Clinic line, the same way /leads is EpicLeads. */
 export const lineOfNext = (next: string | undefined): SignupLine | undefined => {
   const m = next ? /^\/(leads|clinic)(?:[/?#]|$)/.exec(next) : null;
   return m ? (m[1] as SignupLine) : undefined;
@@ -125,6 +125,8 @@ export const lineOfNext = (next: string | undefined): SignupLine | undefined => 
 export interface OAuthOptions {
   db: DB;
   auth: Auth;
+  /** the workspace a sign-in on this host opens first when the person has several (EpicDesk's app: its clinic workspace). */
+  prefer?: (tenant: string, host: string) => boolean;
   /** Make the new person's world and make them its owner; answers the world id. */
   signup: (i: SignupInput) => Promise<{ world: string }>;
   creds?: CredsOf;
@@ -246,7 +248,7 @@ export function mountOAuth(api: Hono, o: OAuthOptions) {
   `);
 
   /** Pending hops to a provider, by sha256(state); in memory (a restart in the 10 minutes means pressing the button again). */
-  const states = new Map<string, { provider: ProviderId; host: string; next: string; verifier: string; visitSource?: string; exp: number; purpose?: "youtube" | "youtube-enable" | "connect" | "grant"; pending?: string; connect?: string; grant?: string; data?: string }>();
+  const states = new Map<string, { provider: ProviderId; host: string; next: string; verifier: string; visitSource?: string; exp: number; via?: string; purpose?: "youtube" | "youtube-enable" | "connect" | "grant"; pending?: string; connect?: string; grant?: string; data?: string }>();
   /** a YouTube Allow held while its project's APIs are switched on, by a random id (10 minutes, in memory). */
   const ytPending = new Map<string, { refresh: string; host: string; exp: number; enabled?: boolean; connect?: string }>();
   /** One-time world choices (a login in several worlds), by sha256(token). */
@@ -281,9 +283,20 @@ export function mountOAuth(api: Hono, o: OAuthOptions) {
     if (!customers.has(host)) return false;
     // EpicDesk's app address is not yet a callback our Google and GitHub sign-in apps list (one GitHub
     // callback per app): its sign-in is email and password until they do; set CONSOLE_DESK_OAUTH=on once they list it.
-    if (deskHosts(env).has(host) && env.CONSOLE_DESK_OAUTH !== "on") return false;
+    // Google comes back through the team site's listed callback, which hands the browser back here (deskVia).
+    if (deskHosts(env).has(host) && env.CONSOLE_DESK_OAUTH !== "on" && !(p === "google" && deskVia(host))) return false;
     return !!(await creds(p, productOf(host, env)));
   };
+  /**
+   * EpicDesk's app host signs in with Google before Google's app lists its callback: the provider is sent to the team
+   * site's callback (CONSOLE_DESK_OAUTH_VIA, default the first team host), which redirects the browser, query kept, back
+   * to the desk host that started it (the state, kept here, names it); the code is exchanged with that same callback.
+   */
+  function deskVia(host: string): string | undefined {
+    if (!deskHosts(env).has(host) || env.CONSOLE_DESK_OAUTH === "on") return undefined;
+    const v = (env.CONSOLE_DESK_OAUTH_VIA ?? "").trim().toLowerCase() || [...customers.entries()].find(([h, prod]) => prod === "team" && !deskHosts(env).has(h))?.[0];
+    return v && /^[a-z0-9.-]+$/.test(v) && v !== host ? v : undefined;
+  }
   /** This site's own address (Traefik passes the host and says https; a local proof keeps its port). */
   const origin = (c: Context, host: string) => {
     const proto = (c.req.header("x-forwarded-proto") ?? new URL(c.req.url).protocol.replace(":", "")).split(",")[0].trim() === "https" ? "https" : "http";
@@ -550,11 +563,12 @@ export function mountOAuth(api: Hono, o: OAuthOptions) {
     const state = random();
     const verifier = random(48);
     const s = c.req.query("s");
-    states.set(sha256(state), { provider: p, host, next: safeNext(c.req.query("next")), verifier, ...(s === "TEST" ? { visitSource: "TEST" } : {}), exp: now() + STATE_MS });
+    const bounce = p === "google" ? deskVia(host) : undefined;
+    states.set(sha256(state), { provider: p, host, next: safeNext(c.req.query("next")), verifier, ...(s === "TEST" ? { visitSource: "TEST" } : {}), ...(bounce ? { via: bounce } : {}), exp: now() + STATE_MS });
     setCookie(c, STATE_COOKIE, state, { httpOnly: true, sameSite: "Lax", path: "/api/access/oauth", secure: secure(c, host), maxAge: STATE_MS / 1000 });
     if (p === "test") return c.redirect(`/api/access/oauth/test/authorize?${new URLSearchParams({ state, redirect_uri: callbackUrl(c, host, p) })}`, 302);
     const k = (await creds(p, product))!;
-    const redirect = callbackUrl(c, host, p, k.callbackHost);
+    const redirect = callbackUrl(c, host, p, bounce ?? k.callbackHost);
     if (p === "google") {
       const challenge = crypto.createHash("sha256").update(verifier).digest("base64url");
       const q = new URLSearchParams({
@@ -722,6 +736,12 @@ export function mountOAuth(api: Hono, o: OAuthOptions) {
     const p = providerParam(c);
     const host = hostOf(c);
     const state = c.req.query("state") ?? "";
+    // a desk host's Google sign-in came back through this site's callback: back to the host that started it, query kept
+    const away = states.get(sha256(state));
+    if (away?.via && away.via === host && away.host !== host && deskHosts(env).has(away.host) && away.exp >= now()) {
+      const q = new URL(c.req.url).search;
+      return c.redirect(`https://${away.host}/api/access/oauth/${p}/callback${q}`, 302);
+    }
     const cookie = getCookie(c, STATE_COOKIE);
     deleteCookie(c, STATE_COOKIE, { path: "/api/access/oauth" });
     const st = states.get(sha256(state));
@@ -739,7 +759,7 @@ export function mountOAuth(api: Hono, o: OAuthOptions) {
     const product = productOf(host, env);
     let who: ProviderUser;
     try {
-      const via = p === "test" ? undefined : (await creds(p, product))?.callbackHost;
+      const via = p === "test" ? undefined : (st.via ?? (await creds(p, product))?.callbackHost);
       who = await whoIs(p, code, callbackUrl(c, host, p, via), st.verifier, product);
     } catch (e) {
       if (e instanceof AuthError) return back(c, e.code);
@@ -763,7 +783,9 @@ export function mountOAuth(api: Hono, o: OAuthOptions) {
           // a person in several worlds lands where they last were on this site (his own workspace stays his landing
           // after his Google login joined his social world too); never a world this sign-in may not open.
           const last = lastWorldOn(host, worlds);
-          const one = last ?? (fitting.length === 1 ? fitting[0] : worlds.length === 1 ? worlds[0] : undefined);
+          // a site that is one product line's own (EpicDesk's app) opens that line's workspace when the person has one
+          const own = o.prefer ? fitting.filter((w) => o.prefer!(w.tenantId, host)) : [];
+          const one = last ?? (own.length === 1 ? own[0] : fitting.length === 1 ? fitting[0] : worlds.length === 1 ? worlds[0] : undefined);
           // a declared login is never stored as the link (its revert gives the stored one back); its use is still dated.
           const keep = declaredLogin(p, who, product) ? linkedTo(p, who) : logins[0];
           if (logins.length === 1 && keep) link(p, who, keep);

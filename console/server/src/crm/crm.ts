@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import type { DB } from "../db.js";
 
 /**
- * the CRM behind Epic Leads (the owner's call b35c73bd, 1 Dec, q2). Four tables per workspace (tenant_id):
+ * the CRM behind EpicLeads (the owner's call b35c73bd, 1 Dec, q2). Four tables per workspace (tenant_id):
  *
  *   agent ──packet──▶ crm_events (raw, only what is known) ──the center──▶ the inbox, by category (records: staff only)
  *   (MCP file_event, POST /api/crm/events, a tracked link's click /l/<token>, a clinic's trial page opened)

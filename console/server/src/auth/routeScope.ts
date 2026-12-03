@@ -83,6 +83,7 @@ const OPEN: [string, RegExp][] = [
   // a clinic's activation page and its checkout (the checkout is the hosted billing plug's, stripeClinic.ts)
   ["GET", /^\/api\/public\/clinic\/[a-z0-9-]{2,41}\/activar$/],
   ["POST", /^\/api\/public\/clinic\/[a-z0-9-]{2,41}\/checkout$/],
+  ["GET", /^\/api\/public\/clinic\/[a-z0-9-]{2,41}\/start$/], // the same checkout as a link, from the clinic address too
   // whether the clinic checkout takes real cards (its live switch), read only, for the payment key result check
   ["GET", /^\/api\/public\/clinic\/[a-z0-9-]{2,41}\/pay$/],
   ["GET", /^\/api\/public\/epicdesk\/start\/(x|esx)$/], // the product page's sign-up link: one hosted checkout, then Stripe (stripeClinic.ts)
@@ -346,7 +347,7 @@ export const TENANT_SAFE: [string, RegExp][] = [
   // New workspace: the owner of the path workspace (its session, owner only below) makes a second one in their own name
   // (hosted testerWorld.ts makeAccountWorkspace; another world's id is a 404).
   ["POST", new RegExp(`^/api/tenants/${ID}/workspaces$`)],
-  // the account's own workspaces of one product line (Epic Leads), for its start page /leads (hosted testerWorld.ts)
+  // the account's own workspaces of one product line (EpicLeads), for its start page /leads (hosted testerWorld.ts)
   ["GET", new RegExp(`^/api/tenants/${ID}/lines/${ID}$`)],
   // the clinic that lives in the path workspace and its chapters page (clinicWorkspace.ts): only the clinic file
   // that names this workspace, read for its own members (the handler checks the session's workspace again)

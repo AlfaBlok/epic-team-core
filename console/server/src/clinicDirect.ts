@@ -42,6 +42,19 @@ export function clinicCallBase(rel: string, env: NodeJS.ProcessEnv = process.env
   return o && rel.startsWith("/") ? o + rel : rel;
 }
 
+/**
+ * The origin that takes a clinic's payment (the public site, CLINIC_HOME_URL), or "" for the page's own address.
+ * The clinic address never takes payments, so a payment page shown there sends its Start button here.
+ */
+export function clinicPayOrigin(env: NodeJS.ProcessEnv = process.env): string {
+  try {
+    const u = new URL(env.CLINIC_HOME_URL?.trim() ?? "");
+    return ORIGIN.test(u.origin) || LOCAL.test(u.origin) ? u.origin : "";
+  } catch {
+    return "";
+  }
+}
+
 /** pages loaded from these may post across to the clinic address. */
 export function pageOrigins(env: NodeJS.ProcessEnv = process.env): string[] {
   return (env.CLINIC_PAGE_ORIGINS ?? "").split(",").map((x) => x.trim().replace(/\/+$/, "")).filter((x) => ORIGIN.test(x));

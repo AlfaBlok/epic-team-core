@@ -2056,7 +2056,7 @@ export interface PlanState {
   /** how the world's AI is paid now */
   ai?: "own" | "included";
   subscription?: { status: string; since: string; testMode: boolean };
-  /** the product line this workspace is (Epic Leads, EpicDesk Clinic); none = EpicTeam */
+  /** the product line this workspace is (EpicLeads, EpicDesk Clinic); none = EpicTeam */
   line?: "leads" | "clinic";
 }
 

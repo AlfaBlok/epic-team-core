@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { clinicAsset, clinicCallBase, clinicCallOrigin, clinicFonts, voiceLib } from "./clinicDirect.js";
+import { clinicAsset, clinicCallBase, clinicCallOrigin, clinicFonts, clinicPayOrigin, voiceLib } from "./clinicDirect.js";
 import fs from "node:fs";
 import path from "node:path";
 import type { Context, Hono } from "hono";
@@ -2065,7 +2065,7 @@ export function mountClinicDemo(api: Hono, demo: ClinicDemo, o: { invites?: Invi
     pub((c, slug) => {
       const cl = demo.clinic(slug);
       c.header("referrer-policy", "no-referrer");
-      return c.html(activationPage(cl, demo.plan(slug), { back: c.req.query("pago") }));
+      return c.html(activationPage(cl, demo.plan(slug), { back: c.req.query("pago"), pay: clinicPayOrigin() }));
     }),
   );
   // the branded instant web call: a link the clinic sends; the page names who calls, one tap answers.

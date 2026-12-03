@@ -44,7 +44,8 @@ import { useHomeTab, useWheelPages, WheelPagesTab } from "@/components/wheelPage
 import { BlueprintTab } from "@/components/blueprint";
 import { WheelPlanTab } from "@/components/wheelPlan";
 import { TotemTab, productOfObjective, useTotemMaps } from "@/components/totemTabs";
-import { WHEEL_TABS, wheelTabsOf } from "@/lib/wheelTabs";
+import { CHAPTER_RULES, WHEEL_TABS, wheelTabsOf } from "@/lib/wheelTabs";
+import { TacticsChapterTab } from "@/components/TacticsChapter";
 import { fiveTabFromParams } from "@/lib/totems";
 import { useCampaigns, campaignsByMilestone } from "@/lib/campaign";
 import { MadeOfLink } from "@/pages/MadeOf";
@@ -1728,7 +1729,11 @@ export function GoalSetPage() {
   const boardSkin = useSkin().id;
   const priority = node && node.kind === "pursuit" ? skinObjectives(data?.nodes, boardSkin).findIndex((n) => n.id === node.id) + 1 : 0;
   const dates = keyDatesOf(krs);
-  const tab: Tab = social && !appTabs.some((t) => t.id === baseTab) ? "table" : baseTab;
+  // a product's own chapter the objective tabs lack (Tactics, the owner's yes) shows on its objectives here too, after
+  // Key results, read from the product's graph file (docs/totems/<product>.json wheel.tabs).
+  const ownChapters = !social && productMap?.tabs?.some((t) => t.id === "tactics") ? [{ id: "tactics", label: "Tactics", data: true }] : [];
+  const stripTabs = ownChapters.length ? [appTabs[0], ...ownChapters, ...appTabs.slice(1)] : appTabs;
+  const tab: Tab = ownChapters.length && params.get("tab") === "tactics" ? ("tactics" as Tab) : social && !appTabs.some((t) => t.id === baseTab) ? "table" : baseTab;
   const camps = useCampaigns();
   const liveCampaigns = useMemo(() => new Set([...campaignsByMilestone(camps.data?.campaigns).entries()].filter(([, c]) => !c.retired).map(([id]) => id)), [camps.data]);
   const repoCampaigns = useMemo(() => campaignByRepo(camps.data?.campaigns), [camps.data]);
@@ -1823,7 +1828,7 @@ export function GoalSetPage() {
               <ObjectiveOffButton id={node.id} openBoxes={node.children.reduce((n, c) => n + Math.max(0, c.total - c.greens), 0)} />
             </span>
           </GoalHeader>
-          <TabStrip tabs={appTabs} tab={tab} pills={social ? { waiting: counts } : { inbox: counts }} counts={social ? { work: boardOf(data, node).length + counts.review } : { kanban: boardOf(data, node).length + counts.review, ...(pagesList.data ? { pages: myPages.length + myFiles.length } : {}) }} />
+          <TabStrip tabs={stripTabs} tab={tab} pills={social ? { waiting: counts } : { inbox: counts }} counts={social ? { work: boardOf(data, node).length + counts.review } : { kanban: boardOf(data, node).length + counts.review, ...(pagesList.data ? { pages: myPages.length + myFiles.length } : {}) }} />
           {/* each tab is a property of the objective; the made-of screen says what each holds and where it lives. */}
           <div className="-mt-2 flex justify-end">
             <MadeOfLink kind={social ? "campaign" : "objective"} />
@@ -1889,6 +1894,7 @@ export function GoalSetPage() {
           {own === "log" && <PersonaLogTab wheel={pursuit.id} />}
           {own === "learnings" && <LearningsTab wheel={pursuit.id} />}
           {own === "consumption" && <ConsumptionTab wheel={pursuit.id} />}
+          {own === ("tactics" as Tab) && productMap && <TacticsChapterTab product={productMap.name} />}
           {own === "pages" && <WheelPagesTab pages={myPages} loading={pagesList.loading} what={SET_NAME.one.toLowerCase()} files={{ entries: myFiles, loading: homeFiles.loading }} />}
         </>
       )}
@@ -1900,6 +1906,8 @@ export function GoalSetPage() {
 function NoCampaignChapter({ tab }: { tab: Tab }) {
   const t = WHEEL_TABS.campaign.find((x) => x.id === tab);
   if (!t) return null;
+  // the Tactics chapter needs no campaign: it is the product's own, from the one tactics file.
+  if (t.id === "tactics") return <TacticsChapterTab product={CHAPTER_RULES.products?.campaign ?? ""} />;
   return (
     <section className="grid gap-2 rounded-xl border bg-card p-4" data-testid="objective-no-campaign" data-chapter={t.id}>
       <h2 className="text-lg font-semibold">{t.label}</h2>

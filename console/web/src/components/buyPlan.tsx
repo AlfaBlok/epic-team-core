@@ -19,7 +19,7 @@ export const BUNDLE_LABEL = (b: { seats: number; eurPerMonth: number }) => `${b.
 export const PLAN_WORDS =
   "Your AI subscription, our console. Your team runs on your own AI seats, vault, repo and server. We host the console for €49 a month, one price.";
 /** one plain price per server size (cents a minute, a month at most), never how it was set. */
-/** what Epic Leads says before its payment (same engine, same checkout as EpicTeam). */
+/** what EpicLeads says before its payment (same engine, same checkout as EpicTeam). */
 export const LEADS_WORDS = "Your sales team starts once your plan is paid: your first objective is one product and one audience.";
 /** an EpicDesk Clinic workspace's welcome. */
 export const CLINIC_WORDS = "Your receptionist starts once your plan is paid: she answers your patients and every call lands in this workspace.";
@@ -248,7 +248,7 @@ export function PayNote({ world }: { world: string | undefined }) {
       ) : (
         <div className="flex flex-col gap-2">
           <p className="min-w-0">
-            {plan?.line === "leads" ? `Welcome to Epic Leads. Your workspace is ready. ${LEADS_WORDS}` : plan?.line === "clinic" ? `Welcome to EpicDesk. Your workspace is ready. ${CLINIC_WORDS}` : <>Welcome to EpicTeam. Your account is ready. Your team starts working once your plan is paid. {PLAN_WORDS}</>}
+            {plan?.line === "leads" ? `Welcome to EpicLeads. Your workspace is ready. ${LEADS_WORDS}` : plan?.line === "clinic" ? `Welcome to EpicDesk. Your workspace is ready. ${CLINIC_WORDS}` : <>Welcome to EpicTeam. Your account is ready. Your team starts working once your plan is paid. {PLAN_WORDS}</>}
           </p>
           {plan && <BundleButtons plan={plan} size="sm" testid="billing-pay" />}
         </div>

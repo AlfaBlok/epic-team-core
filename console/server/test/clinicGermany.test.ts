@@ -23,6 +23,7 @@ describe("clinic server in Germany", () => {
   it("public port: no staff view, no checkout", async () => {
     expect((await s.public.request("/api/clinic-demo/calls")).status).toBe(404);
     expect((await s.public.request("/api/public/clinic/harbour-dental-demo/checkout", { method: "POST" })).status).toBe(404);
+    expect((await s.public.request("/api/public/clinic/harbour-dental-demo/start")).status).toBe(404);
     expect((await s.public.request("/api/inbox")).status).toBe(404);
   });
   it("staff port: no public page, takes the plans production hands over", async () => {
@@ -72,6 +73,9 @@ describe("production hands clinic routes to Germany", () => {
     expect(await (await app.request("/api/clinic-demo/calls")).text()).toBe("ok");
     expect(seen[1]!.url).toBe("http://de:2/api/clinic-demo/calls");
     expect(await (await app.request("/api/public/clinic/cork-a/checkout", { method: "POST" })).text()).toBe("here");
+    expect(seen.length).toBe(2);
+    // the Start link stays here too (payments)
+    expect((await app.request("/api/public/clinic/cork-a/start")).status).toBe(404);
     expect(seen.length).toBe(2);
     await app.request("/api/public/clinic/cork-a/trial?k=abc&t=test");
     expect(seen[2]!.url).toBe("http://de:1/api/public/clinic/cork-a/trial?k=abc&t=test");

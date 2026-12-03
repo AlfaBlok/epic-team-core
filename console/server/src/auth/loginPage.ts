@@ -123,13 +123,13 @@ export const LOGIN_PAGE = (): string => `<!doctype html>
   const next0 = okNext(q.get("next")) ? q.get("next") : "/";
   const next = location.hash.length > 1 && !ownFrag && !next0.includes("#") ? next0 + location.hash : next0;
   const $ = (id) => document.getElementById(id);
-  // a start at /leads is the Epic Leads line on this same sign-up (oauth.ts lineOfNext): the page says so before anything else
+  // a start at /leads is the EpicLeads line on this same sign-up (oauth.ts lineOfNext): the page says so before anything else
   const leads = next === "/leads" || ["/leads/", "/leads?", "/leads#"].some((p) => next.startsWith(p));
   if (leads) {
-    document.title = "Start Epic Leads";
-    for (const id of ["oauthTitle", "loginTitle"]) if ($(id)) $(id).textContent = "Start Epic Leads";
+    document.title = "Start EpicLeads";
+    for (const id of ["oauthTitle", "loginTitle"]) if ($(id)) $(id).textContent = "Start EpicLeads";
     if ($("oauthNote")) { $("oauthNote").textContent = "The whole sales cycle, one person at a time. Log in with your EpicTeam account, or sign up: 49 euros a month."; $("oauthNote").hidden = false; }
-    document.querySelectorAll("[data-brand-name]").forEach((n) => { n.textContent = "Epic Leads"; });
+    document.querySelectorAll("[data-brand-name]").forEach((n) => { n.textContent = "EpicLeads"; });
   }
   // a start at /clinic is the EpicDesk Clinic line, the same way
   const clinic = next === "/clinic" || ["/clinic/", "/clinic?", "/clinic#"].some((p) => next.startsWith(p));

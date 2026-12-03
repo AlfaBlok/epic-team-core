@@ -28,7 +28,7 @@ export function clinicDeFromEnv(env: NodeJS.ProcessEnv = process.env): ClinicDe 
   return p && s ? { public: p.replace(/\/+$/, ""), staff: s.replace(/\/+$/, "") } : undefined;
 }
 
-const CHECKOUT = /^\/api\/public\/clinic\/[a-z0-9-]{2,41}\/(checkout|pay)$/; // the checkout and its read-only live status
+const CHECKOUT = /^\/api\/public\/clinic\/[a-z0-9-]{2,41}\/(checkout|start|pay)$/; // the checkout, its link and its read-only live status
 const TRIAL = /^\/api\/public\/clinic\/([a-z0-9-]{2,41})\/trial$/;
 /** request headers handed on: what the clinic modules read (visitor address, language, body type), nothing of the session. */
 const PASS = ["content-type", "accept", "accept-language", "user-agent", "cf-connecting-ip", "x-forwarded-for", "x-real-ip", "x-forwarded-proto", "x-forwarded-host", "referer", "origin"];

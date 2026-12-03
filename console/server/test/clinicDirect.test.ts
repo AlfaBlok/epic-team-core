@@ -4,10 +4,11 @@ import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
 import { clinicDb, createClinicServer } from "../src/clinicServer.js";
-import { ELEVEN_CLIENT, LIBSAMPLERATE, LIB_FILES, clinicCallBase, clinicCallOrigin, clinicFonts, directPath, pageAliases, voiceLib } from "../src/clinicDirect.js";
+import { ELEVEN_CLIENT, LIBSAMPLERATE, LIB_FILES, clinicCallBase, clinicCallOrigin, clinicFonts, clinicPayOrigin, directPath, pageAliases, voiceLib } from "../src/clinicDirect.js";
 import { GOOGLE_FONTS, PAGE_CSS, callScript } from "../src/clinicDemo.js";
 import { brandHead } from "../src/clinicBrand.js";
 import { twoSidedPage } from "../src/clinicBoss.js";
+import { activationPage } from "../src/clinicPlan.js";
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "clinic-direct-"));
 const ORIGIN = "https://clinic.example.com";
@@ -33,6 +34,16 @@ describe("the clinic address", () => {
     expect(s).toContain("new URL(s.trace, new URL(base, location.href)).href");
     // an explicit base (the Catalan intake on production) is kept as it is
     expect(callScript("", "/calls", [], "Núria", "", { base: "/api/public/agent-catala" })).toContain('const base = "/api/public/agent-catala" + SLUG;');
+  });
+  it("the payment page's Start is a link to the one checkout on the public site, even on the clinic address", () => {
+    expect(clinicPayOrigin({ CLINIC_HOME_URL: "https://site.example.com" })).toBe("https://site.example.com");
+    expect(clinicPayOrigin({ CLINIC_HOME_URL: "https://site.example.com/clinic/" })).toBe("https://site.example.com");
+    expect(clinicPayOrigin({ CLINIC_HOME_URL: "javascript:alert(1)" })).toBe("");
+    expect(clinicPayOrigin({})).toBe("");
+    const cl = { slug: "cork-a", clinic: "Cork A", lang: "en" };
+    expect(activationPage(cl, undefined, { pay: "https://site.example.com" })).toContain('const start = "https://site.example.com/api/public/clinic/cork-a/start";');
+    expect(activationPage(cl, undefined)).toContain('const start = "/api/public/clinic/cork-a/start";');
+    expect(activationPage(cl, undefined, { back: "unavailable" })).toContain("not available");
   });
   it("unset: pages post to their own address, as before", () => {
     expect(callScript("cork-a", "/calls", [], "Aoife")).toContain('const base = "/api/public/clinic/" + SLUG;');

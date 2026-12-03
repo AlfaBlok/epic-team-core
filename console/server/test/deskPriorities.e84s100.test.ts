@@ -19,7 +19,7 @@ const card = (id: string, name: string, light = "red", krs = 2): ObjectiveCard =
 });
 const LIST = [
   card("buy-house", "House: Buy a house", "red", 6),
-  card("epic-leads-test-clinic-1", "Epic Leads: Run Test Clinic 1", "red", 3),
+  card("epic-leads-test-clinic-1", "EpicLeads: Run Test Clinic 1", "red", 3),
   card("voice-clinic", "Voice: Get to MVP", "amber", 9),
   card("epicteam-multitenant", "EpicTeam: Get to MVP", "amber", 32),
   card("one-engine", "Kernel: Run every product on one engine", "green", 8),
@@ -43,10 +43,10 @@ describe("the Team desk manager reads priorities as attention, autopilot as work
 
   it("3. his top five are named from his list, in his order, by full name", () => {
     const k = coachKnows(LIST);
-    expect(k).toContain("His top 5, in his order (his priorities: these get the most attention, the rest less, none parked): 1. House: Buy a house; 2. Epic Leads: Run Test Clinic 1; 3. Voice: Get to MVP; 4. EpicTeam: Get to MVP; 5. Kernel: Run every product on one engine.");
+    expect(k).toContain("His top 5, in his order (his priorities: these get the most attention, the rest less, none parked): 1. House: Buy a house; 2. EpicLeads: Run Test Clinic 1; 3. Voice: Get to MVP; 4. EpicTeam: Get to MVP; 5. Kernel: Run every product on one engine.");
     expect(k.split("His top 5")[1].split("\n")[0]).not.toContain("Notes");
     const o = boardOpening(LIST, "Team desk manager", "Marcus").split(HELD)[1];
-    expect(o).toContain("His top 5, in his order: House: Buy a house, Epic Leads: Run Test Clinic 1, Voice: Get to MVP, EpicTeam: Get to MVP and Kernel: Run every product on one engine");
+    expect(o).toContain("His top 5, in his order: House: Buy a house, EpicLeads: Run Test Clinic 1, Voice: Get to MVP, EpicTeam: Get to MVP and Kernel: Run every product on one engine");
     expect(o).not.toMatch(/reddest/);
     expect(coachInstructions()).toMatch(/never the short goal alone/);
   });
@@ -56,12 +56,12 @@ describe("the Team desk manager reads priorities as attention, autopilot as work
     fs.mkdirSync(path.join(home, "docs", "totems"), { recursive: true });
     const tabs = ["Key results", "Blueprint", "Plan", "Inbox", "Chat", "Board", "Context"].map((label) => ({ label, holds: `what ${label} holds` }));
     fs.writeFileSync(path.join(home, "docs", "totems", "epicteam.json"), JSON.stringify({ product: "epicteam", name: "EpicTeam", objectives: ["epicteam-multitenant"], wheel: { tabs } }));
-    fs.writeFileSync(path.join(home, "docs", "totems", "epic-leads.json"), JSON.stringify({ product: "epic-leads", name: "Epic Leads", objectives: ["epic-leads-test-clinic-1"], wheel: { tabs: tabs.filter((t) => t.label !== "Blueprint") } }));
+    fs.writeFileSync(path.join(home, "docs", "totems", "epic-leads.json"), JSON.stringify({ product: "epic-leads", name: "EpicLeads", objectives: ["epic-leads-test-clinic-1"], wheel: { tabs: tabs.filter((t) => t.label !== "Blueprint") } }));
     const filled = (o: { id: string }, chapter: string) => (chapter === "Key results" ? "3 key results" : o.id === "epicteam-multitenant" && chapter === "Plan" ? "written" : undefined);
     const ch = deskChapters(home, LIST, filled);
     expect(ch).toContain("EpicTeam objectives have 7 chapters: Key results (what Key results holds); Blueprint (what Blueprint holds)");
     expect(ch).toContain("4. EpicTeam: Get to MVP (EpicTeam's 7 chapters): Key results: 3 key results, Blueprint: empty, Plan: written, Context: empty (2 of 4 of its own empty).");
-    expect(ch).toContain("2. Epic Leads: Run Test Clinic 1 (Epic Leads's 6 chapters): Key results: 3 key results, Plan: empty, Context: empty (2 of 3 of its own empty).");
+    expect(ch).toContain("2. EpicLeads: Run Test Clinic 1 (EpicLeads's 6 chapters): Key results: 3 key results, Plan: empty, Context: empty (2 of 3 of its own empty).");
     expect(ch).toContain("1. House: Buy a house: no chapter list yet (its product has none written): a gap.");
     const k = coachKnows(LIST, ch);
     expect(k).toContain("# Chapters of every objective");

@@ -46,7 +46,7 @@ export const STAFF_PATHS = /^\/api\/(clinic-demo|clinic-intake|clinic-de)(\/|$)/
 /** paths the public port answers (the shapes the box's Traefik sends here); everything else there is 404. */
 export const PUBLIC_PATHS = /^\/api\/public\/(clinic\/[a-z0-9-]{2,41}(\/|$)|carta(\/|$))|^\/fonts\/inter-(400|600)\.woff2$|^\/api\/health$/;
 /** the checkout stays on the main console with payments (hosted stripeClinic.ts): never answered here. */
-const CHECKOUT = /^\/api\/public\/clinic\/[a-z0-9-]{2,41}\/checkout$/;
+const CHECKOUT = /^\/api\/public\/clinic\/[a-z0-9-]{2,41}\/(checkout|start)$/;
 
 export function clinicDb(file: string): DB {
   fs.mkdirSync(path.dirname(file), { recursive: true });
