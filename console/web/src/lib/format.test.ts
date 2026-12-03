@@ -116,3 +116,13 @@ describe("formatRelative, card ages (T48-S11)", () => {
     expect(formatRelative("2025-10-01", now)).toBe("1 year ago");
   });
 });
+
+describe("dateFormatter", () => {
+  it("formats exactly as toLocaleString with the same options, and is made once per options", async () => {
+    const { dateFormatter, formatDateTime } = await import("./format");
+    const iso = "2026-12-03T13:37:55.000Z";
+    const o: Intl.DateTimeFormatOptions = { year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZoneName: "short", timeZone: "America/Mexico_City" };
+    expect(formatDateTime(iso, "America/Mexico_City")).toBe(new Date(iso).toLocaleString("en-US", o));
+    expect(dateFormatter(o)).toBe(dateFormatter({ ...o }));
+  });
+});

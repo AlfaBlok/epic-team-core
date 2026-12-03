@@ -25,6 +25,15 @@ export const BRAND_MARKS = {
     tile: "fill-[#7c3bed] dark:fill-[#a977f8]",
     glyph: "fill-white dark:fill-[#18181b]",
   },
+  // the owner: "D for desk ... it's like the S": EpicDesk, a leaning D in the same speech bubble,
+  // shown in an EpicDesk Clinic workspace (Layout reads the workspace's clinic).
+  desk: {
+    name: "EpicDesk",
+    plate: { rect: false, d: "M6 0h20a6 6 0 0 1 6 6v16a6 6 0 0 1-6 6H15l-8 4v-4H6a6 6 0 0 1-6-6V6a6 6 0 0 1 6-6z" },
+    letter: { dx: "2.98", d: "M8 4L18 4A6 6 0 0 1 24 10L24 18A6 6 0 0 1 18 24L8 24ZM14 8L14 20L16 20A2 2 0 0 0 18 18L18 10A2 2 0 0 0 16 8Z" },
+    tile: "fill-[#1E4A47] dark:fill-[#9CC3B4]",
+    glyph: "fill-[#FAFAF7] dark:fill-[#13282B]",
+  },
 } as const;
 export type BrandId = keyof typeof BRAND_MARKS;
 
@@ -32,11 +41,11 @@ export type BrandId = keyof typeof BRAND_MARKS;
 export const brandOf = (appName: string): BrandId => (appName === BRAND_MARKS.social.name ? "social" : "team");
 
 /** The other product, its address and its mark, for the "Open the social product" / "Open the team app" link: this console's two skins. */
-export function sibling(brand: BrandId): { id: BrandId; url: string } {
+export function sibling(brand: BrandId): { id: "team" | "social"; url: string } {
   return brand === "team" ? { id: "social", url: `${sites().socialUrl.replace(/\/+$/, "")}/` } : { id: "team", url: `${sites().teamUrl.replace(/\/+$/, "")}/` };
 }
 /** on a customer site the sibling is the other product's current customer site (the old addresses redirect to it). */
-export function siblingOf(brand: BrandId, host: string | undefined = typeof location === "undefined" ? undefined : location.hostname): { id: BrandId; url: string } {
+export function siblingOf(brand: BrandId, host: string | undefined = typeof location === "undefined" ? undefined : location.hostname): { id: "team" | "social"; url: string } {
   const sib = sibling(brand);
   const h = host?.toLowerCase();
   const onCustomerSite = !!h && (customerSitesOf("team").includes(h) || customerSitesOf("social").includes(h));

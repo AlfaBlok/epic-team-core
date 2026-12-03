@@ -53,7 +53,7 @@ const OPEN: [string, RegExp][] = [
   // the favicon set (web/public) is open, as a gated page redirects crawlers and browsers to /login and their icon fetch carries no identity
   // + the social product's violet set; + the 16/32 px tab icons and the share image (a crawler has no session)
   // + the web app manifest (Add to Home Screen fetches it without the session cookie)
-  ["GET", /^\/(favicon(-social)?\.(ico|svg)|favicon-(16|32)(-social)?\.png|icon-(social-)?\d+\.png|apple-touch-icon(-social)?\.png|og-image(-social)?\.png|manifest(-social)?\.webmanifest)$/],
+  ["GET", /^\/(favicon(-social)?\.(ico|svg)|favicon-(16|32)(-social)?\.png|icon-(social-|desk-)?\d+\.png|apple-touch-icon(-social|-desk)?\.png|og-image(-social)?\.png|manifest(-social|-desk)?\.webmanifest)$/], // the clinic product's home-screen app (manifest-desk, its icons)
   // a briefing's Listen link (voice/replyNote.ts): WhatsApp opens it signed in nowhere; the signature in the
   // path is the credential, that one voice note's page and sound only, for a few days.
   ["GET", /^\/listen\/[0-9a-f]{24}\/[0-9a-z]{1,10}\/[A-Za-z0-9_-]{32}(\/audio\.mp3)?$/],

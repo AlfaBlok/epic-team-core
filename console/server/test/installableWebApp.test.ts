@@ -71,3 +71,16 @@ describe("T18-S8 installable web app", () => {
     expect(socialHead(LOGIN_PAGE())).toContain('<meta name="apple-mobile-web-app-title" content="SocialApp">');
   });
 });
+
+describe("the clinic product's home-screen app", () => {
+  it("manifest-desk names EpicDesk, opens standalone at / and its icons exist and are open", async () => {
+    const m = JSON.parse(fs.readFileSync(path.join(PUBLIC, "manifest-desk.webmanifest"), "utf8"));
+    expect(m).toMatchObject({ name: "EpicDesk", short_name: "EpicDesk", scope: "/", display: "standalone" });
+    expect(m.start_url.startsWith("/")).toBe(true);
+    for (const i of m.icons) expect(fs.existsSync(path.join(PUBLIC, i.src)), i.src).toBe(true);
+    for (const p of ["/manifest-desk.webmanifest", "/icon-desk-192.png", "/icon-desk-512.png", "/apple-touch-icon-desk.png"]) expect(isOpen("GET", p), p).toBe(true);
+    const res = await makeApp()("/manifest-desk.webmanifest", "team.example.com");
+    expect(res.status).toBe(200);
+    expect((await res.json()).name).toBe("EpicDesk");
+  });
+});

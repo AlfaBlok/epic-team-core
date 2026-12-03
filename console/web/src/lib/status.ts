@@ -1,6 +1,7 @@
 import type { MilestoneStatusView, MonitorItem, PendingItem, Run, RunOutcome, WaitingItem } from "@/api";
 import { needsAnswer } from "@/api/inbox-types";
 import { isWakeRun, runLiveState } from "@/lib/derive";
+import { dateFormatter } from "@/lib/format";
 
 /**
  * the milestone's flow word comes from the server (GET /api/milestones/:id/status, /api/status), the same
@@ -112,7 +113,7 @@ export function holdProgress(item: Pick<MonitorItem, "since" | "until">, now: nu
 export function zoned(iso: string, timeZone?: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
-  return d.toLocaleString("en-US", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZoneName: "short", ...(timeZone ? { timeZone } : {}) });
+  return dateFormatter({ month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZoneName: "short", ...(timeZone ? { timeZone } : {}) }).format(d);
 }
 
 /** A failed wake whose next wake in the same assignment went on (progressed / monitoring / idle): when that was. */

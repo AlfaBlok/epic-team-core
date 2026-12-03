@@ -4,7 +4,7 @@ import type { VoiceNoteItem, VoiceNotesBody } from "@/api/pages-types";
 import { PageHeader } from "@/components/common";
 import { useQuery } from "@/lib/data";
 import { cn } from "@/lib/utils";
-import { ON_DEVICE_PATH, VOICE_NOTES_PATH } from "@/lib/routePaths";
+import { LONG_NOTES_PATH, VOICE_NOTES_PATH } from "@/lib/routePaths";
 import { isVoiceNotesPin } from "@/lib/storedFlag";
 export { VOICE_NOTES_PATH };
 
@@ -87,8 +87,9 @@ export function VoiceNotesPage() {
                 Over time
               </a>
             )}
-            <Link to={`/${ON_DEVICE_PATH}`} className="text-sm underline underline-offset-2" data-testid="voice-notes-on-device">
-              On this device
+            {/* (the owner, 3 Dec: "Yes: long notes go through the app"): the long notes page, which keeps each note until it lands. */}
+            <Link to={`/${LONG_NOTES_PATH}`} className="text-sm underline underline-offset-2" data-testid="voice-notes-on-device">
+              Record a long note
             </Link>
           </span>
         }

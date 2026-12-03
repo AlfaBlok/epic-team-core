@@ -1,0 +1,16 @@
+{
+  "name": "EpicDesk",
+  "short_name": "EpicDesk",
+  "description": "Your front desk: calls, WhatsApp and your receptionist in one inbox.",
+  "id": "/?app=epicdesk",
+  "start_url": "/?app=epicdesk",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#09090b",
+  "theme_color": "#09090b",
+  "icons": [
+    { "src": "/icon-desk-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/icon-desk-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "/icon-desk-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

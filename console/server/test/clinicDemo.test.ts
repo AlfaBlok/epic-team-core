@@ -49,7 +49,7 @@ describe("clinic configs", () => {
     const plain = clinicPrompt(all.get("plain-clinic")!);
     expect(plain).toMatch(/Clínica Dental Norte/);
     expect(plain).not.toMatch(/149|book_follow_up/);
-    expect(CLINIC_TOOLS(all.get("plain-clinic")!).map((t) => t.name)).toEqual(["find_customer", "file_ticket", "propose_learning", "free_slots", "book_appointment"]);
+    expect(CLINIC_TOOLS(all.get("plain-clinic")!).map((t) => t.name)).toEqual(["find_customer", "file_ticket", "propose_learning", "free_slots", "book_appointment", "move_appointment"]);
     expect(CLINIC_TOOLS(all.get("demo-sales")!).map((t) => t.name)).toContain("book_follow_up");
     // a garbled clinic name never blocks the follow-up: a name and a phone or email are enough
     expect(CLINIC_TOOLS(all.get("demo-sales")!).find((t) => t.name === "book_follow_up")!.parameters.required).toEqual(["name", "contact", "needs"]);
@@ -82,7 +82,7 @@ describe("clinic configs", () => {
     expect(b.conversation_config.tts.model_id).toBe("eleven_flash_v2_5");
     expect(b.platform_settings.auth.enable_auth).toBe(true);
     expect(b.platform_settings.overrides.conversation_config_override.agent.prompt.prompt).toBe(false);
-    expect(b.conversation_config.agent.prompt.tools.map((t: any) => t.name)).toEqual(["find_customer", "file_ticket", "propose_learning", "free_slots", "book_appointment", "book_follow_up", "qualify_lead", "end_call", "skip_turn"]);
+    expect(b.conversation_config.agent.prompt.tools.map((t: any) => t.name)).toEqual(["find_customer", "file_ticket", "propose_learning", "free_slots", "book_appointment", "move_appointment", "book_follow_up", "qualify_lead", "end_call", "skip_turn"]);
   });
 });
 

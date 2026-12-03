@@ -131,7 +131,9 @@ export function mountClinicWorkspace(api: Hono, d: ClinicWorkspaceDeps) {
     const tenant = c.req.param("id") ?? "";
     if (!mayRead(tenant)) return c.json(notHere, 404);
     const cl = clinicOfWorkspace(d.clinics(), tenant);
-    if (!cl) return c.json(notHere, 404);
+    // a workspace he may read with no clinic is an answer, not a missing page (the page asks on every
+    // objective, and a 404 there read as a dead end to the card check); a stranger still gets the same 404 as before
+    if (!cl) return c.json(null);
     const callLink = (d.de ? await callLinkDe(cl.slug) : d.callLinkHere(cl)) ?? ownPage(cl);
     const setupLink = d.de ? await setupLinkDe(cl.slug) : d.setupLinkHere?.(cl);
     const view: WorkspaceClinicView = {

@@ -60,6 +60,28 @@ type ShownWin = Pick<Window, "addEventListener" | "removeEventListener">;
 const pageWin = (doc: VisibilityDoc | undefined): ShownWin | undefined =>
   typeof window !== "undefined" && typeof document !== "undefined" && doc === document ? window : undefined;
 
+/**
+ * (the owner: "I get like a 'page stop responding' ... the inbox is not rendering"): a poll or a push that brings the
+ * same answer keeps the object already shown, so nothing on the page draws again. Before, every 30 s poll of a large
+ * inbox redrew every open section from about 20 new lists (about 2 s of script on a phone) though nothing had changed.
+ * Compared as JSON text; the text of what is shown is kept beside it, so each answer is written once.
+ */
+const shownText = new WeakMap<object, string>();
+export function keepSame<T>(prev: T | undefined, next: T): T {
+  if (prev === next || prev === undefined || prev === null || next === null || typeof next !== "object" || typeof prev !== "object") return next;
+  let a = shownText.get(prev as object);
+  let b: string;
+  try {
+    if (a === undefined) shownText.set(prev as object, (a = JSON.stringify(prev)));
+    b = JSON.stringify(next);
+  } catch {
+    return next;
+  }
+  if (a === b) return prev;
+  shownText.set(next as object, b);
+  return next;
+}
+
 export function useQuery<T>(fn: () => Promise<T>, deps: unknown[] = [], opts: { tag?: QueryTag } = {}) {
   const [data, setData] = useState<T | undefined>(undefined);
   const [error, setError] = useState<Error | undefined>(undefined);
@@ -79,7 +101,7 @@ export function useQuery<T>(fn: () => Promise<T>, deps: unknown[] = [], opts: { 
         const show = (v: T) => {
           has.current = true;
           parked.current = undefined;
-          setData(v);
+          setData((prev) => keepSame(prev, v));
           setError(undefined);
         };
         // the Inbox open: a card he has not seen waits behind the "N new" line (lib/inboxNew), even while a box holds
@@ -114,9 +136,9 @@ export function useQuery<T>(fn: () => Promise<T>, deps: unknown[] = [], opts: { 
       if (!p) return;
       parked.current = undefined;
       // what came while a box was in use: new cards still wait behind the line
-      const g = gateAnswer(me, p.d, "background", opts.tag, () => (setData(p.d), setError(undefined)));
+      const g = gateAnswer(me, p.d, "background", opts.tag, () => (setData((prev) => keepSame(prev, p.d)), setError(undefined)));
       if (g === "park") return;
-      setData(g.show);
+      setData((prev) => keepSame(prev, g.show));
       setError(undefined);
     });
     return () => {
@@ -191,6 +213,9 @@ function openShared(key: string, fn: () => Promise<unknown>, opts: SharedOpts = 
   e.refresh = (source: Source = "background") => {
     const n = ++e.seq;
     let park = false;
+    // what the readers drew; an answer that changes none of it wakes no reader
+    const before = { data: e.data, error: e.error, loading: e.loading, partial: e.partial };
+    const changed = () => e.data !== before.data || e.error !== before.error || e.loading !== before.loading || e.partial !== before.partial;
     // the first answer of a query with a `first` part is that part; every later one (a poll, an answer) is whole
     const part = !!first && e.loading && source === "first";
     // while the data is only the part, the whole answer's extra items are history already seen, never "N new"
@@ -205,7 +230,7 @@ function openShared(key: string, fn: () => Promise<unknown>, opts: SharedOpts = 
         // the Inbox open: a card he has not seen waits behind the "N new" line (lib/inboxNew), even while a box holds
         const g = gateAnswer(e, d, src, tag, () => {
           e.parked = undefined;
-          e.data = d;
+          e.data = keepSame(e.data, d);
           e.error = undefined;
           whole();
           bump();
@@ -214,7 +239,7 @@ function openShared(key: string, fn: () => Promise<unknown>, opts: SharedOpts = 
         // held: park the answer until the card box lets go (the first answer always shows)
         if (!e.loading && holds(tag)) return void ((park = true), (e.parked = { d: g.show }));
         e.parked = undefined;
-        e.data = g.show;
+        e.data = keepSame(e.data, g.show);
         e.error = undefined;
         whole();
       })
@@ -224,7 +249,7 @@ function openShared(key: string, fn: () => Promise<unknown>, opts: SharedOpts = 
         // a part that failed: the whole answer next, at once (an older console without the part answers whole anyway)
         if (part) setTimeout(() => e.refresh("first"), 0);
       })
-      .finally(() => n === e.seq && !park && ((e.loading = false), bump()));
+      .finally(() => n === e.seq && !park && ((e.loading = false), changed() && bump()));
   };
   const l = { refresh: (source?: Source) => e.refresh(source), tag };
   listeners.add(l);

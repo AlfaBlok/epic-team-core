@@ -16,7 +16,7 @@ import { placeObjective } from "./clinicObjective.js";
 import { activationPage, clinicPlan, ensureClinicPlans, planOn } from "./clinicPlan.js";
 import { brandFoot, brandHead, brandNav } from "./clinicBrand.js";
 import { oursPage } from "./clinicOurs.js";
-import { freeCalendars, googleCalendar, type CalendarLiveStore } from "./clinicCalendar.js";
+import { freeCalendars, googleCalendar, hhmm, zonedMs, type CalendarLiveStore } from "./clinicCalendar.js";
 import { demoKey, twoSidedPage, validDemoKey, type ClinicBoss } from "./clinicBoss.js";
 import { LEARN_TOOL, LearnError, createLearn, learnTool, learningWriter } from "./clinicLearn.js";
 import type { FileWrite } from "./clinicFollowUp.js";
@@ -581,7 +581,8 @@ export function clinicPrompt(c: Clinic): string {
     "1. Pregunta qué tipo de visita necesita (revisión, limpieza, un tratamiento o una cita de urgencia), nunca por qué ni qué le pasa. Si no sabe el tratamiento, ofrece una primera visita.",
     "2. Pregunta qué día le viene bien y llama a free_slots con ese día tal como lo dice (por ejemplo \"el martes\", \"mañana\", \"3 de diciembre\"). Ofrece como mucho tres horas de las que devuelve. Nunca inventes una hora libre.",
     "3. Cuando elija una hora, pide su nombre y llama a book_appointment con el nombre, el tratamiento, la fecha (la que devolvió free_slots, AAAA-MM-DD) y la hora. Después repite el día, la hora y el tratamiento en una frase.",
-    "4. Precios, horarios, seguros y cómo llegar: solo lo que está arriba. Si no lo sabes, dilo y ofrece que recepción le llame.",
+    "4. Para cambiar una cita, pide su nombre y el día de la cita que tiene, llama a free_slots con el nuevo día que quiere y después a move_appointment con el nombre, el día de la cita actual, la nueva fecha (AAAA-MM-DD) y la nueva hora; repite el nuevo día y hora en una frase. Para anularla, apúntalo con file_ticket.",
+    "5. Precios, horarios, seguros y cómo llegar: solo lo que está arriba. Si no lo sabes, dilo y ofrece que recepción le llame.",
     "Nunca das consejo médico ni dices qué significa un dolor. Si es una urgencia grave (mucho sangrado, hinchazón que dificulta respirar, un golpe fuerte en la cara), dile que llame al 112. Si tiene dolor, ofrece la primera cita de urgencia libre.",
     "Nunca pidas datos médicos, DNI ni datos de pago.",
     ...customersPrompt(c),
@@ -666,7 +667,7 @@ export function clinicPromptEn(c: Clinic): string {
     "1. Ask what kind of visit they need (a check-up, a cleaning, a treatment or an emergency appointment), never why or what is wrong. If they do not know the treatment, offer a check-up.",
     "2. Ask which day suits and call free_slots with the day as they say it (for example \"Tuesday\", \"tomorrow\", \"3 December\"). Offer at most three of the times it returns. Never make up a free time.",
     "3. When they pick a time, ask their name and call book_appointment with the name, the treatment, the date (the one free_slots returned, YYYY-MM-DD) and the time. Then repeat the day, time and treatment in one sentence.",
-    "4. To change or cancel an appointment, take their name and the appointment they have, and file a ticket for the front desk unless you booked it on this call.",
+    "4. To move an appointment, ask their name and the day it is on now, call free_slots for the day they want instead, then call move_appointment with the name, the day it is on now, the new date (YYYY-MM-DD) and the new time, and repeat the new day and time in one sentence. To cancel one, file a ticket for the front desk.",
     "5. Prices, hours, schemes, insurance and directions: only what is above. If you do not know, say so and file a ticket so the team rings back.",
     "Never give medical advice or say what a pain means. In a serious emergency (heavy bleeding, swelling that makes breathing hard, a hard knock to the face) tell them to ring 999 or 112. If they are in pain, offer the first free emergency slot.",
     "Never ask for medical details, PPS numbers or card details.",
@@ -811,6 +812,11 @@ const CLINIC_TOOLS_EN = (c: Clinic) => [
     description: "Books a patient into a free time that free_slots returned.",
     parameters: { properties: { name: { type: "string", description: "the patient's name" }, service: { type: "string", description: "the treatment" }, date: { type: "string", description: "the date YYYY-MM-DD" }, time: { type: "string", description: "the time HH:MM" } }, required: ["name", "service", "date", "time"] },
   },
+  {
+    name: "move_appointment",
+    description: "Moves a patient's appointment to a new free time, in the practice's calendar.",
+    parameters: { properties: { name: { type: "string", description: "the patient's name" }, date: { type: "string", description: "the day the appointment is on now, YYYY-MM-DD or as they say it" }, time: { type: "string", description: "optional: its time now HH:MM" }, new_date: { type: "string", description: "the new date YYYY-MM-DD" }, new_time: { type: "string", description: "the new time HH:MM" } }, required: ["name", "date", "new_date", "new_time"] },
+  },
   ...(c.sales
     ? [
         {
@@ -869,6 +875,20 @@ const CLINIC_TOOLS_ES = (c: Clinic) => [
         time: { type: "string", description: "la hora HH:MM" },
       },
       required: ["name", "service", "date", "time"],
+    },
+  },
+  {
+    name: "move_appointment",
+    description: "Cambia la cita de un paciente a otra hora libre, en la agenda de la clínica.",
+    parameters: {
+      properties: {
+        name: { type: "string", description: "nombre del paciente" },
+        date: { type: "string", description: "el día de su cita actual, AAAA-MM-DD o como lo diga" },
+        time: { type: "string", description: "opcional: la hora de su cita actual HH:MM" },
+        new_date: { type: "string", description: "la nueva fecha AAAA-MM-DD" },
+        new_time: { type: "string", description: "la nueva hora HH:MM" },
+      },
+      required: ["name", "date", "new_date", "new_time"],
     },
   },
   ...(c.sales
@@ -1379,6 +1399,7 @@ export function createClinicDemo(d: ClinicDeps) {
         if (!(live ? live.slots : freeSlots(c, date, taken(slug, date), now())).includes(hm)) return { result: L(`Las ${hm} del ${sayDate(date)} no están libres. Llama a free_slots y ofrece otra hora.`, `${hm} on ${sayDate(date, true)} is not free. Call free_slots and offer another time.`) };
         // into the first picked calendar free at that time (the person asked for, when the caller named one)
         let withWhom = "";
+        let ev: { event: string; calendarId: string } | undefined;
         if (live && cal) {
           const names = live.who.get(hm) ?? [];
           const want = plain(s("with") || s("dentist") || "");
@@ -1386,8 +1407,9 @@ export function createClinicDemo(d: ClinicDeps) {
           const pick = cal.calendars.find((x) => x.name === name);
           if (pick) {
             try {
-              await gcal.insert(cal.access, pick.id, { summary: `${s("service") || L("Cita", "Appointment")}: ${s("name")}`, description: L(`Reservada por ${c.receptionist ?? "la recepcionista"} en una llamada.`, `Booked by ${c.receptionist ?? "the receptionist"} on a call.`), date, time: hm, minutes: mins, tz: cal.tz });
+              const made = await gcal.insert(cal.access, pick.id, { summary: `${s("service") || L("Cita", "Appointment")}: ${s("name")}`, description: L(`Reservada por ${c.receptionist ?? "la recepcionista"} en una llamada.`, `Booked by ${c.receptionist ?? "the receptionist"} on a call.`), date, time: hm, minutes: mins, tz: cal.tz });
               withWhom = pick.name;
+              ev = { event: made.id, calendarId: pick.id };
             } catch (e) {
               console.error(`clinic ${slug} calendar insert: ${(e as Error).message}`);
               return { result: L("No he podido escribir en la agenda. Pide disculpas, toma su nombre y teléfono con file_ticket y di que la clínica le confirma la hora.", "I could not write to the calendar. Apologise, take their name and phone with file_ticket, and say the practice will confirm the time.") };
@@ -1400,13 +1422,89 @@ export function createClinicDemo(d: ClinicDeps) {
           slug,
           date,
           hm,
-          JSON.stringify({ name: s("name"), service: s("service"), ...(withWhom ? { calendar: withWhom } : {}) }),
+          JSON.stringify({ name: s("name"), service: s("service"), ...(withWhom ? { calendar: withWhom } : {}), ...(ev ?? {}) }),
           iso(),
         );
         // the booking points at the practice's own record of that name when it has one; a call never makes a record
         if (remembers(c) && !r.customer) knowCaller(db, slug, id, s("name"));
         const con = withWhom ? L(` con ${withWhom}`, ` with ${withWhom}`) : "";
         return { result: L(`Reservado: ${s("service") || "cita"} para ${s("name")}${con}, el ${sayDate(date)} a las ${hm}. Confírmalo en una frase.`, `Booked: ${s("service") || "appointment"} for ${s("name")}${con}, ${sayDate(date, true)} at ${hm}. Confirm it in one sentence.`) };
+      }
+      // the owner's words (3 Dec 2026: "which tools are available to this lady? ... The calendar seems to be something that
+      // I need to be able to do"): an appointment is moved, never only noted, in the clinic's Google calendar when it is
+      // connected (one she booked, or one the practice put in itself), else in the clinic's own list
+      if (name === "move_appointment") {
+        const dayOf = (k: string) => (/^\d{4}-\d{2}-\d{2}$/.test(s(k)) ? s(k) : parseDay(s(k), now()));
+        const hmOf = (k: string) => {
+          const t = (s(k).match(/^(\d{1,2})[:.h ]?(\d{2})?/) ?? []).slice(1);
+          return t[0] ? `${t[0].padStart(2, "0")}:${t[1] ?? "00"}` : "";
+        };
+        const who = s("name");
+        const from = dayOf("date");
+        const to = dayOf("new_date");
+        const hm = hmOf("new_time");
+        if (!who || !from || !to || !hm) return { result: L("Faltan el nombre, el día de la cita actual o el nuevo día y hora. Pídelos y vuelve a llamar a move_appointment.", "The name, the day of the appointment they have, or the new day and time is missing. Ask for it and call move_appointment again.") };
+        if (to < madridToday(now()).iso) return { result: L("Ese día ya ha pasado. Pide otro día.", "That day has passed. Ask for another day.") };
+        const was = hmOf("time");
+        const mine = (db.prepare("SELECT id, time, data FROM clinic_bookings WHERE slug = ? AND kind = 'appointment' AND date = ? ORDER BY at").all(slug, from) as { id: string; time: string; data: string }[])
+          .map((b) => ({ ...b, d: JSON.parse(b.data || "{}") as { name?: string; service?: string; calendar?: string; event?: string; calendarId?: string } }))
+          .find((b) => b.d.name && (plain(b.d.name).includes(plain(who)) || plain(who).includes(plain(b.d.name))) && (!was || b.time === was));
+        const mins = minutesOf(mine?.d.service ?? "");
+        // the appointment in the connected calendar: the event she booked, else one whose text names the caller that day
+        let target: { calendarId: string; event: string; name: string; time: string; minutes: number; summary: string } | undefined;
+        if (cal) {
+          try {
+            if (mine?.d.event && mine.d.calendarId) {
+              target = { calendarId: mine.d.calendarId, event: mine.d.event, name: mine.d.calendar ?? "", time: mine.time, minutes: mins, summary: `${mine.d.service || L("Cita", "Appointment")}: ${mine.d.name}` };
+            } else {
+              const a = zonedMs(from, "00:00", cal.tz);
+              for (const p of cal.calendars) {
+                const hit = (await gcal.find(cal.access, p.id, who, a, a + 86_400_000)).find((x) => !was || hhmm(x.start, cal.tz) === was);
+                if (hit) {
+                  target = { calendarId: p.id, event: hit.id, name: p.name, time: hhmm(hit.start, cal.tz), minutes: Math.max(15, Math.round((hit.end - hit.start) / 60_000)), summary: hit.summary };
+                  break;
+                }
+              }
+            }
+          } catch (e) {
+            console.error(`clinic ${slug} calendar find: ${(e as Error).message}`);
+            return { result: L("No he podido leer la agenda. Pide disculpas, apunta el cambio con file_ticket y di que la clínica le confirma la hora.", "I could not read the calendar. Apologise, note the change with file_ticket, and say the practice will confirm the time.") };
+          }
+        }
+        if (!mine && !target) return { result: L(`No encuentro ninguna cita de ${who} el ${sayDate(from)}. Pregunta una vez el día de su cita; si no aparece, apúntalo con file_ticket.`, `I cannot find an appointment for ${who} on ${sayDate(from, true)}. Ask once for the day it is on; if it still is not there, note it with file_ticket.`) };
+        // the new time must be free in that same calendar (her own list when none is connected); its own old time does not count
+        if (target && cal) {
+          try {
+            const a = zonedMs(to, hm, cal.tz);
+            const b = a + target.minutes * 60_000;
+            const busy = (await gcal.busy(cal.access, [target.calendarId], a - 3_600_000, b + 3_600_000)).get(target.calendarId) ?? [];
+            const self = from === to ? zonedMs(from, target.time, cal.tz) : -1;
+            const open = (c.hours[WEEKDAYS[new Date(`${to}T12:00:00Z`).getUTCDay()]] ?? []).length > 0 && freeSlots(c, to, new Set(), now(), true).includes(hm);
+            if (!open || busy.some((x) => x.start < b && x.end > a && x.start !== self)) return { result: L(`Las ${hm} del ${sayDate(to)} no están libres. Llama a free_slots para ese día y ofrece otra hora.`, `${hm} on ${sayDate(to, true)} is not free. Call free_slots for that day and offer another time.`) };
+            await gcal.move(cal.access, target.calendarId, target.event, { date: to, time: hm, minutes: target.minutes, tz: cal.tz });
+          } catch (e) {
+            console.error(`clinic ${slug} calendar move: ${(e as Error).message}`);
+            return { result: L("No he podido cambiar la cita en la agenda. Pide disculpas, apunta el cambio con file_ticket y di que la clínica le confirma la hora.", "I could not move it in the calendar. Apologise, note the change with file_ticket, and say the practice will confirm the time.") };
+          }
+        } else {
+          const t = taken(slug, to);
+          if (from === to && mine) t.delete(mine.time);
+          if (!freeSlots(c, to, t, now()).includes(hm)) return { result: L(`Las ${hm} del ${sayDate(to)} no están libres. Llama a free_slots para ese día y ofrece otra hora.`, `${hm} on ${sayDate(to, true)} is not free. Call free_slots for that day and offer another time.`) };
+        }
+        if (mine) db.prepare("UPDATE clinic_bookings SET date = ?, time = ?, data = ? WHERE id = ?").run(to, hm, JSON.stringify({ ...mine.d, movedFrom: `${from} ${mine.time}`, movedBy: id }), mine.id);
+        else
+          db.prepare("INSERT INTO clinic_bookings (id, call_id, slug, kind, date, time, data, at) VALUES (?, ?, ?, 'appointment', ?, ?, ?, ?)").run(
+            `cb_${crypto.randomBytes(6).toString("hex")}`,
+            id,
+            slug,
+            to,
+            hm,
+            JSON.stringify({ name: who, service: target!.summary, calendar: target!.name, event: target!.event, calendarId: target!.calendarId, movedFrom: `${from} ${target!.time}`, movedBy: id }),
+            iso(),
+          );
+        const con = target?.name ? L(` con ${target.name}`, ` with ${target.name}`) : "";
+        const old = mine?.time ?? target!.time;
+        return { result: L(`Cambiada: la cita de ${who}${con} pasa del ${sayDate(from)} a las ${old} al ${sayDate(to)} a las ${hm}. Confírmalo en una frase.`, `Moved: ${who}'s appointment${con} from ${sayDate(from, true)} at ${old} to ${sayDate(to, true)} at ${hm}. Confirm it in one sentence.`) };
       }
       if (name === LEARN_TOOL && !c.ours) return { result: learn.propose(c, id, args) };
       if (name === "file_ticket") {
@@ -1850,7 +1948,7 @@ ${s.priceWhatsappOnly ? `<tr><td>Solo WhatsApp</td><td>${esc(s.priceWhatsappOnly
     : ""
 }
 </main>
-${callScript(c.slug, "/calls", [...findCustomerTool(c).map((t) => t.name), "free_slots", "book_appointment", "book_follow_up", "file_ticket", LEARN_TOOL, "qualify_lead"], ca ? caller : "Recepción", o.letter?.code ?? "", ca ? { ui: CALL_UI_CA } : {})}</body></html>`;
+${callScript(c.slug, "/calls", [...findCustomerTool(c).map((t) => t.name), "free_slots", "book_appointment", "move_appointment", "book_follow_up", "file_ticket", LEARN_TOOL, "qualify_lead"], ca ? caller : "Recepción", o.letter?.code ?? "", ca ? { ui: CALL_UI_CA } : {})}</body></html>`;
 }
 
 export const PAGE_CSS = `@font-face{font-family:"Inter";font-weight:400;font-display:swap;src:url(/fonts/inter-400.woff2) format("woff2")}
@@ -1994,7 +2092,7 @@ ${euro ? `<div class="figure"><p class="amount">€${esc(euro)}</p><p class="per
 </div></section>
 </main>
 ${brandFoot({ company: s?.company, contact: s?.contact, legal: s?.legal, note: `${c.madeUp ? "Demo practice: patients, appointments and prices are made up. " : ""}You need a microphone. We keep the text of the call, never the audio. ${who} never rings anyone: it only answers.` })}
-${callScript(c.slug, "/calls", [...findCustomerTool(c).map((t) => t.name), "free_slots", "book_appointment", "book_follow_up", "file_ticket", LEARN_TOOL, "qualify_lead"], who, "", { ui: CALL_UI_EN })}</body></html>`;
+${callScript(c.slug, "/calls", [...findCustomerTool(c).map((t) => t.name), "free_slots", "book_appointment", "move_appointment", "book_follow_up", "file_ticket", LEARN_TOOL, "qualify_lead"], who, "", { ui: CALL_UI_EN })}</body></html>`;
 }
 
 const dayMonth = (iso: string) => {
@@ -2234,7 +2332,7 @@ ${euro ? `<div class="figure"><p class="amount">€${esc(euro)}</p><p class="per
 }
 </main>
 ${brandFoot({ company: s?.company, contact: s?.contact, legal: s?.legal, note: `You need a microphone. ${who} is an AI assistant and says so. Calls are never recorded: no audio is kept, only the text of the call. ${who} never rings anyone: she only answers. Her diary is not linked to yours yet, so a booking on this trial is a try only.` })}
-${callScript(c.slug, "/calls", [...findCustomerTool(c).map((t) => t.name), "free_slots", "book_appointment", "book_follow_up", "file_ticket", LEARN_TOOL, "qualify_lead", ...(rep ? ["note_for_team"] : [])], who, "", { ui: CALL_UI_EN, trial: t.on, rep })}
+${callScript(c.slug, "/calls", [...findCustomerTool(c).map((t) => t.name), "free_slots", "book_appointment", "move_appointment", "book_follow_up", "file_ticket", LEARN_TOOL, "qualify_lead", ...(rep ? ["note_for_team"] : [])], who, "", { ui: CALL_UI_EN, trial: t.on, rep })}
 <script>
 (() => {
   const big = document.getElementById("callnow"), call = document.getElementById("call"), frame = document.querySelector("[data-testid=call-frame]");

@@ -153,7 +153,7 @@ export const BOSS_TOOLS = [
 ];
 
 /** the reception agent's client tools on the patient side (answered by the console's call routes). */
-const receptionTools = (c: Clinic) => [...findCustomerTool(c).map((t) => t.name), "free_slots", "book_appointment", "book_follow_up", "file_ticket", LEARN_TOOL, "qualify_lead", "note_for_team"];
+const receptionTools = (c: Clinic) => [...findCustomerTool(c).map((t) => t.name), "free_slots", "book_appointment", "move_appointment", "book_follow_up", "file_ticket", LEARN_TOOL, "qualify_lead", "note_for_team"];
 
 export interface TwoSidedLook {
   logo?: string;

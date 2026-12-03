@@ -28,7 +28,8 @@ import { lazyPage } from "@/lib/lazyPage";
 import { keptPart, loadCampaignHome, loadGoalSets, loadMobileMenu, prefetchSidebarScripts, useScriptIn } from "@/lib/sidebarScripts";
 import { milestoneName } from "@/lib/format";
 import { useShows, useSkin, useWords, type ScreenId } from "@/lib/skin";
-import { BRAND_MARKS, BrandMark, brandOf, siblingOf } from "@/components/brand";
+import { BRAND_MARKS, BrandMark, brandOf, siblingOf, type BrandId } from "@/components/brand";
+import { useWorkspaceClinic } from "@/components/clinicReceptionist";
 import { COMPANY_PATH } from "@/lib/company";
 import { BRIEFINGS_PATH, DIRECTORY_PATH, ENGINE_SHARE_PATH, GAP_FINDER_PATH, NEW_CAMPAIGN_PATH, OUTCOMES_PATH, PAGES_PATH, VOICE_NOTES_PATH, X_STATS_PATH } from "@/lib/routePaths";
 import { SETTINGS_PATH, useOperatorPages, useToolPages } from "@/lib/settingsPath";
@@ -220,6 +221,14 @@ function ObjectivesPending({ failed }: { failed: boolean }) {
   );
 }
 
+/** the owner's word ("D for desk"): an EpicDesk Clinic workspace wears EpicDesk's D and its name; every other one its skin's. */
+export function useProductMark(): { brand: BrandId; name: string } {
+  const w = useWords();
+  const campaigns = !!useSkin().campaigns;
+  const { data: clinic } = useWorkspaceClinic(campaigns ? false : undefined);
+  return clinic ? { brand: "desk", name: BRAND_MARKS.desk.name } : { brand: brandOf(w.appName), name: w.appName };
+}
+
 export function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
   const { data: allMilestones } = useSharedQuery("sb:milestones", () => api.listMilestones());
   // the social skin shows one project (repo) at a time: its milestones, its asks, its review cards.
@@ -252,6 +261,7 @@ export function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
   // console's order (Team, Chat, the pinned milestones, Other milestones, the console pages, your account); the social skin
   // differs only by its words (Campaigns), its hidden operator pages and Setup while something is unconnected.
   const w = useWords();
+  const product = useProductMark();
   const shows = useShows();
   const companyView = useCompanyView(); // parked unless the server turns it on
   const gapFinder = useGapFinder();
@@ -406,11 +416,11 @@ export function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
     <div className="flex h-full min-w-0 flex-col gap-4 overflow-y-auto overflow-x-hidden p-3">
     <AtOnce waitingOn={waitingOn}>
       {/* in the console skin the name at the top opens Home (the Home entry left the list). */}
-      <Link to="/" onClick={onNavigate} className="flex items-center gap-2.5 rounded-md px-2 pt-1" data-testid="brand" aria-label={`${w.appName}: Home`}>
-        <BrandMark brand={brandOf(w.appName)} />
+      <Link to="/" onClick={onNavigate} className="flex items-center gap-2.5 rounded-md px-2 pt-1" data-testid="brand" aria-label={`${product.name}: Home`}>
+        <BrandMark brand={product.brand} />
         {/* the name alone, centred on the mark. */}
         <span className="min-w-0 truncate font-brand text-lg font-semibold leading-none tracking-[-0.02em]" data-testid="brand-name">
-          {w.appName}
+          {product.name}
         </span>
         {apiMode === "mock" && <span className="ml-auto rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium uppercase text-amber-700 dark:text-amber-400">mock</span>}
       </Link>
@@ -1038,11 +1048,11 @@ export function useWide(win: Window | undefined = typeof window === "undefined" 
 }
 
 export function Layout() {
-  const w = useWords();
-  // the tab title is the world's family name (the console skin / the social product).
+  const product = useProductMark();
+  // the tab title is the world's family name (the console skin / the social product; EpicDesk in a clinic workspace).
   useEffect(() => {
-    document.title = w.appName;
-  }, [w.appName]);
+    document.title = product.name;
+  }, [product.name]);
   const [mobileOpen, setMobileOpen] = useState(false);
   const location = useLocation();
   useEffect(() => setMobileOpen(false), [location.pathname]);
@@ -1089,9 +1099,9 @@ export function Layout() {
           {/* the mark is the way Home on a phone: the bar itself keeps only Inbox, Chat and the mic (vn_87528e51). */}
           {/* below 480 px (every phone, the widest is 430) the mark stands alone: with the back arrow, the menu and the
               pills the name never fits whole there, and it is shown whole or not at all, never cut (vn_62a29765). */}
-          <NavLink to="/" end aria-label={`${w.appName} Home`} className="flex min-h-[40px] min-w-0 shrink-0 items-center gap-2 md:hidden" data-testid="topbar-brand">
-            <BrandMark brand={brandOf(w.appName)} className="h-6 w-6" />
-            <span className="whitespace-nowrap font-brand text-[17px] font-semibold tracking-[-0.02em] max-[479px]:hidden" data-testid="topbar-brand-name">{w.appName}</span>
+          <NavLink to="/" end aria-label={`${product.name} Home`} className="flex min-h-[40px] min-w-0 shrink-0 items-center gap-2 md:hidden" data-testid="topbar-brand">
+            <BrandMark brand={product.brand} className="h-6 w-6" />
+            <span className="whitespace-nowrap font-brand text-[17px] font-semibold tracking-[-0.02em] max-[479px]:hidden" data-testid="topbar-brand-name">{product.name}</span>
           </NavLink>
           <TopBarPills counts={counts} />
         </header>

@@ -17,6 +17,7 @@ import { PRODUCT_DEF_PATH, PRODUCTS_PATH, SCORECARD_PATH, SCORECARDS_PATH } from
 import { OBJECTIVE_SEARCH_PATH } from "@/lib/objectiveSearch";
 import { Empty } from "@/components/common";
 import { ErrorBoundary, PageBoundary } from "@/components/ErrorBoundary";
+import { DeskAppHead } from "@/components/deskAppHead";
 import { type ScreenId, type Skin, SkinProvider, skinFromFlag, useRoutes, useSkin, useWords } from "@/lib/skin";
 import { ProjectProvider } from "@/lib/project";
 import { CampaignRedirect } from "@/pages/social/CampaignRedirect";
@@ -271,6 +272,8 @@ export function App({ skin = skinFromFlag() }: { skin?: Skin }) {
               <AppRoutes />
               {/* the installed app: a link that would open a new window opens in place, so Back returns to the card. */}
               <InPlaceLinks />
+              {/* in an EpicDesk Clinic workspace the home-screen app is EpicDesk (name, icon, manifest). */}
+              <DeskAppHead />
               <CallWidget />
               <NoteWidget />
               {/* an open page (the installed app) picks up a new deploy: reloads when safe, else a Reload bar. */}

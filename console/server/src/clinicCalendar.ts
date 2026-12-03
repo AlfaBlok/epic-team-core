@@ -13,6 +13,8 @@ import { currentAuth } from "./auth/identity.js";
  *   the clinic's workspace (cloud.epicteam.app)                         the clinic server (EU, clinicServer.ts)
  *     /api/tenants/<ws>/clinic/calendar   page: Connect, pick ≤ 6       free_slots  ─ busy times of the picked calendars
  *        │ Connect ─▶ Google's Allow (the console's own Google client)  book_appointment ─ an event in the first calendar
+ *        │                                                              move_appointment ─ that event, or one the clinic put in
+ *        │                                                                                  under the caller's name, to a new free time
  *        │ ◀─ refresh token, sealed here (AES-GCM), never shown            free at that time, named in the answer
  *        └─ every 20 min: a fresh one-hour access token + the picks ──▶ held in memory there only
  *
@@ -48,7 +50,7 @@ export type Busy = { start: number; end: number }[];
 
 const API = "https://www.googleapis.com/calendar/v3";
 
-/** the three Google Calendar calls the receptionist needs. */
+/** the Google Calendar calls the receptionist needs: list, busy, insert (book), find and move. */
 export function googleCalendar(http: typeof fetch = fetch) {
   const get = async (access: string, url: string, init: RequestInit = {}) => {
     const r = await http(url, { ...init, headers: { authorization: `Bearer ${access}`, "content-type": "application/json", ...(init.headers ?? {}) }, signal: AbortSignal.timeout(8000) });
@@ -87,6 +89,24 @@ export function googleCalendar(http: typeof fetch = fetch) {
       });
       return { id: String(j.id), ...(j.htmlLink ? { link: String(j.htmlLink) } : {}) };
     },
+    /** the appointments in one calendar between two moments whose text holds a name (one the practice put in itself can be
+     * moved too, not only one the receptionist booked). */
+    async find(access: string, id: string, q: string, from: number, to: number): Promise<{ id: string; summary: string; start: number; end: number }[]> {
+      const qs = new URLSearchParams({ q, timeMin: new Date(from).toISOString(), timeMax: new Date(to).toISOString(), singleEvents: "true", orderBy: "startTime", maxResults: "10" });
+      const j = await get(access, `${API}/calendars/${encodeURIComponent(id)}/events?${qs}`);
+      return ((j.items ?? []) as any[])
+        .filter((x) => x.status !== "cancelled" && x.start?.dateTime)
+        .map((x) => ({ id: String(x.id), summary: String(x.summary ?? ""), start: Date.parse(x.start.dateTime), end: Date.parse(x.end?.dateTime ?? x.start.dateTime) }));
+    },
+    /** one appointment moved to a new time in the same calendar, keeping its length (the owner's words: "book and move"). */
+    async move(access: string, id: string, event: string, e: { date: string; time: string; minutes: number; tz: string }): Promise<{ id: string; link?: string }> {
+      const end = new Date(Date.parse(`${e.date}T${e.time}:00Z`) + e.minutes * 60_000).toISOString().slice(0, 16);
+      const j = await get(access, `${API}/calendars/${encodeURIComponent(id)}/events/${encodeURIComponent(event)}`, {
+        method: "PATCH",
+        body: JSON.stringify({ start: { dateTime: `${e.date}T${e.time}:00`, timeZone: e.tz }, end: { dateTime: `${end}:00`, timeZone: e.tz } }),
+      });
+      return { id: String(j.id), ...(j.htmlLink ? { link: String(j.htmlLink) } : {}) };
+    },
   };
 }
 
@@ -99,6 +119,11 @@ export function zonedMs(date: string, hm: string, tz = CLINIC_TZ): number {
   };
   const first = guess - off(guess);
   return guess - off(first);
+}
+
+/** the wall-clock HH:MM of a moment in a time zone. */
+export function hhmm(ms: number, tz = CLINIC_TZ): string {
+  return new Intl.DateTimeFormat("en-GB", { timeZone: tz, hourCycle: "h23", hour: "2-digit", minute: "2-digit" }).format(new Date(ms));
 }
 
 /** the calendars free for a slot of `minutes` at hm on date, in pick order. */

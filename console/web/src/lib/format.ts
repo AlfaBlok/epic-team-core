@@ -99,13 +99,26 @@ export function formatRelative(iso: string | null | undefined, now: Date = new D
   return diffMin > 0 ? `in ${magnitude(abs)}` : `${magnitude(abs)} ago`;
 }
 
+/**
+ * one date formatter per set of options and zone, made once. `toLocaleString` with options builds a new one on every
+ * call (it loads the zone names each time): in a large inbox every card's age label did that on each 30 s poll, the
+ * largest single cost of a poll on a phone. Same text as `toLocaleString("en-US", options)`.
+ */
+const formatters = new Map<string, Intl.DateTimeFormat>();
+export function dateFormatter(options: Intl.DateTimeFormatOptions): Intl.DateTimeFormat {
+  const key = JSON.stringify(options);
+  let f = formatters.get(key);
+  if (!f) formatters.set(key, (f = new Intl.DateTimeFormat("en-US", options)));
+  return f;
+}
+
 /** The exact timestamp, for a relative label's hover title: "Oct 24, 2026, 15:23 CST". Date-only values stay as is. */
 export function formatDateTime(iso: string | null | undefined, timeZone?: string): string {
   if (!iso) return "—";
   if (DATE_ONLY.test(iso)) return iso;
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
-  return d.toLocaleString("en-US", {
+  return dateFormatter({
     year: "numeric",
     month: "short",
     day: "numeric",
@@ -114,7 +127,7 @@ export function formatDateTime(iso: string | null | undefined, timeZone?: string
     hourCycle: "h23",
     timeZoneName: "short",
     ...(timeZone ? { timeZone } : {}),
-  });
+  }).format(d);
 }
 
 /** DoD progress label: "3/7", or "5 criteria" when the items are untracked (plain list, no checkboxes). */
