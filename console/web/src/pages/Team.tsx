@@ -15,6 +15,7 @@ import { blockedItems, useStatusBatch } from "@/lib/inbox";
 import { useSnoozes } from "@/lib/snooze";
 import { liveWorkers, OpenAsksContext, StateWord, stripLines, WORD_TONE } from "@/components/status";
 import { cn } from "@/lib/utils";
+import { CompactNowButton } from "@/components/compactNowButton";
 import { Button } from "@/components/ui/button";
 import { CardButton } from "@/components/ui/cardButton";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -374,11 +375,12 @@ export function TeamPage({
     <OpenAsksContext.Provider value={openAskCodes(waiting)}>
       {/* the owner: new cards wait behind a quiet "N new" line, so the card he reads never moves */}
       {(campaigns ? only !== "goals" : !settings) && <InboxNewLine visit={inboxPlace.visit} />}
+      {/* E948-S248 (note e-d1637e, "a button to compact inbox"): the Inbox's one action is Compact now, in both skins */}
       {!settings && (
         <PageHeader
           title={campaigns && only !== "inbox" ? "Home" : campaigns ? "Inbox" : w.team}
           description={inboxPage || only === "goals" ? undefined : "Your objectives, then what waits on you."}
-          actions={!inboxPage && campaigns && only !== "goals" ? actions : undefined}
+          actions={!inboxPage && campaigns && only !== "goals" ? actions : inboxPage && only !== "goals" ? <CompactNowButton /> : undefined}
         />
       )}
       {/* the Team desk manager's Call, one of the two Calls in each app */}

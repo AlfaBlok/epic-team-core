@@ -1,4 +1,5 @@
 import "./fetchSafeInstall.js"; // first: every outgoing answer is read in full (fetchSafe.ts)
+import { sshCompactNow } from "./inbox/compactNow.js";
 import { timerPhasesOn } from "./timerPhase.js";
 import { execFile, startSpawnHost } from "./spawnHost.js";
 import fs from "node:fs";
@@ -273,6 +274,8 @@ const app = createApp(db, {
     }),
     everyMs: process.env.CONSOLE_SCHEDULER === "0" || process.env.CONSOLE_REPO_INDEX === "0" ? 0 : REFRESH_MS,
   },
+  // E948-S248: the inbox's Compact now button runs the pass on the worker server over the same ssh access.
+  compactNow: vps3Ssh ? { run: sshCompactNow(vps3Ssh) } : undefined,
   // stall watch: real Run nows only with CONSOLE_STALL_WATCH=on (default off); GET /api/stall-watch is the dry list.
   // WhatsApp alerts to the owner (new asks/reviews batched + a daily summary) via the memory service's relay; CONSOLE_WA_NOTIFY=0 turns it off.
   whatsapp: { tickMs: process.env.CONSOLE_WA_NOTIFY === "0" || process.env.CONSOLE_SCHEDULER === "0" ? 0 : 2 * 60_000 },

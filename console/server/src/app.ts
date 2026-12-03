@@ -1,6 +1,7 @@
 import { leanJson } from "./leanJson.js";
 import { worldCompact } from "./inbox/compactGroups.js";
 import { compactWorldsStore, mountCompactWorlds } from "./inbox/compactWorlds.js";
+import { createCompactNow, mountCompactNow } from "./inbox/compactNow.js";
 import { answerCache } from "./answerCache.js";
 import { productsAdded } from "./voice/productNamed.js";
 import { phased } from "./timerPhase.js";
@@ -144,6 +145,7 @@ import { ensurePeople, mountPeople, mountPersonGate } from "./people/routes.js";
 import { clinicsIn, createClinicDemo, mountClinicDemo, publicDemo, clinicPublicBase } from "./clinicDemo.js";
 import { mountClinicWorkspace, workspacePlanRows } from "./clinicWorkspace.js";
 import { CALENDAR_API, CALENDAR_SCOPES, ENABLE_SCOPES, calendarLive, createClinicCalendar } from "./clinicCalendar.js";
+import { inviteSender, mountApptInvites } from "./clinicAppointmentInvite.js";
 import { mountWorkspaceAdmin } from "./workspaceAdmin.js";
 import { clinicTabs } from "./clinicChapters.js";
 import { createCrm } from "./crm/crm.js";
@@ -484,6 +486,7 @@ export function createApp(
     /** reads GitHub's referring sites of the public code page (gh api), for backlinks; absent = off (tests). */
     siteReferrers?: ((repo: string) => Promise<string[]>) | null;
     /** the owner's team state repo (CONSOLE_TEAM_REPO checkout, default `team`): sync period (unset = no timer; writes on a big-root change still happen). */ teamState?: { repo?: string; everyMs?: number; /** May this boot commit and push to the team repo (default teamRepoWrites(process.env)). */ write?: boolean };
+    /** E948-S248 the inbox's Compact now button: runs one world's compaction pass on the worker server (none = the button answers failed). */ compactNow?: { run?: (world: string) => Promise<string> };
     /** the desk's repo index: per-host scanner (none = rows stay as stored) and refresh period (unset = no background refresh). */ repoIndex?: { scan?: RepoScan; everyMs?: number };
     /** stall watch: real Run nows only when enabled (CONSOLE_STALL_WATCH=on) and the cycle is on; dry list always. */ stallWatch?: { enabled: boolean; everyMs?: number };
     /**
@@ -2025,6 +2028,17 @@ export function createApp(
   const compactWorlds = compactWorldsStore(db);
   const compactOf = () => worldCompact(store, read.reposRoot, (w) => compactWorlds.get(w));
   mountReview(api, review, store, attachments, () => worldPriorities(store, read.reposRoot), compactOf);
+  // E948-S248 (note e-d1637e): the Compact now button runs the same pass for the caller's world at once; the home world's
+  // record is its repo file, so its checkout is pulled when the pass ends and the inbox reads the new record.
+  const compactPuller = createRepoPuller({ git: (dir, args) => gitOut(120_000)(dir, args).then(() => undefined), onPulled: pulledSpines });
+  mountCompactNow(api, createCompactNow({
+    run: opts.compactNow?.run ?? (() => Promise.reject(new Error("this console cannot reach the worker server"))),
+    after: async (world) => {
+      if (world !== DEFAULT_TENANT) return;
+      const dir = resolveRepo(read.reposRoot, homeRepo())?.path;
+      if (dir) await compactPuller.pull(dir);
+    },
+  }));
   // the card quality check's model (scripts/card_qc.py on the worker host sends the screens and his words)
   mountQcJudge(api, opts.qcJudge ?? anthropicQcJudge(anthropicKey));
   // a card whose row left review before his press (another press, the team moved it) is found in its earlier
@@ -5232,6 +5246,7 @@ export function createApp(
     tabs: () => clinicTabs(clinicHome()),
     chaptersHere: (slug) => clinicDemo.chapters(slug),
     decideHere: (id, b) => clinicDemo.decideLearning(id, b),
+    feedbackHere: (call, b) => clinicDemo.feedback(call, b),
     callLinkHere: (c) => (c.boss ? publicDemo(c.slug, clinicDemo.demoLink(c.slug)) : undefined),
     setupLinkHere: (c) => clinicDemo.setupLink(c.slug),
     publicBase: clinicPublicBase,
@@ -5258,6 +5273,17 @@ export function createApp(
   });
   clinicCalendar.mount(api);
   clinicCalendar.start();
+  // the appointment invite a front desk sends on a call: the email and the WhatsApp go from here, the records stay
+  // with the clinic (clinicAppointmentInvite.ts); only to an owner's own address
+  if (!clinicDe) mountApptInvites(api, clinicDemo.appt, { staff: false });
+  const apptInvites = inviteSender({
+    ...(clinicDe ? { de: clinicDe } : { here: clinicDemo.appt }),
+    send: opts.clinicInviteMail ?? cloudflareSender().send,
+    from: process.env.CONSOLE_INVITE_FROM ?? siteConfig().clinicInviteFrom,
+    whatsapp: whatsapp?.urgentAsk ? (key, text) => whatsapp.urgentAsk!(key, text) : undefined,
+    base: clinicPublicBase,
+  });
+  apptInvites.start();
   // every workspace and its people, for the platform owner only, with Join and Leave (workspaceAdmin.ts)
   mountWorkspaceAdmin(api, { db, clinics: clinicsIn(clinicsDir) });
   mountInvites(api, clinicInvites, (slug) => clinicDemo.list().find((x) => x.slug === slug));

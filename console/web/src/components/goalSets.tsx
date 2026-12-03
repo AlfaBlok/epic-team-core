@@ -2037,6 +2037,51 @@ export function WheelsTable({
   );
 }
 
+/**
+ * Objective zero as the umbrella over his list (his note e-a731f3, 3 Dec: "the objective zero is like, like, do,
+ * does all the entire list of objectives make sense? And is it ordered in the correct sense? So these are like the two, two
+ * key results for the umbrella" and "It looked awkward the way it's done now"): one calm box above the numbered list, its
+ * two key results as two lines, never number 1 among the objectives it sits over.
+ */
+export function UmbrellaBox({ n, countFor }: { n: ScorecardNode; countFor?: (id: string) => { ask: number; review: number } }) {
+  const krs = keyResultsOf(n);
+  const c = countFor?.(n.id) ?? { ask: 0, review: 0 };
+  const goal = splitObjectiveName(titleOf(n)).goal || titleOf(n);
+  return (
+    <section className="rounded-xl border bg-card px-3 py-3 sm:px-4" data-testid="umbrella-box" data-set={n.id} aria-label={`Over all your objectives: ${goal}`}>
+      <div className="flex min-w-0 items-start justify-between gap-2">
+        <div className="grid min-w-0 gap-0.5">
+          <span className="text-xs text-muted-foreground">Over all your objectives</span>
+          <Link to={scorecardHref(n.id)} className="text-[15px] font-medium leading-6 text-foreground hover:underline [overflow-wrap:break-word]" data-testid="umbrella-name">
+            {goal}
+          </Link>
+        </div>
+        <span className="flex shrink-0 items-center gap-1 pt-1" data-testid="umbrella-counts">
+          {c.ask > 0 && <CountPill count={c.ask} tone="needs-you" title={PILL_TITLES["needs-you"](c.ask)} />}
+          {c.review > 0 && <CountPill count={c.review} tone="review" title={PILL_TITLES.review(c.review)} />}
+        </span>
+      </div>
+      <ul className="mt-2 grid gap-1.5" data-testid="umbrella-krs">
+        {krs.map((r) => (
+          <li key={r.label} className="flex min-w-0 items-start gap-2 text-sm leading-5" data-testid="umbrella-kr" data-state={r.state}>
+            <Dot state={r.state} />
+            <span className="min-w-0 [overflow-wrap:break-word]">
+              {r.label}
+              {r.value && <span className="text-muted-foreground"> · {r.value}</span>}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+/** the umbrella (objective zero) and the objectives under it, in his order. */
+export function splitUmbrella<T extends { n: ScorecardNode }>(sets: T[]): { umbrella?: T; listed: T[] } {
+  const umbrella = sets.find((s) => s.n.umbrella);
+  return { umbrella, listed: umbrella ? sets.filter((s) => s !== umbrella) : sets };
+}
+
 /** what his order does, said once on the objectives screen. */
 export const ORDER_RULE = "Your order decides what goes first: a higher objective's cards come first in your inbox, and its ready work gets workers first.";
 
@@ -2049,6 +2094,7 @@ export function GoalSetsPage() {
   const skin = useSkin().id;
   const sets = skinObjectives(data?.nodes, skin).map((n) => ({ n, krs: keyResultsOf(n) }));
   const allKrs = sets.flatMap((s) => s.krs);
+  const { umbrella, listed } = splitUmbrella(sets);
   return (
     <div className="mx-auto grid w-full min-w-0 max-w-5xl gap-3" data-testid="goal-sets-page">
       <AnswerBox
@@ -2068,8 +2114,9 @@ export function GoalSetsPage() {
       )}
       {/* the briefing walk and the 06:00 and 18:00 pictures moved to the Briefings section of the menu  */}
       {tab === "table" && <PersonaGapsLine />}
+      {tab === "table" && umbrella && <UmbrellaBox n={umbrella.n} countFor={inbox.countFor} />}
       {tab === "table" && (
-        <WheelsTable nodes={sets.map((x) => x.n)} countFor={inbox.countFor} />
+        <WheelsTable nodes={listed.map((x) => x.n)} countFor={inbox.countFor} />
       )}
       {tab === "table" && <InactiveObjectives />}
       {tab === "inbox" && (

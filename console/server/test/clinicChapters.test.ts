@@ -12,6 +12,8 @@ const DIR = fs.mkdtempSync(path.join(os.tmpdir(), "clinic-chapters-"));
 const base = { clinic: "Harbour Dental", city: "Galway", lang: "en", receptionist: "Aoife", hours: { lunes: ["08:30-13:00"], martes: ["08:30-13:00"], miércoles: ["08:30-13:00"], jueves: ["08:30-13:00"], viernes: ["08:30-13:00"] }, services: [{ name: "Scale and polish", price: "80 euro", minutes: 30 }] };
 fs.writeFileSync(path.join(DIR, "harbour-dental-demo.json"), JSON.stringify({ slug: "harbour-dental-demo", madeUp: true, ...base, training: [{ lesson: "Emergencies are booked the same day.", from: "Set-up meeting with the practice manager", at: "2026-11-29" }] }));
 fs.writeFileSync(path.join(DIR, "real-clinic.json"), JSON.stringify({ slug: "real-clinic", ...base, clinic: "Real Clinic" }));
+// a real practice that remembers only its own calls
+fs.writeFileSync(path.join(DIR, "own-memory.json"), JSON.stringify({ slug: "own-memory", ...base, clinic: "Own Memory", receptionist: "Sam", memory: "calls", tryUntil: "2027-12-31" }));
 // the company's own front desk (an `ours` clinic), first customer of itself
 fs.writeFileSync(path.join(DIR, "our-desk.json"), JSON.stringify({ slug: "our-desk", clinic: "Our Co", city: "Cork", lang: "en", ours: { name: "Sam's agent", person: "Sam" }, hours: { lunes: ["10:00-18:00"] }, services: [{ name: "Front desk", price: "150 euro a month" }], sales: { company: "Our Co", what: "One AI receptionist.", price: "150 euro a month", trialDays: 30, setup: "One call.", followUp: "a call with Sam" } }));
 const HOME = fs.mkdtempSync(path.join(os.tmpdir(), "clinic-home-"));
@@ -97,6 +99,29 @@ describe("EpicDesk Clinic chapters", () => {
     expect(h).toContain("Aoife answered 2 of 2 calls this week, remembered 1 returning caller");
     expect(h).toContain("Emergencies are booked the same day.");
     expect(h).toContain('data-customer="mary dale"');
+  });
+  // the owner's note ("it recognizes your customers and has a memory of the calls it had with it") and his
+  // 1 Dec words ("we don't update any records"): a practice with memory "calls" recalls a caller from her own calls only
+  it("a practice that remembers its calls knows a returning caller from her own earlier call, and keeps no record", async () => {
+    const { db, demo, app } = setup();
+    const c = loadClinics(DIR).get("own-memory")!;
+    expect(CLINIC_TOOLS(c).find((t) => t.name === "find_customer")?.description).toMatch(/your own earlier calls/);
+    expect(clinicPrompt(c)).toMatch(/# Callers you know/);
+    expect(await (await app.request("/api/public/clinic/own-memory")).text()).toContain('["find_customer","free_slots"');
+    now = Date.parse("2026-11-27T10:00:00Z");
+    const a = await demo.start("own-memory", "10.0.0.7");
+    expect((await demo.tool("own-memory", a.call, "find_customer", { name: "Robin Check" })).result).toMatch(/^New caller: you have no earlier call with Robin Check.*Nothing is added to the practice's records/);
+    demo.end("own-memory", a.call, { transcript: [{ who: "voice", text: "Hello" }, { who: "caller", text: "I would like an intro meeting about a voice agent" }] });
+    now += 3_600_000;
+    const b = await demo.start("own-memory", "10.0.0.8");
+    const r = (await demo.tool("own-memory", b.call, "find_customer", { name: "robin check." })).result;
+    expect(r).toMatch(/^Known caller: robin check\.? You have spoken before/);
+    expect(r).toContain('they said: "I would like an intro meeting about a voice agent"');
+    expect(db.prepare("SELECT COUNT(*) n FROM clinic_customers WHERE slug = 'own-memory'").get()).toEqual({ n: 0 });
+    expect((db.prepare("SELECT customer, caller FROM clinic_calls WHERE id = ?").get(b.call) as object)).toEqual({ customer: null, caller: "robin check" });
+    // another name is still new, and another practice never sees her calls
+    const d = await demo.start("own-memory", "10.0.0.9");
+    expect((await demo.tool("own-memory", d.call, "find_customer", { name: "Someone Else" })).result).toMatch(/^New caller/);
   });
   it("the demo's call page hands find_customer to the call, a real clinic's page does not", async () => {
     const { app } = setup();

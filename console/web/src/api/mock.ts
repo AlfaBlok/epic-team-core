@@ -1731,6 +1731,12 @@ const mockMail = () => ({
     /** the home world metered + unlimited; any other world a founding plan with a sample ledger. */
     /** a small sample book (the real one is built from the spines on the server). */
     /** two finished items waiting for review (the real list is fed by runs and checked live). */
+    async compactNow() {
+      return { state: "running" as const, startedAt: new Date().toISOString() };
+    },
+    async compactNowStatus() {
+      return { state: "idle" as const };
+    },
     async listReviewItems(q?: { state?: "snoozed" | "pending" | "backlog" }) {
       const snoozed = (i: ReviewItem) => !!i.snoozedUntil && Date.parse(i.snoozedUntil) > Date.now();
       if (q?.state === "pending") return ok(reviewItems.filter((i) => i.state === "pending_live"));

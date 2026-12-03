@@ -7,7 +7,7 @@ import { parseCompact, type CompactFile } from "./compactGroups.js";
 /**
  * E948-S246 every inbox of his compacted, not only the home world's (the owner's note, 3 Dec: "The inbox
  * compaction, um, is that live on the social product as well? I have a gigantic inbox there."). The one pass
- * (scripts/inbox_compact.py, every two hours) runs for each world with the same rule. The home world's record stays in its
+ * (scripts/inbox_compact.py, every six hours, E948-S248) runs for each world with the same rule. The home world's record stays in its
  * own repo (docs/inbox/compact.json); every other world's record is kept here, per workspace (`inbox_compact`), written
  * only through this console: the pass never writes another world's repo.
  *

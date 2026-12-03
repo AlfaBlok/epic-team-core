@@ -51,6 +51,8 @@ export interface Pursuit {
   milestones?: PursuitMilestone[];
   /** his Daily briefing switch: its key results and tester table go into his 06:00 and 18:00 briefings. */
   briefing?: boolean;
+  /** `"umbrella": true` in the file: objective zero, the umbrella over his list (his note e-a731f3: "it's the umbrella objective, which is like keeping all the other objectives in, in harmony"): drawn above the numbered list, never as number 1. */
+  umbrella?: boolean;
   /** his sidebar group (docs/pursuits.json `group`). */
   group?: ObjectiveGroup;
 }
@@ -293,6 +295,8 @@ export interface ScorecardNode {
   objective?: string;
   /** the short objective the sidebar and the page lead with, and whether the owner agreed it. */
   headline?: string;
+  /** `"umbrella": true` in the file: objective zero, the umbrella over his list (his note e-a731f3: "it's the umbrella objective, which is like keeping all the other objectives in, in harmony"): drawn above the numbered list, never as number 1. */
+  umbrella?: boolean;
   objectiveStatus?: "proposed" | "agreed";
   objectiveWas?: string;
   /** the file its declared rows come from (docs/scorecards/<id>.json in the home repo). */

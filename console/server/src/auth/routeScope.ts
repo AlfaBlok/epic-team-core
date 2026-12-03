@@ -349,6 +349,9 @@ export const TENANT_SAFE: [string, RegExp][] = [
   // the clinic that lives in the path workspace and its chapters page (clinicWorkspace.ts): only the clinic file
   // that names this workspace, read for its own members (the handler checks the session's workspace again)
   ["GET", new RegExp(`^/api/tenants/${ID}/clinic(/chapters)?$`)],
+  // its Inbox's two presses (clinicWorkspace.ts): a decision on what the receptionist proposes to learn, and a person's
+  // feedback on one of her calls, which wakes the clinic server's learner; the same clinic-file check
+  ["POST", new RegExp(`^/api/tenants/${ID}/clinic/(learnings/lp_[a-f0-9]{16}|feedback/cc_[a-f0-9]{24})$`)],
   // the clinic's own Google calendars (clinicCalendar.ts): its page, the hop to Google's Allow, the picks, disconnect;
   // the same clinic-file check and the handler checks the session's workspace again
   ["GET", new RegExp(`^/api/tenants/${ID}/clinic/calendar(/start)?$`)],
@@ -404,6 +407,8 @@ export const TENANT_SAFE: [string, RegExp][] = [
   // spine rows of the request-scoped store's milestones only, so another world's card id is not found (404); POST is a
   // refresh hint that stores nothing. routeJudge.test.ts (both directions)
   ["GET|POST", /^\/api\/review-items$/],
+  // E948-S248: the inbox's Compact now button, the caller's own world only (inbox/compactNow.ts reads the world from the scope)
+  ["GET|POST", /^\/api\/inbox\/compact\/now$/],
   ["GET", /^\/api\/red-line$/], // the world's own red line (its milestones' checkouts only)
   // his briefing: a campaign is found in the request-scoped store only (another world's id is a 404); an objective is the
   // home world's alone (the route refuses any other world). briefing.test.ts
@@ -509,6 +514,7 @@ export const DOOR_SAFE: [string, RegExp][] = [
   ["GET", new RegExp(`^/api/waiting-on-owner/${ID}$`)],
   ["POST", new RegExp(`^/api/waiting-on-owner/${ID}/(respond|snooze)$`)],
   ["GET|POST", /^\/api\/review-items$/],
+  ["GET|POST", /^\/api\/inbox\/compact\/now$/], // E948-S248 Compact now, the caller's own world (a door login is refused by the handler: owner only)
   ["GET", /^\/api\/review-goals(\/closed)?$/],
   ["POST", /^\/api\/(review-goals\/reopen|closed-cards\/comment|review-items\/reopen)$/],
   ["GET", /^\/api\/(closed-cards|sent-back-cards)$/],

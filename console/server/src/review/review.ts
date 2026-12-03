@@ -1439,7 +1439,7 @@ export function mountReview(
   store: Pick<Store, "listMilestones">,
   attachments?: Pick<Attachments, "cardText">,
   priorities?: () => PriorityLookup | undefined,
-  /** E948-S244: the inbox's topic groups (docs/inbox/compact.json, scripts/inbox_compact.py every two hours). */
+  /** E948-S244: the inbox's topic groups (docs/inbox/compact.json, scripts/inbox_compact.py every six hours and on Compact now, E948-S248). */
   compact?: () => CompactFile | undefined,
 ) {
   /** his words with the links of the files he sent along (a world's file only; another world's id is a 404). */

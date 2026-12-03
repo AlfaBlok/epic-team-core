@@ -6,6 +6,7 @@ import { Hono } from "hono";
 import { describe, expect, it } from "vitest";
 import { createClinicDemo, CLINIC_TOOLS, loadClinics, mountClinicDemo } from "../src/clinicDemo.js";
 import { calendarLive, googleCalendar, hhmm, zonedMs } from "../src/clinicCalendar.js";
+import { icsOf, inviteSender, mountApptInvites, saidEmail } from "../src/clinicAppointmentInvite.js";
 
 // The owner's words (3 Dec 2026: "which tools are available to this lady? ... The calendar seems to be something
 // that I need to be able to do"): the front desk books AND moves, in the clinic's Google calendar when it is connected,
@@ -13,6 +14,7 @@ import { calendarLive, googleCalendar, hhmm, zonedMs } from "../src/clinicCalend
 const DIR = fs.mkdtempSync(path.join(os.tmpdir(), "clinics-move-"));
 const hours = { lunes: ["09:00-14:00", "16:00-19:00"], martes: ["09:00-14:00", "16:00-19:00"], miércoles: ["09:00-14:00", "16:00-19:00"], jueves: ["09:00-14:00", "16:00-19:00"], viernes: ["09:00-14:00"] };
 const services = [{ name: "Intro meeting", price: "free", minutes: 30 }];
+fs.writeFileSync(path.join(DIR, "two-desk.json"), JSON.stringify({ slug: "two-desk", clinic: "Two Desk", city: "Testville", address: "1 Test Street", lang: "en", madeUp: true, receptionist: "Robin", hours, services, dentists: ["Carla Ruiz", "Mario Gil"] }));
 fs.writeFileSync(path.join(DIR, "desk-test.json"), JSON.stringify({ slug: "desk-test", clinic: "Desk Test", city: "Testville", lang: "en", madeUp: true, receptionist: "Robin", hours, services }));
 // Friday 27 Nov 2026, 11:00 in Madrid
 const NOW = Date.parse("2026-11-27T10:00:00Z");
@@ -61,13 +63,14 @@ function setup(withCalendar: boolean) {
   const demo = createClinicDemo({ db, clinics: () => loadClinics(DIR), key: async () => "k", eleven: () => ({ link: async () => ({ agentId: "a", signedUrl: "wss://signed/1" }) }), now: () => NOW, calendar, google: g.google });
   const api = new Hono();
   mountClinicDemo(api, demo);
+  mountApptInvites(api, demo.appt);
   const app = new Hono().route("/api", api);
-  return { db, app, g };
+  return { db, app, g, demo };
 }
 const post = (app: Hono, p: string, b: unknown = {}) => app.request(p, { method: "POST", headers: { "content-type": "application/json", "x-real-ip": "9.9.9.9" }, body: JSON.stringify(b) });
-async function call(app: Hono) {
-  const s = (await (await post(app, "/api/public/clinic/desk-test/calls")).json()) as { call: string };
-  return async (name: string, args: object) => ((await (await post(app, `/api/public/clinic/desk-test/calls/${s.call}/tool`, { name, args })).json()) as { result: string }).result;
+async function call(app: Hono, slug = "desk-test") {
+  const s = (await (await post(app, `/api/public/clinic/${slug}/calls`)).json()) as { call: string };
+  return async (name: string, args: object) => ((await (await post(app, `/api/public/clinic/${slug}/calls/${s.call}/tool`, { name, args })).json()) as { result: string }).result;
 }
 
 describe("the front desk's calendar: book and move", () => {
@@ -105,5 +108,58 @@ describe("the front desk's calendar: book and move", () => {
     const own = g.events.find((x) => x.id === "own1")!;
     expect([hhmm(own.start), (own.end - own.start) / 60_000]).toEqual(["09:00", 60]);
     expect(JSON.parse((db.prepare("SELECT data FROM clinic_bookings").get() as { data: string }).data)).toMatchObject({ event: "own1", calendarId: "two@example.com", movedFrom: "2026-12-02 10:00" });
+  });
+});
+
+describe("two people, the invite by email and WhatsApp (the owner's demo, 3 Dec)", () => {
+  it("with two people in the clinic's own list, she says who is free and books the one the caller wants", async () => {
+    const { app, db } = setup(false);
+    const tool = await call(app, "two-desk");
+    const slots = await tool("free_slots", { day: "2026-12-02" });
+    expect(slots).toMatch(/free at \d{2}:\d{2} \((Carla Ruiz|Mario Gil)( or (Carla Ruiz|Mario Gil))?\).*and with whom/);
+    const mario = await tool("free_slots", { day: "2026-12-02", with: "Mario" });
+    const hm = mario.match(/\d{2}:\d{2}/)![0];
+    expect(mario).toMatch(/Mario Gil/);
+    expect(await tool("book_appointment", { name: "Sam Host", service: "Intro meeting", date: "2026-12-02", time: hm, with: "Mario" })).toMatch(/^Booked: .* with Mario Gil/);
+    // Mario is taken at that time now; Carla may still be free then, never Mario
+    expect(await tool("free_slots", { day: "2026-12-02", with: "Mario" })).not.toContain(`${hm} (`);
+    expect(JSON.parse((db.prepare("SELECT data FROM clinic_bookings").get() as { data: string }).data)).toMatchObject({ calendar: "Mario Gil", minutes: 30 });
+  });
+
+  it("the invite goes only to an owner's own address, by email and WhatsApp, with a calendar link and file", async () => {
+    process.env.CLINIC_INVITE_OWNERS = "owner@example.com";
+    try {
+      const { app, demo } = setup(false);
+      const tool = await call(app, "two-desk");
+      expect(await tool("send_invite", { email: "owner@example.com" })).toMatch(/No appointment/);
+      const hm = (await tool("free_slots", { day: "2026-12-02" })).match(/\d{2}:\d{2}/)![0];
+      await tool("book_appointment", { name: "Sam Host", service: "Intro meeting", date: "2026-12-02", time: hm });
+      expect(await tool("send_invite", { email: "other@example.com" })).toMatch(/does not send email invites/);
+      expect(await tool("send_invite", { email: "owner at example dot com", phone: "+00 000" })).toMatch(/^Sent: the invite goes to owner@example.com and by WhatsApp/);
+      const mails: any[] = [];
+      const was: string[] = [];
+      const sender = inviteSender({ here: demo.appt, send: async (m) => (mails.push(m), { ok: true, id: "m1" }), from: "Desk <desk@example.com>", whatsapp: async (_k, t) => (was.push(t), { ok: true }), base: () => "https://clinic.example.com", now: () => NOW });
+      const [r] = await sender.once();
+      expect(r.state).toBe("sent");
+      expect(mails[0]).toMatchObject({ to: "owner@example.com", from: "Two Desk <desk@example.com>" });
+      expect(mails[0].text).toMatch(/calendar\.google\.com\/calendar\/render\?action=TEMPLATE/);
+      expect(was[0]).toMatch(/^Two Desk: Intro meeting at Two Desk with (Carla Ruiz|Mario Gil), Wednesday 2 December/);
+      // its calendar file opens with the key the mail carries, never without
+      const file = mails[0].text.match(/https:\/\/clinic\.example\.com(\S+)/)![1];
+      const ics = await app.request(file);
+      expect(ics.status).toBe(200);
+      expect(await ics.text()).toMatch(/BEGIN:VEVENT[\s\S]*DTSTART:20261202T\d{4}00Z/);
+      expect((await app.request(file.replace(/k=\w+/, "k=0"))).status).toBe(404);
+      // sent once
+      expect(await sender.once()).toEqual([]);
+    } finally {
+      delete process.env.CLINIC_INVITE_OWNERS;
+    }
+  });
+
+  it("reads an address said aloud and writes a calendar file", () => {
+    expect(saidEmail("Sam dot Host at Example dot com.")).toBe("sam.host@example.com");
+    expect(saidEmail("no email")).toBeUndefined();
+    expect(icsOf({ id: "ai_1", service: "Check-up", clinic: "X", with: "", date: "2026-12-02", time: "10:00", minutes: 30, tz: "Europe/Madrid", address: "", receptionist: "R" }, NOW)).toMatch(/DTSTART:20261202T090000Z\r\nDTEND:20261202T093000Z/);
   });
 });

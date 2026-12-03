@@ -119,7 +119,7 @@ export interface ReviewItem {
   /** the owner's level from the Prioritizer, with the why quoting him (the list comes sorted by it first). */
   ownerPriority?: OwnerPriority;
   /**
-   * E948-S244: the card sits with the other open cards on its topic (scripts/inbox_compact.py every two hours,
+   * E948-S244: the card sits with the other open cards on its topic (scripts/inbox_compact.py every six hours,
    * docs/inbox/compact.json): drawn beside them under one line linking the page that holds them all.
    */
   compact?: { id: string; topic: string; page?: string; size: number; at?: string };

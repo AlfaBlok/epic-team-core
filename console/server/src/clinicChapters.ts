@@ -5,6 +5,7 @@ import type { Clinic } from "./clinicDemo.js";
 import type { ClinicTicket } from "./clinicFollowUp.js";
 import { brandFoot, brandHead, brandNav } from "./clinicBrand.js";
 import type { LearnProposal } from "./clinicLearn.js";
+import type { Feedback, ProtocolResult } from "./clinicLearner.js";
 import type { Learning } from "./learnings.js";
 
 /**
@@ -18,7 +19,10 @@ import type { Learning } from "./learnings.js";
  *        └──▶ the Monday briefing: the same week, one WhatsApp picture to the owner (a briefing script in the home repo)
  *
  * The chapters are the ones of EpicDesk Clinic's product file (docs/totems/epic-desk-clinic.json `wheel.tabs`, kind data), the
- * same map every product has. Memory is on for the made-up demo clinics only: nothing about a real patient is kept.
+ * same map every product has. Memory is on for the made-up demo clinics, and for a practice whose clinic file says
+ * `"memory": "calls"`: she then recalls a caller from her OWN earlier calls, by the name
+ * said on them. Either way a call never makes, fills or changes a customer record (the owner, vn_9fe9b8c4: "we don't
+ * update any records"); the name is kept on the call itself, next to its transcript.
  */
 
 /** a customer's record carries at most this many earlier calls. */
@@ -55,8 +59,8 @@ export function clinicTabs(home: string | undefined): ChapterTab[] {
   }
 }
 
-/** memory is on for the made-up demo clinics only. */
-export const remembers = (c: Pick<Clinic, "madeUp">) => !!c.madeUp;
+/** memory is on for the made-up demo clinics and for a practice whose clinic file says `"memory": "calls"`. */
+export const remembers = (c: Pick<Clinic, "madeUp" | "memory">) => !!c.madeUp || c.memory === "calls";
 
 export function ensureCustomerTables(db: DB) {
   db.exec(`
@@ -70,7 +74,10 @@ export function ensureCustomerTables(db: DB) {
       PRIMARY KEY (slug, key)
     );
   `);
-  if (!(db.prepare("PRAGMA table_info(clinic_calls)").all() as { name: string }[]).some((c) => c.name === "customer")) db.exec("ALTER TABLE clinic_calls ADD COLUMN customer TEXT");
+  const cols = (db.prepare("PRAGMA table_info(clinic_calls)").all() as { name: string }[]).map((c) => c.name);
+  if (!cols.includes("customer")) db.exec("ALTER TABLE clinic_calls ADD COLUMN customer TEXT");
+  // who the caller said they were, on the call itself (her own memory of the call, never a customer record)
+  if (!cols.includes("caller")) db.exec("ALTER TABLE clinic_calls ADD COLUMN caller TEXT");
 }
 
 /** one person's key: the name as said, lower case, no accents or punctuation ("Mary Dale" = "mary dale."). */
@@ -85,16 +92,19 @@ export const customerKey = (name: string) =>
     .slice(0, 80);
 
 /**
- * The caller says they are this person. The call points at the record staff already keep under that name, and nothing
- * else: a call never makes a customer, never adds to one, never counts on one (the owner, vn_9fe9b8c4: "I can say
- * I'm Mrs. Dobfire ... we don't update any records"). An unknown name stays as said on the call itself, not checked.
+ * The caller says they are this person. The name is kept on this call (her own memory of it, `caller`), and the call
+ * points at the record staff already keep under that name when there is one (`customer`); nothing else: a call never
+ * makes a customer, never adds to one, never counts on one (the owner, vn_9fe9b8c4: "I can say I'm Mrs. Dobfire ...
+ * we don't update any records"). Known = staff keep a record of that name, or she has an earlier call under it.
  */
 export function knowCaller(db: DB, slug: string, call: string, name: string): { key: string; known: boolean } | undefined {
   const key = customerKey(name);
   if (key.length < 2) return undefined;
-  if (!db.prepare("SELECT 1 FROM clinic_customers WHERE slug = ? AND key = ?").get(slug, key)) return { key, known: false };
-  db.prepare("UPDATE clinic_calls SET customer = ? WHERE id = ?").run(key, call);
-  return { key, known: true };
+  db.prepare("UPDATE clinic_calls SET caller = ? WHERE id = ?").run(key, call);
+  const kept = !!db.prepare("SELECT 1 FROM clinic_customers WHERE slug = ? AND key = ?").get(slug, key);
+  if (kept) db.prepare("UPDATE clinic_calls SET customer = ? WHERE id = ?").run(key, call);
+  const before = !!db.prepare("SELECT 1 FROM clinic_calls WHERE slug = ? AND id != ? AND (customer = ? OR caller = ?) LIMIT 1").get(slug, call, key, key);
+  return { key, known: kept || before };
 }
 
 interface Booking {
@@ -135,7 +145,7 @@ export interface CustomerCall {
 }
 /** a person's earlier calls (not this one), newest first, each with what they asked, what was booked and noted. */
 export function earlierCalls(db: DB, slug: string, key: string, except = "", limit = RECORD_CALLS): CustomerCall[] {
-  const rows = db.prepare("SELECT id, started_at, transcript FROM clinic_calls WHERE slug = ? AND customer = ? AND id != ? ORDER BY started_at DESC LIMIT ?").all(slug, key, except, limit) as {
+  const rows = db.prepare("SELECT id, started_at, transcript FROM clinic_calls WHERE slug = ? AND (customer = ? OR caller = ?) AND id != ? ORDER BY started_at DESC LIMIT ?").all(slug, key, key, except, limit) as {
     id: string;
     started_at: string;
     transcript?: string;
@@ -163,9 +173,15 @@ export function earlierCalls(db: DB, slug: string, key: string, except = "", lim
 }
 
 /** what find_customer answers: the person's record, short, for the receptionist to use (never to read out). */
-export function callerRecord(db: DB, slug: string, key: string, name: string, call: string, isNew: boolean, today: string, en: boolean): string {
+export function callerRecord(db: DB, slug: string, key: string, name: string, call: string, isNew: boolean, today: string, en: boolean, own = false): string {
+  name = name.trim().replace(/[.,;!?]+$/, "");
   const calls = earlierCalls(db, slug, key, call);
   const next = appointmentsOf(db, slug, key).filter((a) => a.date >= today && a.call !== call);
+  // a practice that remembers only its own calls keeps no Customers: say so without naming them
+  if (own && (isNew || (!calls.length && !next.length)))
+    return en
+      ? `New caller: you have no earlier call with ${name}, so you have not spoken before. Nothing is added to the practice's records. Look after them as usual and do not ask their name again.`
+      : `Persona nueva: no hay ninguna llamada anterior con ${name}, así que no han hablado antes. No se añade nada a las fichas de la clínica. Atiéndala como siempre y no vuelva a pedir el nombre.`;
   if (isNew || (!calls.length && !next.length))
     return en
       ? `New caller: ${name} is not in Customers, so you have not spoken before. Nothing is added to Customers: the practice keeps its own records. Look after them as usual, take what they need as a note for the team, and do not ask their name again.`
@@ -196,7 +212,7 @@ export function callerRecord(db: DB, slug: string, key: string, name: string, ca
  * the routine tool test: she looked the caller up and asked for a phone instead); "carry on in the same turn" made it
  * 10 in 10. Asking the name first took her off free_slots the same way (3 in 10); "only after you have done what they
  * asked" made it 10 in 10. */
-export function customersPrompt(c: Pick<Clinic, "madeUp" | "lang">): string[] {
+export function customersPrompt(c: Pick<Clinic, "madeUp" | "memory" | "lang">): string[] {
   if (!remembers(c)) return [];
   return c.lang === "en"
     ? [
@@ -214,21 +230,25 @@ export function customersPrompt(c: Pick<Clinic, "madeUp" | "lang">): string[] {
 }
 
 /** the tool the receptionist calls with the caller's name (only on a clinic that remembers). */
-export const findCustomerTool = (c: Pick<Clinic, "madeUp" | "lang">) =>
+export const findCustomerTool = (c: Pick<Clinic, "madeUp" | "memory" | "lang">) =>
   !remembers(c)
     ? []
     : c.lang === "en"
       ? [
           {
             name: "find_customer",
-            description: "Looks the caller up in the practice's Customers by their name: whether you have spoken before, their appointments and earlier calls. Call it silently as soon as they give their name.",
+            description: c.madeUp
+              ? "Looks the caller up in the practice's Customers by their name: whether you have spoken before, their appointments and earlier calls. Call it silently as soon as they give their name."
+              : "Looks the caller up in your own earlier calls by their name: whether you have spoken before, what they asked and what was booked. Call it silently as soon as they give their name.",
             parameters: { properties: { name: { type: "string", description: "the caller's name as they said it" } }, required: ["name"] },
           },
         ]
       : [
           {
             name: "find_customer",
-            description: "Busca a la persona en Clientes de la clínica por su nombre: si ya han hablado, sus citas y sus llamadas anteriores. Llámela en silencio en cuanto diga su nombre.",
+            description: c.madeUp
+              ? "Busca a la persona en Clientes de la clínica por su nombre: si ya han hablado, sus citas y sus llamadas anteriores. Llámela en silencio en cuanto diga su nombre."
+              : "Busca a la persona en sus propias llamadas anteriores por su nombre: si ya han hablado, lo que pidió y lo reservado. Llámela en silencio en cuanto diga su nombre.",
             parameters: { properties: { name: { type: "string", description: "el nombre de la persona tal como lo dijo" } }, required: ["name"] },
           },
         ];
@@ -314,6 +334,12 @@ export interface ChaptersData {
   proposals?: LearnProposal[];
   /** her Learnings chapter, newest first: what the practice approved. */
   learned?: Learning[];
+  /** the feedback people gave on her calls, newest first, with what the learner did. */
+  feedback?: Feedback[];
+  /** each call against her protocol, rule by rule (clinicLearner.ts protocolChecks). */
+  protocol?: { call: string; at: string; checks: ProtocolResult[] }[];
+  /** each learning's proof: carried by the next call's instructions, and heard in her words. */
+  proof?: { text: string; at: string; state: "waiting" | "carried" | "missing"; call?: string; callAt?: string; heardOn?: string }[];
 }
 export interface InboxCard {
   /** the newest call of this caller */
@@ -330,6 +356,8 @@ export interface InboxCard {
   asked: string;
   /** what the agent did (settled) or what the team must do (task), one line each. */
   lines: string[];
+  /** the newest call's transcript, line by line (the owner: "you can actually see the transcript of how it was handled"). */
+  transcript?: { who: string; text: string }[];
 }
 
 /** how many calls the inbox reads, newest first. */
@@ -349,7 +377,8 @@ export function inboxCards(db: DB, slug: string, tickets?: (slug: string, call: 
   const out: InboxCard[] = [];
   const byCaller = new Map<string, InboxCard>();
   for (const r of rows) {
-    const said = (r.transcript ? (JSON.parse(r.transcript) as { who: string; text: string }[]) : []).filter((l) => l.who === "caller" && one(l.text));
+    const whole = r.transcript ? (JSON.parse(r.transcript) as { who: string; text: string }[]) : [];
+    const said = whole.filter((l) => l.who === "caller" && one(l.text));
     const books = (db.prepare("SELECT kind, date, time, data FROM clinic_bookings WHERE call_id = ? ORDER BY at").all(r.id) as { kind: string; date?: string; time?: string; data: string }[]).map((b) => ({
       ...b,
       d: JSON.parse(b.data) as Record<string, string | undefined>,
@@ -375,7 +404,7 @@ export function inboxCards(db: DB, slug: string, tickets?: (slug: string, call: 
     const key = r.customer || (name ? customerKey(name) : "");
     const had = key ? byCaller.get(key) : undefined;
     if (!had) {
-      const card: InboxCard = { call: r.id, calls: [r.id], at: r.started_at, state, who, asked, lines };
+      const card: InboxCard = { call: r.id, calls: [r.id], at: r.started_at, state, who, asked, lines, transcript: whole };
       out.push(card);
       if (key) byCaller.set(key, card);
       continue;
@@ -465,9 +494,23 @@ td.n{font-variant-numeric:tabular-nums}
 .inbox .acts{display:flex;flex-wrap:wrap;gap:8px}
 .inbox button{font:inherit;font-size:.875rem;padding:6px 14px;border-radius:999px;border:1px solid var(--rule);background:var(--paper);color:var(--ink);cursor:pointer}
 .inbox button.yes{background:var(--ink);color:var(--paper);border-color:var(--ink)}
+.inbox details{margin-top:8px}
+.inbox summary{cursor:pointer;font-size:.875rem;color:var(--ink-2)}
+.inbox ol.tr{list-style:none;padding:0;margin:8px 0 0;display:grid;gap:4px;font-size:.875rem}
+.inbox ol.tr li{border:0;padding:0;background:none}
+.inbox ol.tr b{display:inline;margin:0;font-weight:600}
+.inbox .proto{font-size:.8125rem;color:var(--muted);margin-top:6px}
+.inbox .proto.bad{color:var(--signal)}
+.inbox ul.checks{list-style:none;padding:0;margin:8px 0 0;font-size:.875rem;display:grid;gap:2px}
+.inbox ul.checks li{border:0;padding:0;background:none}
+.inbox .fb{margin-top:8px;font-size:.875rem}
+.inbox button.mic[aria-pressed="true"]{background:var(--signal);color:var(--paper);border-color:var(--signal)}
 :target{outline:2px solid var(--signal);outline-offset:6px;border-radius:4px}
 @media (max-width:40rem){.flow i{display:none}.flow div{flex-basis:100%}th:nth-child(3),td:nth-child(3){display:none}}
 `;
+
+/** Speak: the browser's own dictation fills the feedback box (no audio leaves the browser for us), marked as said. */
+const MIC_JS = `(function(){var R=window.SpeechRecognition||window.webkitSpeechRecognition;if(!R)return;document.querySelectorAll("form[data-testid=feedback-form]").forEach(function(f){var b=f.querySelector("button.mic"),t=f.querySelector("textarea"),v=f.querySelector("input[name=voice]");if(!b||!t)return;b.hidden=false;var r=null;b.addEventListener("click",function(){if(r){r.stop();return}r=new R();r.lang=f.getAttribute("data-lang")||"en";r.interimResults=true;r.continuous=true;var base=t.value?t.value+" ":"";r.onresult=function(e){var s="";for(var i=0;i<e.results.length;i++)s+=e.results[i][0].transcript;t.value=base+s;v.value="1"};r.onend=function(){r=null;b.setAttribute("aria-pressed","false");b.textContent="Speak"};b.setAttribute("aria-pressed","true");b.textContent="Stop";r.start()})})})();`;
 
 /** one clinic's chapters, one page: the answer, the loop drawn in one line, then each chapter of its product file. */
 export function chaptersPage(c: Clinic, d: ChaptersData): string {
@@ -513,7 +556,13 @@ ${
 <h3 style="margin-top:24px">What she learned from calls</h3>
 ${
   d.learned?.length
-    ? `<ul class="list" data-testid="learned">${d.learned.map((l) => `<li>${esc(l.text)}<span>${esc(l.from || "her Learnings")}, ${esc(sayDay(l.at))}</span></li>`).join("")}</ul>`
+    ? `<ul class="list" data-testid="learned">${d.learned
+        .map((l) => {
+          const pr = d.proof?.find((x) => x.text === l.text);
+          const st = !pr || pr.state === "waiting" ? "Waiting for her next call" : pr.state === "carried" ? `✓ In her instructions on her next call, ${when(pr.callAt!)}${pr.heardOn ? ", and she used it" : ""}` : `✗ Missing from her next call's instructions`;
+          return `<li>${esc(l.text)}<span>${esc(l.from || "her Learnings")}, ${esc(sayDay(l.at))}</span><span data-testid="learning-proof">${esc(st)}</span></li>`;
+        })
+        .join("")}</ul>`
     : `<p class="empty">Nothing yet. What she proposes on a call reaches her only after you approve it in the Inbox.</p>`
 }
 <p class="small" style="margin-top:12px">Also on her sheet: ${Object.values(c.hours).filter((h) => h.length).length} opening days, ${c.services.length} treatments with prices, ${(c.insurers ?? []).length} schemes, ${(c.notes ?? []).length} notes.</p>
@@ -527,20 +576,37 @@ ${w.couldNot.length ? `<ul class="list">${w.couldNot.map((n) => `<li>${esc(n)}<s
   };
   const learnCards = proposals
     .map(
-      (p) => `<li class="learn" data-proposal="${esc(p.id)}"><span class="st">${esc(who)} wants to learn this</span>
-<b>${esc(p.text)}</b><p>${p.about === "caller" ? `About a caller${p.who ? `, ${esc(p.who)}` : ""}` : "About the practice"}. She uses it on her next calls only if you approve it.</p>
+      (p) => `<li class="learn" data-proposal="${esc(p.id)}"${p.source === "feedback" ? ` data-source="feedback"` : ""}><span class="st">${p.source === "feedback" ? "From your feedback" : `${esc(who)} wants to learn this`}</span>
+<b>${esc(p.text)}</b><p>${
+        p.source === "feedback"
+          ? `You gave us feedback on a call, so the learner proposes ${esc(who)} learns this. Do you approve it?`
+          : `${p.about === "caller" ? `About a caller${p.who ? `, ${esc(p.who)}` : ""}` : "About the practice"}. She uses it on her next calls only if you approve it.`
+      }</p>${p.checks?.length ? `<ul class="checks" data-testid="learner-checks">${p.checks.map((k) => `<li>${k.ok === true ? "✓" : k.ok === false ? "✗" : "•"} ${esc(k.text)}</li>`).join("")}</ul>` : ""}
 <form method="post" action="learnings/${esc(p.id)}"><label class="small" for="t-${esc(p.id)}">Edit before you approve, if needed</label><textarea id="t-${esc(p.id)}" name="text" maxlength="240">${esc(p.text)}</textarea>
 <div class="acts"><button class="yes" name="action" value="approve" data-testid="learn-approve">Approve</button><button name="action" value="edit">Save edit</button><button name="action" value="reject" data-testid="learn-reject">Reject</button></div></form>
-<span class="meta">From a call · ${esc(when(p.at))}</span></li>`,
+<span class="meta">${p.source === "feedback" ? "From your feedback" : "From a call"} · ${esc(when(p.at))}</span></li>`,
     )
     .join("\n");
+  const protoOf = new Map((d.protocol ?? []).map((p) => [p.call, p.checks]));
+  const fbOf = (call: string) => (d.feedback ?? []).filter((f) => f.call === call);
+  const youSaid = (f: Feedback) =>
+    `<p class="fb" data-feedback="${esc(f.id)}">${f.voice ? "You said" : "You wrote"}: “${esc(cut(f.text, 160))}”${/[.!?…]$/.test(cut(f.text, 160)) ? "" : "."} ${
+      f.state === "new" ? "The learner is reading it." : f.state === "skipped" ? `The learner did not propose it: ${esc(f.why ?? "")}` : f.learnedAt ? `${esc(who)} learned it.` : proposals.some((p) => p.id === f.proposal) ? "The learner proposes a learning above, for your yes." : "Decided."
+    }</p>`;
+  const callCard = (x: InboxCard) => {
+    const checks = protoOf.get(x.call) ?? [];
+    const kept = checks.filter((k) => k.state === "pass").length;
+    const broke = checks.filter((k) => k.state === "fail");
+    return `<li class="${x.state}" data-call="${esc(x.call)}"${x.calls.length > 1 ? ` data-calls="${esc(x.calls.join(" "))}"` : ""}><span class="st">${x.state === "task" ? "Needs you" : `Settled by ${esc(who)}`}</span>
+<b>${esc(x.asked)}</b>${x.lines.map((l) => `<p>${esc(l)}</p>`).join("")}<span class="meta">${esc(x.who)}${x.calls.length > 1 ? ` · called ${x.calls.length} times` : ""} · ${x.calls.length > 1 ? "last " : ""}${esc(when(x.at))}</span>
+${checks.length ? `<p class="proto${broke.length ? " bad" : ""}" data-testid="protocol">${broke.length ? `Protocol: broke ${broke.length}: ${esc(broke.map((k) => k.rule.toLowerCase()).join(", "))}` : `Protocol: kept all ${kept} rules that applied`}</p>` : ""}
+${x.transcript?.length ? `<details data-testid="transcript"><summary>Transcript, ${x.transcript.length} lines</summary><ol class="tr">${x.transcript.map((l) => `<li><b>${l.who === "voice" ? esc(who) : "Caller"}:</b> ${esc(l.text)}</li>`).join("")}</ol></details>` : ""}
+${fbOf(x.call).map(youSaid).join("")}
+<details class="give"><summary>Give feedback</summary><form method="post" action="feedback/${esc(x.call)}" data-testid="feedback-form" data-lang="${c.lang === "en" ? "en-IE" : c.lang === "ca" ? "ca-ES" : "es-ES"}"><label class="small" for="f-${esc(x.call)}">What should ${esc(who)} do next time? Type it or press Speak.</label><textarea id="f-${esc(x.call)}" name="text" maxlength="1000" required></textarea><input type="hidden" name="voice" value="0">
+<div class="acts"><button class="yes" data-testid="feedback-send">Give feedback</button><button type="button" class="mic" aria-pressed="false" hidden>Speak</button></div></form></details></li>`;
+  };
   const inbox = d.inbox.length || proposals.length
-    ? `<ul class="inbox">${learnCards}${d.inbox
-        .map(
-          (x) => `<li class="${x.state}" data-call="${esc(x.call)}"${x.calls.length > 1 ? ` data-calls="${esc(x.calls.join(" "))}"` : ""}><span class="st">${x.state === "task" ? "Needs you" : `Settled by ${esc(who)}`}</span>
-<b>${esc(x.asked)}</b>${x.lines.map((l) => `<p>${esc(l)}</p>`).join("")}<span class="meta">${esc(x.who)}${x.calls.length > 1 ? ` · called ${x.calls.length} times` : ""} · ${x.calls.length > 1 ? "last " : ""}${esc(when(x.at))}</span></li>`,
-        )
-        .join("\n")}</ul>`
+    ? `<ul class="inbox">${learnCards}${d.inbox.map(callCard).join("\n")}</ul>`
     : `<p class="empty">Nothing yet. Every caller who speaks lands here as one card, however often they call.</p>`;
   const tabs = d.tabs.filter((t) => section[t.id]);
   return `<!doctype html>
@@ -565,5 +631,6 @@ ${tabs.map((t) => `<section class="ch" id="${esc(t.id)}"><h2>${esc(t.label)}</h2
 </section>
 </main>
 ${brandFoot({ company: c.sales?.company ?? "EpicDesk", contact: c.sales?.contact, legal: c.sales?.legal, note: c.madeUp ? "A demo clinic: its patients and calls are made up or test calls. Only the clinic's owner sees this page." : "Only the clinic's owner sees this page." })}
+<script>${MIC_JS}</script>
 </body></html>`;
 }

@@ -704,6 +704,9 @@ export interface ApiClient {
   /** "done, waiting for your review" (Team home); approve closes an item, relaunch wakes its persona with the feedback. */
   /** `snoozed` = the items in review the owner snoozed (the default list leaves them out). */
   listReviewItems(q?: { state?: "snoozed" | "pending" | "backlog" }): Promise<ReviewItem[]>;
+  /** E948-S248 the inbox's Compact now button: this world's merge pass now (start) and its last run (read). */
+  compactNow(): Promise<CompactNowRun>;
+  compactNowStatus(): Promise<CompactNowRun>;
   /** the feed's goal headers (Done-means bar, running / parked / in work, steps closed by themselves). */
   listReviewGoals(): Promise<ReviewGoal[]>;
   /** Q3: goals the owner closed (what each hides), and Reopen (one spine commit). */
@@ -752,4 +755,13 @@ export interface ApiClient {
 
   /** Optional push of out-of-band changes (the mock uses it when a simulated run finishes). */
   subscribe?(listener: () => void): () => void;
+}
+
+/** E948-S248: one world's Compact now run (GET/POST /api/inbox/compact/now). */
+export interface CompactNowRun {
+  world?: string;
+  state: "idle" | "running" | "done" | "failed";
+  startedAt?: string;
+  finishedAt?: string;
+  result?: string;
 }

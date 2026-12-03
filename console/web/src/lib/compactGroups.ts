@@ -1,7 +1,7 @@
 /**
  * E948-S244 his inbox compacted (the owner's note e-25438b, 3 Dec: "I'm loading the context once ... I still feel like a
  * lot of the cards are related"): the cards of one topic (the server stamps `compact`, from docs/inbox/compact.json
- * that scripts/inbox_compact.py writes every two hours) sit side by side where the first of them would be, under one
+ * that scripts/inbox_compact.py writes every six hours) sit side by side where the first of them would be, under one
  * line that links the page holding them all. Every card stays whole with its own buttons; nothing leaves a list or a count.
  */
 export interface Compactable {

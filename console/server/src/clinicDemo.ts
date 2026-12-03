@@ -7,7 +7,8 @@ import { z } from "zod";
 import type { DB } from "./db.js";
 import { clientAddress } from "./clientAddress.js";
 import { ELEVEN_VOICE_ID, ELEVEN_VOICE_ID_ES, type CallLang, type ElevenCalls } from "./voice/elevenAgent.js";
-import { CLINIC_TTS_MODEL, clinicAgentSpec, makeVoiceAgent, specHash } from "./voiceAgentMaker.js";
+import { CLINIC_TTS_MODEL, clinicAgentSpec, makeVoiceAgent, specHash, type AgentSpec } from "./voiceAgentMaker.js";
+import { contextOf, createLearner, learningProof, protocolChecks, type CallRecord } from "./clinicLearner.js";
 import { VoiceError } from "./voice/voice.js";
 import { sites } from "./identity.js";
 import { tracePage, type FollowUp } from "./clinicFollowUp.js";
@@ -17,6 +18,7 @@ import { activationPage, clinicPlan, ensureClinicPlans, planOn } from "./clinicP
 import { brandFoot, brandHead, brandNav } from "./clinicBrand.js";
 import { oursPage } from "./clinicOurs.js";
 import { freeCalendars, googleCalendar, hhmm, zonedMs, type CalendarLiveStore } from "./clinicCalendar.js";
+import { INVITES_PER_CALL, inviteOwners, inviteStore, ownerAddress, saidEmail } from "./clinicAppointmentInvite.js";
 import { demoKey, twoSidedPage, validDemoKey, type ClinicBoss } from "./clinicBoss.js";
 import { LEARN_TOOL, LearnError, createLearn, learnTool, learningWriter } from "./clinicLearn.js";
 import type { FileWrite } from "./clinicFollowUp.js";
@@ -81,6 +83,8 @@ export interface Clinic {
   city: string;
   address?: string;
   madeUp?: boolean;
+  /** "calls" = she recalls a caller from her own earlier calls (never a customer record). */
+  memory?: "calls";
   /** one of our own test clinics (a real-looking config, not made up): its checkout always stays on Stripe test. */
   payTest?: boolean;
   receptionist?: string;
@@ -185,6 +189,8 @@ export const clinicIn = z.object({
   city: z.string().min(2).max(80),
   address: z.string().max(200).optional(),
   madeUp: z.boolean().optional(),
+  /** "calls" = she recalls a caller from her own earlier calls (a real practice; never a customer record). */
+  memory: z.enum(["calls"]).optional(),
   payTest: z.boolean().optional(),
   receptionist: z.string().max(40).optional(),
   hours: z.record(z.array(range).max(4)),
@@ -580,7 +586,7 @@ export function clinicPrompt(c: Clinic): string {
     "# Cómo atiendes a un paciente",
     "1. Pregunta qué tipo de visita necesita (revisión, limpieza, un tratamiento o una cita de urgencia), nunca por qué ni qué le pasa. Si no sabe el tratamiento, ofrece una primera visita.",
     "2. Pregunta qué día le viene bien y llama a free_slots con ese día tal como lo dice (por ejemplo \"el martes\", \"mañana\", \"3 de diciembre\"). Ofrece como mucho tres horas de las que devuelve. Nunca inventes una hora libre.",
-    "3. Cuando elija una hora, pide su nombre y llama a book_appointment con el nombre, el tratamiento, la fecha (la que devolvió free_slots, AAAA-MM-DD) y la hora. Después repite el día, la hora y el tratamiento en una frase.",
+    "3. Cuando elija una hora, pide su nombre y llama a book_appointment con el nombre, el tratamiento, la fecha (la que devolvió free_slots, AAAA-MM-DD) y la hora, y con la persona cuando free_slots dijo quién está libre. Después repite el día, la hora, el tratamiento y la persona en una frase, y ofrece enviarle la invitación por email y WhatsApp: si la quiere, pide su email (y su móvil para el WhatsApp) y llama a send_invite.",
     "4. Para cambiar una cita, pide su nombre y el día de la cita que tiene, llama a free_slots con el nuevo día que quiere y después a move_appointment con el nombre, el día de la cita actual, la nueva fecha (AAAA-MM-DD) y la nueva hora; repite el nuevo día y hora en una frase. Para anularla, apúntalo con file_ticket.",
     "5. Precios, horarios, seguros y cómo llegar: solo lo que está arriba. Si no lo sabes, dilo y ofrece que recepción le llame.",
     "Nunca das consejo médico ni dices qué significa un dolor. Si es una urgencia grave (mucho sangrado, hinchazón que dificulta respirar, un golpe fuerte en la cara), dile que llame al 112. Si tiene dolor, ofrece la primera cita de urgencia libre.",
@@ -666,7 +672,7 @@ export function clinicPromptEn(c: Clinic): string {
     "# How you look after a patient",
     "1. Ask what kind of visit they need (a check-up, a cleaning, a treatment or an emergency appointment), never why or what is wrong. If they do not know the treatment, offer a check-up.",
     "2. Ask which day suits and call free_slots with the day as they say it (for example \"Tuesday\", \"tomorrow\", \"3 December\"). Offer at most three of the times it returns. Never make up a free time.",
-    "3. When they pick a time, ask their name and call book_appointment with the name, the treatment, the date (the one free_slots returned, YYYY-MM-DD) and the time. Then repeat the day, time and treatment in one sentence.",
+    "3. When they pick a time, ask their name and call book_appointment with the name, the treatment, the date (the one free_slots returned, YYYY-MM-DD) and the time, and with the person when free_slots named who is free. Then repeat the day, time, treatment and person in one sentence, and offer to send the invite by email and WhatsApp: if they want it, ask their email (and mobile for the WhatsApp) and call send_invite.",
     "4. To move an appointment, ask their name and the day it is on now, call free_slots for the day they want instead, then call move_appointment with the name, the day it is on now, the new date (YYYY-MM-DD) and the new time, and repeat the new day and time in one sentence. To cancel one, file a ticket for the front desk.",
     "5. Prices, hours, schemes, insurance and directions: only what is above. If you do not know, say so and file a ticket so the team rings back.",
     "Never give medical advice or say what a pain means. In a serious emergency (heavy bleeding, swelling that makes breathing hard, a hard knock to the face) tell them to ring 999 or 112. If they are in pain, offer the first free emergency slot.",
@@ -805,17 +811,22 @@ const CLINIC_TOOLS_EN = (c: Clinic) => [
   {
     name: "free_slots",
     description: "The practice's free times on a day. Pass the day as the person says it (today, tomorrow, Tuesday, 3 December) or a date YYYY-MM-DD.",
-    parameters: { properties: { day: { type: "string", description: "the day the person asks for" }, part: { type: "string", description: "optional: morning or afternoon" } }, required: ["day"] },
+    parameters: { properties: { day: { type: "string", description: "the day the person asks for" }, part: { type: "string", description: "optional: morning or afternoon" }, with: { type: "string", description: "optional: the person they want to see" } }, required: ["day"] },
   },
   {
     name: "book_appointment",
     description: "Books a patient into a free time that free_slots returned.",
-    parameters: { properties: { name: { type: "string", description: "the patient's name" }, service: { type: "string", description: "the treatment" }, date: { type: "string", description: "the date YYYY-MM-DD" }, time: { type: "string", description: "the time HH:MM" } }, required: ["name", "service", "date", "time"] },
+    parameters: { properties: { name: { type: "string", description: "the patient's name" }, service: { type: "string", description: "the treatment" }, date: { type: "string", description: "the date YYYY-MM-DD" }, time: { type: "string", description: "the time HH:MM" }, with: { type: "string", description: "optional: the person they chose, as free_slots named them" } }, required: ["name", "service", "date", "time"] },
   },
   {
     name: "move_appointment",
     description: "Moves a patient's appointment to a new free time, in the practice's calendar.",
     parameters: { properties: { name: { type: "string", description: "the patient's name" }, date: { type: "string", description: "the day the appointment is on now, YYYY-MM-DD or as they say it" }, time: { type: "string", description: "optional: its time now HH:MM" }, new_date: { type: "string", description: "the new date YYYY-MM-DD" }, new_time: { type: "string", description: "the new time HH:MM" } }, required: ["name", "date", "new_date", "new_time"] },
+  },
+  {
+    name: "send_invite",
+    description: "Sends the invite of the appointment booked or moved on this call by email, and by WhatsApp when they ask, with a link to add it to their calendar.",
+    parameters: { properties: { email: { type: "string", description: "their email address" }, phone: { type: "string", description: "optional: their mobile, for the WhatsApp" } }, required: ["email"] },
   },
   ...(c.sales
     ? [
@@ -862,7 +873,7 @@ const CLINIC_TOOLS_ES = (c: Clinic) => [
   {
     name: "free_slots",
     description: "Las horas libres de la clínica en un día. Pásale el día tal como lo dice la persona (hoy, mañana, el martes, 3 de diciembre) o una fecha AAAA-MM-DD.",
-    parameters: { properties: { day: { type: "string", description: "el día que pide la persona" }, part: { type: "string", description: "opcional: mañana o tarde" } }, required: ["day"] },
+    parameters: { properties: { day: { type: "string", description: "el día que pide la persona" }, part: { type: "string", description: "opcional: mañana o tarde" }, with: { type: "string", description: "opcional: la persona con quien quiere la cita" } }, required: ["day"] },
   },
   {
     name: "book_appointment",
@@ -873,6 +884,7 @@ const CLINIC_TOOLS_ES = (c: Clinic) => [
         service: { type: "string", description: "el tratamiento" },
         date: { type: "string", description: "la fecha AAAA-MM-DD" },
         time: { type: "string", description: "la hora HH:MM" },
+        with: { type: "string", description: "opcional: la persona que eligió, como la nombró free_slots" },
       },
       required: ["name", "service", "date", "time"],
     },
@@ -890,6 +902,11 @@ const CLINIC_TOOLS_ES = (c: Clinic) => [
       },
       required: ["name", "date", "new_date", "new_time"],
     },
+  },
+  {
+    name: "send_invite",
+    description: "Envía la invitación de la cita reservada o cambiada en esta llamada por email, y por WhatsApp si lo pide, con un enlace para añadirla a su calendario.",
+    parameters: { properties: { email: { type: "string", description: "su email" }, phone: { type: "string", description: "opcional: su móvil, para el WhatsApp" } }, required: ["email"] },
   },
   ...(c.sales
     ? [
@@ -1046,7 +1063,20 @@ export function createClinicDemo(d: ClinicDeps) {
   ensureClinicPlans(db);
   const now = d.now ?? Date.now;
   // a receptionist proposes a learning on a call; only the practice's approval writes it to her Learnings (clinicLearn.ts)
-  const learn = createLearn({ db, now, write: learningWriter(d.writeRepo) });
+  // a person's feedback on a call wakes the learner (clinicLearner.ts), its own step, never the call's prompt;
+  // it proposes one card here, and each decision lands on the event log
+  let learner: ReturnType<typeof createLearner> | undefined;
+  const learn = createLearn({ db, now, write: learningWriter(d.writeRepo), onDecided: (id, st, text) => learner?.decided(id, st, text) });
+  learner = createLearner({ db, now, clinic: (slug) => d.clinics().get(slug), propose: (c, call, text, from) => learn.fromFeedback(c, call, text, from), pendingTexts: (slug) => learn.pending(slug).map((p) => p.text) });
+  setImmediate(() => {
+    try {
+      learner!.sweep();
+    } catch {
+      /* the next view sweeps again */
+    }
+  });
+  // the spec each door was last built from, so a call records what her instructions carried (call.context)
+  const specs = new Map<string, AgentSpec>();
   const doors = new Map<string, ElevenCalls>();
   const setting = (k: string) => (db.prepare("SELECT value FROM voice_settings WHERE key = ?").get(k) as { value: string } | undefined)?.value;
   const setSetting = (k: string, v: string) => void db.prepare("INSERT INTO voice_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(k, v);
@@ -1076,6 +1106,7 @@ export function createClinicDemo(d: ClinicDeps) {
     // the two-agent demo: the receptionist hands over to the rep and back, each the other's agent on the account
     const other = !c0.rep || kind === "setup" || kind === "boss" ? undefined : setting(kind === "sales" ? `eleven_clinic_${c.slug}_agent_id` : `eleven_clinic_sales_${c.slug}_agent_id`) || undefined;
     const spec = clinicAgentSpec(c, kind, other);
+    specs.set(`${c.slug}|${kind}`, spec);
     const at = `${c.slug}|${kind}|${specHash(spec)}`;
     let x = doors.get(at);
     if (!x) {
@@ -1091,6 +1122,32 @@ export function createClinicDemo(d: ClinicDeps) {
     return c;
   };
   const iso = () => new Date(now()).toISOString();
+  /** a clinic's receptionist calls as the checks read them, newest first. */
+  const callRecords = (slug: string, limit = 30): CallRecord[] =>
+    (db.prepare("SELECT id, slug, started_at, kind, transcript, context FROM clinic_calls WHERE slug = ? AND kind = 'reception' ORDER BY started_at DESC LIMIT ?").all(slug, limit) as any[]).map((r) => ({
+      id: r.id,
+      slug: r.slug,
+      startedAt: r.started_at,
+      kind: r.kind,
+      transcript: r.transcript ? JSON.parse(r.transcript) : [],
+      bookings: db.prepare("SELECT kind, date, time FROM clinic_bookings WHERE call_id = ?").all(r.id) as CallRecord["bookings"],
+      ...(r.context ? { context: JSON.parse(r.context) } : {}),
+    }));
+  /** feedback, events, protocol checks per call and the proof of each learning. */
+  const learningTrack = (slug: string) => {
+    const c = clinic(slug);
+    const calls = callRecords(slug);
+    const greeting = clinicAgentSpec(c).firstMessage();
+    const approved = new Map(learn.list(slug, 200).filter((p) => p.status === "approved").map((p) => [p.finalText ?? p.text, p.decidedAt ?? p.at]));
+    const learned = readLearnings(voiceAgentSlug(slug, "reception")).lines.map((l) => ({ ...l, at: approved.get(l.text) ?? l.at }));
+    return {
+      slug,
+      feedback: learner!.list(slug),
+      events: learner!.events(slug),
+      protocol: calls.filter((x) => x.transcript.length).map((x) => ({ call: x.id, at: x.startedAt, checks: protocolChecks(c, x, greeting) })),
+      proof: learningProof(learned, calls),
+    };
+  };
   const visitorHash = (addr: string) => crypto.createHash("sha256").update(`clinic|${addr}`).digest("hex").slice(0, 16);
   const liveCall = (slug: string, id: string) => {
     const r = db.prepare("SELECT * FROM clinic_calls WHERE id = ? AND slug = ?").get(id, slug) as any;
@@ -1103,6 +1160,8 @@ export function createClinicDemo(d: ClinicDeps) {
       db.prepare("INSERT INTO voice_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO NOTHING").run(k, crypto.randomBytes(24).toString("hex"));
     return (db.prepare("SELECT value FROM voice_settings WHERE key = ?").get(k) as { value: string }).value;
   };
+  // the appointment invites waiting to go out by email and WhatsApp (clinicAppointmentInvite.ts)
+  const appt = inviteStore(db, d.clinics, secret);
   const saved = (id: string): ClinicObjective[] =>
     (db.prepare("SELECT data FROM clinic_setup WHERE call_id = ? ORDER BY n").all(id) as { data: string }[]).map((r) => JSON.parse(r.data));
   const setupTool = async (c: Clinic, id: string, name: string, args: Record<string, unknown>): Promise<{ result: string }> => {
@@ -1226,6 +1285,8 @@ export function createClinicDemo(d: ClinicDeps) {
       return { shot: read(c.brand?.shot), logo: read(c.brand?.logoFile) ?? c.brand?.logo, team: read(c.brand?.team) };
     },
     list: () => [...d.clinics().values()],
+    /** the appointment invites: what waits to go out, their outcome, the calendar file (clinicAppointmentInvite.ts). */
+    appt,
     /** the voice an accented clinic speaks with: the library voice found, or why the default speaks. */
     voiceOf: (c: Clinic) => (c.voiceAccent ? (setting(`eleven_voice_accent_${c.voiceAccent}`) ?? "looking") : c.voiceId ?? "default"),
     /** one scan per open of the call page, with the letter's code when the link carries one (?c=). */
@@ -1285,8 +1346,10 @@ export function createClinicDemo(d: ClinicDeps) {
     /** EpicDesk Clinic's chapters of one clinic: Agent, Customers, Calls, Training and the Monday briefing (clinicChapters.ts). */
     chapters(slug: string) {
       const c = clinic(slug);
+      learner!.sweep();
+      const lt = learningTrack(slug);
       const data = chaptersData(db, c, now(), clinicTabs(d.home?.()), c.voiceAccent ? (setting(`eleven_voice_accent_${c.voiceAccent}`) ?? "looking") : c.voiceId ?? "default", d.followUp?.tickets);
-      return chaptersPage(c, { ...data, proposals: learn.pending(c.slug), learned: [...readLearnings(voiceAgentSlug(c.slug, "reception")).lines].reverse() });
+      return chaptersPage(c, { ...data, proposals: learn.pending(c.slug), learned: [...readLearnings(voiceAgentSlug(c.slug, "reception")).lines].reverse(), feedback: lt.feedback, protocol: lt.protocol, proof: lt.proof });
     },
     /** her proposals (pending first) and her approved Learnings, for the checks and the proof. */
     learnings(slug: string) {
@@ -1294,6 +1357,20 @@ export function createClinicDemo(d: ClinicDeps) {
       const agent = voiceAgentSlug(c.slug, "reception");
       return { slug, agent, pending: learn.pending(slug), proposals: learn.list(slug), learned: readLearnings(agent) };
     },
+    /** a person's feedback on one call (the inbox's Give feedback): the event, and the learner woken (clinicLearner.ts). */
+    feedback(call: string, b: { text: string; by?: string; voice?: boolean; slug?: string }) {
+      const r = db.prepare("SELECT slug FROM clinic_calls WHERE id = ?").get(call) as { slug: string } | undefined;
+      if (!r || (b.slug && b.slug !== r.slug)) throw new VoiceError(404, "no_call", "No such call.");
+      try {
+        return learner!.give(clinic(r.slug), call, b);
+      } catch (e) {
+        const x = e as { status?: number; code?: string; message: string };
+        if (x.status) throw new VoiceError(x.status as 400, x.code ?? "error", x.message);
+        throw e;
+      }
+    },
+    /** the whole learning track of one clinic: feedback, the event log, each call against her protocol, each learning's proof. */
+    learningTrack: (slug: string) => learningTrack(slug),
     /** the practice's decision on one proposal: approve (with its text as edited), edit, or reject (clinicLearn.ts). */
     decideLearning: (id: string, b: { action: string; text?: string; by?: string; slug?: string }) => learn.decide(id, b, d.clinics().get(learn.get(id)?.slug ?? "")),
     /** the Monday briefing of one clinic: its last seven days, as lines and a caption (the home repo's briefing script sends it). */
@@ -1335,6 +1412,9 @@ export function createClinicDemo(d: ClinicDeps) {
       const link = await door(c, kind).link(clinicLang(c));
       const id = `cc_${crypto.randomBytes(12).toString("hex")}`;
       db.prepare("INSERT INTO clinic_calls (id, slug, started_at, visitor, code, kind) VALUES (?, ?, ?, ?, ?, ?)").run(id, slug, iso(), v, letterCode(code) ?? null, kind);
+      // what her instructions carried at this call's start, read from the very prompt the door was built with
+      const sp = specs.get(`${slug}|${kind}`);
+      if (sp) learner!.recordContext(slug, id, contextOf(voiceAgentSlug(slug, sp.role), sp.prompt(), specHash(sp)));
       return { call: id, signedUrl: link.signedUrl, ...(d.followUp ? { trace: d.followUp.traceUrl(slug, id) } : {}) };
     },
     async tool(slug: string, id: string, name: string, args: Record<string, unknown>): Promise<{ result: string }> {
@@ -1368,25 +1448,45 @@ export function createClinicDemo(d: ClinicDeps) {
           return undefined;
         }
       };
+      // the clinic's own list with two or more people (its file's team): each keeps their own times, so a caller books
+      // with the one they want (the owner's words: "can it support two different people? ... we have Carlos and we have Maria")
+      const people = !cal ? (c.dentists ?? []).filter(Boolean) : [];
+      const multi = people.length >= 2;
+      const same = (n: string, want: string) => !!want && (plain(n).includes(plain(want)) || plain(want).includes(plain(n)));
+      const ownFree = (date: string, skip?: string): { slots: string[]; who: Map<string, string[]> } => {
+        const rows = (db.prepare("SELECT id, time, data FROM clinic_bookings WHERE slug = ? AND kind = 'appointment' AND date = ?").all(slug, date) as { id: string; time: string; data: string }[]).map((r) => ({ ...r, w: (JSON.parse(r.data || "{}") as { calendar?: string }).calendar }));
+        const who = new Map<string, string[]>();
+        const slots = freeSlots(c, date, new Set(), now(), true).filter((hm) => {
+          // about half of each person's diary is taken already (the made-up fill, per person), less what was booked here
+          const f = people.filter((pp) => crypto.createHash("sha256").update(`${c.slug}|${pp}|${date}|${hm}`).digest()[0] >= 128 && !rows.some((r) => r.id !== skip && r.time === hm && (!r.w || r.w === pp)));
+          if (f.length) who.set(hm, f);
+          return f.length > 0;
+        });
+        return { slots, who };
+      };
+      const named = (live: { who: Map<string, string[]> } | undefined, hms: string[]) => (live && (multi || (cal?.calendars.length ?? 0) > 1) ? hms.map((h) => `${h} (${(live.who.get(h) ?? []).join(L(" o ", " or "))})`) : hms);
       if (name === "free_slots") {
         const date = parseDay(s("day"), now());
         if (!date) return { result: L(`No he entendido el día "${s("day")}". Pide el día de la semana o la fecha.`, `I did not understand the day "${s("day")}". Ask for the weekday or the date.`) };
         if (date < madridToday(now()).iso) return { result: L("Ese día ya ha pasado. Pide otro día.", "That day has passed. Ask for another day.") };
-        const live = await calFree(date, 30);
+        const live = (await calFree(date, 30)) ?? (multi ? ownFree(date) : undefined);
         let slots = live ? live.slots : freeSlots(c, date, taken(slug, date), now());
+        const want = s("with");
+        if (want && live) slots = slots.filter((hm) => (live.who.get(hm) ?? []).some((n) => same(n, want)));
         const part = fromEnglish(plain(s("part")));
         if (/tarde/.test(part)) slots = slots.filter((h) => h >= "14:00");
         else if (/manana/.test(part)) slots = slots.filter((h) => h < "14:00");
         if (!(c.hours[WEEKDAYS[new Date(`${date}T12:00:00Z`).getUTCDay()]] ?? []).length) return { result: L(`El ${sayDate(date)} (${date}) la clínica está cerrada.`, `The practice is closed on ${sayDate(date, true)} (${date}).`) };
         if (!slots.length) return { result: L(`El ${sayDate(date)} (${date}) no queda ninguna hora libre${part ? ` por la ${part}` : ""}. Ofrece otro día.`, `Nothing free on ${sayDate(date, true)} (${date})${part ? ` in the ${s("part")}` : ""}. Offer another day.`) };
-        return { result: L(`${sayDate(date)} (${date}): horas libres ${slots.slice(0, 3).join(", ")}. Ofrece estas.`, `${sayDate(date, true)} (${date}): free at ${slots.slice(0, 3).join(", ")}. Offer these.`) };
+        const shown = named(live, slots.slice(0, 3)).join(", ");
+        return { result: L(`${sayDate(date)} (${date}): horas libres ${shown}. Ofrece estas${live && multi ? ", con quién" : ""}.`, `${sayDate(date, true)} (${date}): free at ${shown}. Offer these${live && multi ? ", and with whom" : ""}.`) };
       }
       if (name === "find_customer" && remembers(c)) {
         const said = s("name");
         if (!said) return { result: L("Falta el nombre. Pregúntelo una vez y vuelva a llamar a find_customer.", "The name is missing. Ask for it once and call find_customer again.") };
         const k = knowCaller(db, slug, id, said);
         if (!k) return { result: L("No he entendido el nombre. Siga atendiendo sin él.", "I could not read that name. Carry on without it.") };
-        return { result: callerRecord(db, slug, k.key, said, id, !k.known, madridToday(now()).iso, en) };
+        return { result: callerRecord(db, slug, k.key, said, id, !k.known, madridToday(now()).iso, en, !c.madeUp) };
       }
       if (name === "book_appointment") {
         if (booked() >= BOOKINGS_PER_CALL) return { result: L("En una llamada de demostración se reservan como mucho tres citas.", "A demo call books three appointments at most.") };
@@ -1395,12 +1495,16 @@ export function createClinicDemo(d: ClinicDeps) {
         const hm = time[0] ? `${time[0].padStart(2, "0")}:${time[1] ?? "00"}` : "";
         if (!date || !hm || !s("name")) return { result: L("Faltan el nombre, la fecha o la hora. Pídelos y vuelve a llamar a book_appointment.", "The name, date or time is missing. Ask for it and call book_appointment again.") };
         const mins = minutesOf(s("service"));
-        const live = await calFree(date, mins);
+        const live = (await calFree(date, mins)) ?? (multi ? ownFree(date) : undefined);
+        const wantWho = s("with") || s("dentist");
+        if (live && wantWho && live.slots.includes(hm) && !(live.who.get(hm) ?? []).some((n) => same(n, wantWho)))
+          return { result: L(`${wantWho} no está libre a las ${hm} del ${sayDate(date)}. A esa hora: ${(live.who.get(hm) ?? []).join(" o ")}. Llama a free_slots con with y ofrece otra hora.`, `${wantWho} is not free at ${hm} on ${sayDate(date, true)}. Free then: ${(live.who.get(hm) ?? []).join(" or ")}. Call free_slots with "with" and offer another time.`) };
         if (!(live ? live.slots : freeSlots(c, date, taken(slug, date), now())).includes(hm)) return { result: L(`Las ${hm} del ${sayDate(date)} no están libres. Llama a free_slots y ofrece otra hora.`, `${hm} on ${sayDate(date, true)} is not free. Call free_slots and offer another time.`) };
         // into the first picked calendar free at that time (the person asked for, when the caller named one)
         let withWhom = "";
         let ev: { event: string; calendarId: string } | undefined;
-        if (live && cal) {
+        if (live && multi) withWhom = (wantWho && (live.who.get(hm) ?? []).find((n) => same(n, wantWho))) || (live.who.get(hm) ?? [])[0] || "";
+        else if (live && cal) {
           const names = live.who.get(hm) ?? [];
           const want = plain(s("with") || s("dentist") || "");
           const name = (want && names.find((n) => plain(n).includes(want) || want.includes(plain(n)))) || names[0];
@@ -1422,7 +1526,7 @@ export function createClinicDemo(d: ClinicDeps) {
           slug,
           date,
           hm,
-          JSON.stringify({ name: s("name"), service: s("service"), ...(withWhom ? { calendar: withWhom } : {}), ...(ev ?? {}) }),
+          JSON.stringify({ name: s("name"), service: s("service"), minutes: mins, ...(withWhom ? { calendar: withWhom } : {}), ...(ev ?? {}) }),
           iso(),
         );
         // the booking points at the practice's own record of that name when it has one; a call never makes a record
@@ -1486,6 +1590,11 @@ export function createClinicDemo(d: ClinicDeps) {
             console.error(`clinic ${slug} calendar move: ${(e as Error).message}`);
             return { result: L("No he podido cambiar la cita en la agenda. Pide disculpas, apunta el cambio con file_ticket y di que la clínica le confirma la hora.", "I could not move it in the calendar. Apologise, note the change with file_ticket, and say the practice will confirm the time.") };
           }
+        } else if (multi && mine) {
+          const who = (s("with") && people.find((n) => same(n, s("with")))) || mine.d.calendar || "";
+          const f = ownFree(to, mine.id).who.get(hm) ?? [];
+          if (!(who ? f.includes(who) : f.length)) return { result: L(`Las ${hm} del ${sayDate(to)} no están libres${who ? ` con ${who}` : ""}. Llama a free_slots para ese día y ofrece otra hora.`, `${hm} on ${sayDate(to, true)} is not free${who ? ` with ${who}` : ""}. Call free_slots for that day and offer another time.`) };
+          mine.d.calendar = who || f[0];
         } else {
           const t = taken(slug, to);
           if (from === to && mine) t.delete(mine.time);
@@ -1502,9 +1611,22 @@ export function createClinicDemo(d: ClinicDeps) {
             JSON.stringify({ name: who, service: target!.summary, calendar: target!.name, event: target!.event, calendarId: target!.calendarId, movedFrom: `${from} ${target!.time}`, movedBy: id }),
             iso(),
           );
-        const con = target?.name ? L(` con ${target.name}`, ` with ${target.name}`) : "";
+        const whom = target?.name || mine?.d.calendar || "";
+        const con = whom ? L(` con ${whom}`, ` with ${whom}`) : "";
         const old = mine?.time ?? target!.time;
         return { result: L(`Cambiada: la cita de ${who}${con} pasa del ${sayDate(from)} a las ${old} al ${sayDate(to)} a las ${hm}. Confírmalo en una frase.`, `Moved: ${who}'s appointment${con} from ${sayDate(from, true)} at ${old} to ${sayDate(to, true)} at ${hm}. Confirm it in one sentence.`) };
+      }
+      // the invite of the appointment made or moved on this call, by email and WhatsApp, to an owner's own address only
+      if (name === "send_invite") {
+        const last = (db.prepare("SELECT id, data FROM clinic_bookings WHERE slug = ? AND kind = 'appointment' AND (call_id = ? OR data LIKE ?) ORDER BY at DESC").all(slug, id, `%"movedBy":"${id}"%`) as { id: string; data: string }[])[0];
+        if (!last) return { result: L("Aún no hay ninguna cita reservada o cambiada en esta llamada. Resérvala primero y después llama a send_invite.", "No appointment was booked or moved on this call yet. Book it first, then call send_invite.") };
+        const email = saidEmail(s("email"));
+        if (!email) return { result: L("Falta su email o no lo he entendido. Pídelo una vez, deletreado si hace falta, y vuelve a llamar a send_invite.", "Their email is missing or I could not read it. Ask once, spelled out if needed, and call send_invite again.") };
+        if (appt.perCall(id) >= INVITES_PER_CALL) return { result: L("Ya se han enviado las invitaciones de esta llamada.", "The invites of this call were sent already.") };
+        if (!ownerAddress(email, inviteOwners())) return { result: L("Esta clínica aún no envía invitaciones por email a pacientes. Di en una frase que la clínica le confirmará la cita por mensaje.", "This practice does not send email invites to callers yet. Say in one sentence that the practice will confirm the appointment by message.") };
+        const wa = !!s("phone") || /^(s[ií]|yes|true)$/i.test(s("whatsapp"));
+        appt.queue({ slug, call: id, booking: last.id, email, whatsapp: wa, at: iso() });
+        return { result: L(`Enviado: la invitación va a ${email}${wa ? " y por WhatsApp" : ""} en menos de un minuto, con un enlace para añadirla a su calendario. Dilo en una frase.`, `Sent: the invite goes to ${email}${wa ? " and by WhatsApp" : ""} within a minute, with a link to add it to their calendar. Say so in one sentence.`) };
       }
       if (name === LEARN_TOOL && !c.ours) return { result: learn.propose(c, id, args) };
       if (name === "file_ticket") {
@@ -1804,6 +1926,24 @@ export function mountClinicDemo(api: Hono, demo: ClinicDemo, o: { invites?: Invi
   // forms post here relative to it (learnings/<id>), so the same page decides on the owner's view and, through the
   // workspace route (clinicWorkspace.ts), inside the clinic's own workspace.
   api.get("/clinic-demo/learnings/:slug", (c) => c.json(demo.learnings(c.req.param("slug") ?? "")));
+  // the learning track as data (feedback, event log, protocol checks, proof), and a person's feedback on a call
+  api.get("/clinic-demo/learning-track/:slug", (c) => c.json(demo.learningTrack(c.req.param("slug") ?? "")));
+  api.post("/clinic-demo/chapters/feedback/:call", async (c) => {
+    const form = !/json/.test(c.req.header("content-type") ?? "");
+    const b = (form ? await c.req.parseBody().catch(() => ({})) : await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    try {
+      const f = demo.feedback(c.req.param("call") ?? "", {
+        text: String(b.text ?? ""),
+        ...(typeof b.by === "string" ? { by: b.by } : {}),
+        voice: b.voice === true || b.voice === "1",
+        ...(typeof b.slug === "string" && b.slug ? { slug: b.slug } : {}),
+      });
+      return form ? c.redirect(`/api/clinic-demo/chapters/${encodeURIComponent(f.slug)}#inbox`, 303) : c.json(f);
+    } catch (e) {
+      if (e instanceof VoiceError) return c.json({ error: { code: e.code, message: e.message } }, e.status as 400);
+      throw e;
+    }
+  });
   api.post("/clinic-demo/chapters/learnings/:id", async (c) => {
     const form = !/json/.test(c.req.header("content-type") ?? "");
     const b = (form ? await c.req.parseBody().catch(() => ({})) : await c.req.json().catch(() => ({}))) as Record<string, unknown>;
@@ -1948,7 +2088,7 @@ ${s.priceWhatsappOnly ? `<tr><td>Solo WhatsApp</td><td>${esc(s.priceWhatsappOnly
     : ""
 }
 </main>
-${callScript(c.slug, "/calls", [...findCustomerTool(c).map((t) => t.name), "free_slots", "book_appointment", "move_appointment", "book_follow_up", "file_ticket", LEARN_TOOL, "qualify_lead"], ca ? caller : "Recepción", o.letter?.code ?? "", ca ? { ui: CALL_UI_CA } : {})}</body></html>`;
+${callScript(c.slug, "/calls", [...findCustomerTool(c).map((t) => t.name), "free_slots", "book_appointment", "move_appointment", "send_invite", "book_follow_up", "file_ticket", LEARN_TOOL, "qualify_lead"], ca ? caller : "Recepción", o.letter?.code ?? "", ca ? { ui: CALL_UI_CA } : {})}</body></html>`;
 }
 
 export const PAGE_CSS = `@font-face{font-family:"Inter";font-weight:400;font-display:swap;src:url(/fonts/inter-400.woff2) format("woff2")}
@@ -2092,7 +2232,7 @@ ${euro ? `<div class="figure"><p class="amount">€${esc(euro)}</p><p class="per
 </div></section>
 </main>
 ${brandFoot({ company: s?.company, contact: s?.contact, legal: s?.legal, note: `${c.madeUp ? "Demo practice: patients, appointments and prices are made up. " : ""}You need a microphone. We keep the text of the call, never the audio. ${who} never rings anyone: it only answers.` })}
-${callScript(c.slug, "/calls", [...findCustomerTool(c).map((t) => t.name), "free_slots", "book_appointment", "move_appointment", "book_follow_up", "file_ticket", LEARN_TOOL, "qualify_lead"], who, "", { ui: CALL_UI_EN })}</body></html>`;
+${callScript(c.slug, "/calls", [...findCustomerTool(c).map((t) => t.name), "free_slots", "book_appointment", "move_appointment", "send_invite", "book_follow_up", "file_ticket", LEARN_TOOL, "qualify_lead"], who, "", { ui: CALL_UI_EN })}</body></html>`;
 }
 
 const dayMonth = (iso: string) => {
@@ -2332,7 +2472,7 @@ ${euro ? `<div class="figure"><p class="amount">€${esc(euro)}</p><p class="per
 }
 </main>
 ${brandFoot({ company: s?.company, contact: s?.contact, legal: s?.legal, note: `You need a microphone. ${who} is an AI assistant and says so. Calls are never recorded: no audio is kept, only the text of the call. ${who} never rings anyone: she only answers. Her diary is not linked to yours yet, so a booking on this trial is a try only.` })}
-${callScript(c.slug, "/calls", [...findCustomerTool(c).map((t) => t.name), "free_slots", "book_appointment", "move_appointment", "book_follow_up", "file_ticket", LEARN_TOOL, "qualify_lead", ...(rep ? ["note_for_team"] : [])], who, "", { ui: CALL_UI_EN, trial: t.on, rep })}
+${callScript(c.slug, "/calls", [...findCustomerTool(c).map((t) => t.name), "free_slots", "book_appointment", "move_appointment", "send_invite", "book_follow_up", "file_ticket", LEARN_TOOL, "qualify_lead", ...(rep ? ["note_for_team"] : [])], who, "", { ui: CALL_UI_EN, trial: t.on, rep })}
 <script>
 (() => {
   const big = document.getElementById("callnow"), call = document.getElementById("call"), frame = document.querySelector("[data-testid=call-frame]");

@@ -30,6 +30,7 @@ import { createFollowUp, repoFileWriter } from "./clinicFollowUp.js";
 import { createLeads } from "./clinicLeads.js";
 import { ensureClinicPlans } from "./clinicPlan.js";
 import { calendarLive, mountCalendarHandover } from "./clinicCalendar.js";
+import { mountApptInvites } from "./clinicAppointmentInvite.js";
 import { cloudflareSender } from "./auth/emailAccess.js";
 import { keyFile } from "./identity.js";
 import { sudoReadOrWait } from "./secretCache.js";
@@ -136,6 +137,8 @@ export function createClinicServer(o: ClinicServerOpts) {
   });
   // where a record lives, for the checks: counts only, never a record.
   mountCalendarHandover(api, calendar);
+  // the appointment invites: the main console's pump reads and marks them (staff), the calendar file is public
+  mountApptInvites(api, demo.appt);
   api.get("/clinic-de/where", (c) => c.json({ host: CLINIC_HOST_NAME, counts: counts(db) }));
 
   const health = (c: any) => c.json({ ok: true, host: CLINIC_HOST_NAME });

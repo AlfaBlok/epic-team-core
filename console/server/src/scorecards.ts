@@ -257,6 +257,8 @@ export interface ScorecardNode {
   owner?: string;
   /** his sidebar group (docs/pursuits.json `group`): central, business, personal or background. */
   group?: string;
+  /** `"umbrella": true` in the file: objective zero, the umbrella over his list (his note e-a731f3: "it's the umbrella objective, which is like keeping all the other objectives in, in harmony"): drawn above the numbered list, never as number 1. */
+  umbrella?: boolean;
   /** the apps whose sidebar lists it (docs/pursuits.json `apps`). */
   apps?: string[];
   /** set by the idle watch: below all-green with no worker, no ask and no card: it must move. */
@@ -525,6 +527,7 @@ export function buildScorecards(
       ...(p.owner ? { owner: p.owner } : {}),
       ...(p.group ? { group: p.group } : {}),
       ...(p.apps ? { apps: p.apps } : {}),
+      ...(p.umbrella ? { umbrella: true } : {}),
       spines,
       children,
       ...withTurner(pursuitRows(p, children)),

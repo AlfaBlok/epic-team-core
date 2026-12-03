@@ -81,6 +81,8 @@ export interface Pursuit {
   owner?: string;
   /** his Daily briefing switch: its key results (and its tester table) go into his 06:00 and 18:00 briefings. */
   briefing?: boolean;
+  /** `"umbrella": true` in the file: objective zero, the umbrella over his list (his note e-a731f3: "it's the umbrella objective, which is like keeping all the other objectives in, in harmony"): drawn above the numbered list, never as number 1. */
+  umbrella?: boolean;
   /** his sidebar group (central, business, personal, background): the sidebar folds his objectives by it. */
   group?: ObjectiveGroup;
   /** the apps whose sidebar lists it (docs/pursuits.json `apps`, a skin id such as ["social"]): an app is a configuration (Blueprint chapter). */
@@ -188,6 +190,8 @@ interface Declared {
   plan?: { repo: string; path: string };
   /** `"briefing": true` in the file: in his 06:00 and 18:00 briefings. */
   briefing?: boolean;
+  /** `"umbrella": true` in the file: objective zero, the umbrella over his list (his note e-a731f3: "it's the umbrella objective, which is like keeping all the other objectives in, in harmony"): drawn above the numbered list, never as number 1. */
+  umbrella?: boolean;
   /** `"group"` in the file: the sidebar group it sits in. */
   group?: ObjectiveGroup;
   /** the apps whose sidebar lists it (docs/pursuits.json `apps`, a skin id such as ["social"]): an app is a configuration (Blueprint chapter). */
@@ -287,7 +291,7 @@ export function parsePursuits(text: string): PursuitsDoc {
     const pr = str(obj(o.campaignPlan).repo);
     const pp = str(obj(o.campaignPlan).path);
     const plan = pr && pp && /^[\w./-]+\.md$/.test(pp) && !pp.includes("..") && !pp.startsWith("/") ? { repo: pr, path: pp } : undefined;
-    return [{ id, name, greenWhen, watch, lines, totems, ...(plan ? { plan } : {}), ...(kit ? { kit } : {}), ...(product && /^[\w-]+$/.test(product) ? { product } : {}), parked: o.parked === true, epics, ...(goal ? { goal } : {}), owner: str(o.owner) ?? DEFAULT_OWNER, ...(o.briefing === true ? { briefing: true } : {}), ...(isObjectiveGroup(o.group) ? { group: o.group } : {}), ...(appsOf(o.apps) ? { apps: appsOf(o.apps) } : {}) }];
+    return [{ id, name, greenWhen, watch, lines, totems, ...(plan ? { plan } : {}), ...(kit ? { kit } : {}), ...(product && /^[\w-]+$/.test(product) ? { product } : {}), parked: o.parked === true, epics, ...(goal ? { goal } : {}), owner: str(o.owner) ?? DEFAULT_OWNER, ...(o.briefing === true ? { briefing: true } : {}), ...(o.umbrella === true ? { umbrella: true } : {}), ...(isObjectiveGroup(o.group) ? { group: o.group } : {}), ...(appsOf(o.apps) ? { apps: appsOf(o.apps) } : {}) }];
   });
   const said = obj(doc.said);
   // retired milestones: each by its repo and spine, as the epics name theirs.
@@ -694,6 +698,7 @@ export async function buildPursuits(
       ...(d.goal ? { goal: d.goal } : {}),
       owner: d.owner,
       ...(d.briefing ? { briefing: true } : {}),
+      ...(d.umbrella ? { umbrella: true } : {}),
       ...(d.group ? { group: d.group } : {}),
       ...(d.apps ? { apps: d.apps } : {}),
       rank: ranks.get(d.id) ?? null,

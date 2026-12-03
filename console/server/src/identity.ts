@@ -226,6 +226,9 @@ export interface Sites {
   clinicDemoUrl: string;
   /** who the demo clinic's invite mails come from (a `Name <address>` on a sending domain); none by default = no mail */
   clinicInviteFrom: string;
+  /** the worker server's command line that runs the inbox compaction pass for one world, the world its last word (the inbox's
+   * Compact now button, inbox/compactNow.ts; CONSOLE_COMPACT_NOW_CMD wins); none by default = the button says it cannot */
+  compactNowCmd: string;
 }
 
 export const NEUTRAL_SITES: Sites = {
@@ -235,6 +238,7 @@ export const NEUTRAL_SITES: Sites = {
   pageCounter: "",
   clinicDemoUrl: "",
   clinicInviteFrom: "",
+  compactNowCmd: "",
   socialMovedTo: "",
   customerLogins: "",
   tailnetNames: {},

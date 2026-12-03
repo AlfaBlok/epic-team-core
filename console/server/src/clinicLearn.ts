@@ -50,6 +50,12 @@ export function ensureLearnTables(db: DB) {
     );
     CREATE INDEX IF NOT EXISTS clinic_learn_slug ON clinic_learn_proposals (slug, status, at);
   `);
+  // a proposal comes from her own call (the prompt's best effort) or from a person's feedback through the
+  // learner (clinicLearner.ts), which keeps the checks it ran
+  const cols = (db.prepare("PRAGMA table_info(clinic_learn_proposals)").all() as { name: string }[]).map((c) => c.name);
+  if (!cols.includes("source")) db.exec("ALTER TABLE clinic_learn_proposals ADD COLUMN source TEXT NOT NULL DEFAULT 'call'");
+  if (!cols.includes("feedback_id")) db.exec("ALTER TABLE clinic_learn_proposals ADD COLUMN feedback_id TEXT");
+  if (!cols.includes("checks")) db.exec("ALTER TABLE clinic_learn_proposals ADD COLUMN checks TEXT");
 }
 
 const remembersCallers = (c: Pick<Clinic, "madeUp">) => !!c.madeUp;
@@ -136,6 +142,10 @@ export interface LearnProposal {
   decidedAt?: string;
   decidedBy?: string;
   finalText?: string;
+  /** "call": she proposed it on the call; "feedback": the learner proposed it from a person's feedback. */
+  source: "call" | "feedback";
+  feedback?: string;
+  checks?: { ok: boolean | null; text: string }[];
 }
 
 const rowOf = (r: any): LearnProposal => ({
@@ -151,6 +161,9 @@ const rowOf = (r: any): LearnProposal => ({
   ...(r.decided_at ? { decidedAt: r.decided_at } : {}),
   ...(r.decided_by ? { decidedBy: r.decided_by } : {}),
   ...(r.final_text ? { finalText: r.final_text } : {}),
+  source: r.source === "feedback" ? "feedback" : "call",
+  ...(r.feedback_id ? { feedback: r.feedback_id } : {}),
+  ...(r.checks ? { checks: JSON.parse(r.checks) } : {}),
 });
 
 export class LearnError extends Error {
@@ -163,7 +176,7 @@ export class LearnError extends Error {
   }
 }
 
-export function createLearn(d: { db: DB; now?: () => number; write: ReturnType<typeof learningWriter> }) {
+export function createLearn(d: { db: DB; now?: () => number; write: ReturnType<typeof learningWriter>; onDecided?: (id: string, status: "approved" | "rejected", text?: string) => void }) {
   const { db } = d;
   ensureLearnTables(db);
   const now = d.now ?? Date.now;
@@ -201,6 +214,21 @@ export function createLearn(d: { db: DB; now?: () => number; write: ReturnType<t
         "Noted for the practice to check. Do not say you will remember it; carry on with what they asked.",
       );
     },
+    /** the learner's proposal from a person's feedback (clinicLearner.ts): one card, its checks kept on it. */
+    fromFeedback(c: Clinic, call: string, text: string, from: { feedback: string; checks: { ok: boolean | null; text: string }[] }): string {
+      const id = `lp_${crypto.randomBytes(8).toString("hex")}`;
+      db.prepare("INSERT INTO clinic_learn_proposals (id, slug, agent, call_id, about, who, text, at, source, feedback_id, checks) VALUES (?, ?, ?, ?, 'practice', NULL, ?, ?, 'feedback', ?, ?)").run(
+        id,
+        c.slug,
+        voiceAgentSlug(c.slug, "reception"),
+        call,
+        learnText(text),
+        iso(),
+        from.feedback,
+        JSON.stringify(from.checks),
+      );
+      return id;
+    },
     /** a clinic's proposals waiting on a person, newest first. */
     pending(slug: string): LearnProposal[] {
       return (db.prepare("SELECT * FROM clinic_learn_proposals WHERE slug = ? AND status = 'pending' ORDER BY at DESC LIMIT ?").all(slug, LEARN_INBOX) as any[]).map(rowOf);
@@ -226,6 +254,7 @@ export function createLearn(d: { db: DB; now?: () => number; write: ReturnType<t
       const text = b.text === undefined ? r.text : learnText(b.text);
       if (b.action === "reject") {
         db.prepare("UPDATE clinic_learn_proposals SET status = 'rejected', decided_at = ?, decided_by = ? WHERE id = ?").run(iso(), by, id);
+        d.onDecided?.(id, "rejected");
         return rowOf(get(id));
       }
       if (text.length < 8) throw new LearnError(400, "validation_error", "Write the learning in one sentence (8 characters or more).");
@@ -236,13 +265,14 @@ export function createLearn(d: { db: DB; now?: () => number; write: ReturnType<t
       if (b.action !== "approve") throw new LearnError(400, "validation_error", "action is approve, edit or reject");
       const at = iso();
       const name = `${c?.receptionist ?? "Receptionist"} · ${c?.clinic ?? r.slug} (reception)`;
-      const line = learnLine(at, text, `call ${r.call_id}, approved by ${by}`);
+      const line = learnLine(at, text, `${r.source === "feedback" ? "feedback on call" : "call"} ${r.call_id}, approved by ${by}`);
       const w = await d
         .write(r.agent, (cur) => withLearning(cur, r.agent, name, line, at), `Learnings: ${r.agent} learns from call ${r.call_id}: approved by ${by} (via console)`)
         .catch((e) => ({ state: "failed", detail: (e as Error).message }));
       // in force when her chapter holds the line (a push that failed later still leaves it in the checkout she is built from)
       if (!readLearnings(r.agent).lines.some((l) => l.text === text)) throw new LearnError(502, "write_failed", `Her Learnings could not be written: ${w.detail ?? w.state}`);
       db.prepare("UPDATE clinic_learn_proposals SET status = 'approved', decided_at = ?, decided_by = ?, final_text = ?, write_state = ? WHERE id = ?").run(at, by, text, w.state, id);
+      d.onDecided?.(id, "approved", text);
       return rowOf(get(id));
     },
   };

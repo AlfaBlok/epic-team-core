@@ -11,4 +11,10 @@ describe("the sign-in page's script", () => {
     for (const s of scripts) expect(() => new Function(s)).not.toThrow();
     expect(html).toContain("Start Epic Leads");
   });
+
+  it("gives a start at /clinic the clinic line's own mark", () => {
+    const html = LOGIN_PAGE();
+    expect(html).toContain("Start EpicDesk");
+    expect(html).toContain('"/icon-desk-192.png"');
+  });
 });

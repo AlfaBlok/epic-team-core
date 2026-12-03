@@ -425,6 +425,33 @@ describe("goal sets: the screens", () => {
     expect(line.textContent).toBe("Your order decides what goes first: a higher objective's cards come first in your inbox, and its ready work gets workers first.");
   });
 
+  it("objective zero sits over the list as the umbrella, with its two key results, never as number 1", async () => {
+    const zero = {
+      id: "zero", kind: "pursuit" as const, name: "Kernel: Keep clear priorities", headline: "Kernel: Keep clear priorities", rank: 1, umbrella: true, greens: 0, total: 2, spines: [], rows: [], children: [],
+      keyResults: [
+        { label: "The entire list of objectives makes sense", state: "red" as const, value: "no yes this week", kind: "key-result" as const, work: [] },
+        { label: "The list of objectives is ordered in the correct sense", state: "red" as const, value: "no yes this week", kind: "key-result" as const, work: [] },
+      ],
+    };
+    vi.spyOn(api, "listScorecards").mockResolvedValue({ ...BODY, nodes: [zero, ...BODY.nodes] });
+    render(
+      <MemoryRouter initialEntries={["/sets"]}>
+        <Routes>
+          <Route path={SCORECARDS_PATH} element={<GoalSetsPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    const box = await screen.findByTestId("umbrella-box");
+    expect(within(box).getByTestId("umbrella-name").textContent).toBe("Keep clear priorities");
+    expect(within(box).getAllByTestId("umbrella-kr").map((x) => x.textContent)).toEqual([
+      "The entire list of objectives makes sense · no yes this week",
+      "The list of objectives is ordered in the correct sense · no yes this week",
+    ]);
+    const rows = screen.getAllByTestId("all-sets-row");
+    expect(rows.map((r) => r.getAttribute("data-set"))).not.toContain("zero");
+    expect(within(rows[0]).getByTestId("wheel-number").textContent).toBe("1.");
+  });
+
   it("All goal sets: one line per set, and the combined inbox sorts across them", async () => {
     render(
       <MemoryRouter initialEntries={["/sets?tab=inbox"]}>

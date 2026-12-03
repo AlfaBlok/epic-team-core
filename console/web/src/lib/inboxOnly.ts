@@ -14,6 +14,8 @@ export const INBOX_ALLOWED = [
   '[data-testid="inbox-goals"]', // filter: the goal labels (one per goal of the counted cards)
   "[data-fold-section]", // a section with its cards
   '[data-testid="inbox-skeleton"]', // the sections' place while they load
+  // E948-S248, his explicit ask (note e-d1637e, 3 Dec): "I should also get a, a, a button to compact inbox"
+  '[data-testid="compact-now"]', // the header's one action: Compact now, and its one line while it runs
 ] as const;
 
 /**
