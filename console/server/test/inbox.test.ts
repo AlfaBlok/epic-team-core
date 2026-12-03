@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import os from "node:os";
+import { wakeRulesText } from "../src/wakeRules.js";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { createApp } from "../src/app.js";
@@ -812,9 +813,12 @@ describe("ask type rules (no paste-steps for Sam)", () => {
       persona: { id: "p_1" },
     } as any);
     expect(text).toContain("Never ask Sam to run commands: run shell and root steps yourself (on MAIN with `sudo`; from other hosts via `ssh main`).");
-    expect(text).toContain("are an `approve` ask: say what it does, why, and the rollback");
-    expect(text).toContain("after Sam approves, YOU run it and record the result");
-    expect(text).toContain("Use `do` only for what only Sam can physically do");
+    // The approve and do kinds are read on demand at /api/wake-rules?part=asks, word for word
+    expect(text).toContain("/wake-rules?part=asks");
+    const asks = wakeRulesText("asks")!;
+    expect(asks).toContain("are an `approve` ask: say what it does, why, and the rollback");
+    expect(asks).toContain("after Sam approves, YOU run it and record the result");
+    expect(asks).toContain("Use `do` only for what only Sam can physically do");
     expect(text).toContain("[ask <CODE>: decide|approve|provide|do @Sam");
   });
 });

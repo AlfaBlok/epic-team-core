@@ -149,9 +149,12 @@ describe("tier rules in the prompts", () => {
     expect(rules).toContain("`blocked` means Sam must act: use it only citing an open ask-tier code");
   });
 
-  it("the wake protocol states them (and the L-8 no-paste rules still)", () => {
+  it("the wake protocol states them (and the L-8 no-paste rules still)", async () => {
     const text = protocolFor("archivist");
-    for (const l of ASK_TYPE_RULES) expect(text).toContain(l);
+    // The tiers stay in the wake, how an ask is written is read on demand: every rule is in one or the other
+    const asks = (await import("../src/wakeRules.js")).wakeRulesText("asks")!;
+    for (const l of ASK_TYPE_RULES) expect(text.includes(l) || asks.includes(l)).toBe(true);
+    expect(text).toContain("/wake-rules?part=asks");
     expect(text).toContain("Drive to green; ask Sam only in the ask tier");
     expect(text).toContain("Every wake ends with a step done; `blocked` only citing an open ask-tier code");
     expect(text).toContain("Never ask Sam to run commands");

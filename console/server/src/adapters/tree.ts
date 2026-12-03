@@ -835,8 +835,13 @@ export function answeredSection(t: Tree, cap = 20, referenced: AnsweredAsk[] = [
   return lines;
 }
 
-/** Wake-prompt section: the owner's answers first, then the milestone's non-green leaves as the to-do (cap 30, then "+N more"). */
-export function treeTodoSection(t: Tree, cap = 30, referenced: AnsweredAsk[] = [], now = Date.now()): string {
+/**
+ * how many to-do leaves a wake lists one line each (30 lines were 7.5 KB of a 125 KB wake, most of them yellow
+ * rows waiting on another world that the wake cannot move); the rest are counted by color with the tree's link.
+ */
+export const TREE_TODO_CAP = 12;
+/** Wake-prompt section: the owner's answers first, then the milestone's non-green leaves as the to-do (cap TREE_TODO_CAP, then "+N more"). */
+export function treeTodoSection(t: Tree, cap = TREE_TODO_CAP, referenced: AnsweredAsk[] = [], now = Date.now()): string {
   const leaves = todoLeaves(t);
   const c = t.counts;
   const lines = [
@@ -851,7 +856,11 @@ export function treeTodoSection(t: Tree, cap = 30, referenced: AnsweredAsk[] = [
   if (!leaves.length) lines.push("Every node is green and honest: verify the evidence, then report idle.");
   for (const l of leaves.slice(0, cap))
     lines.push(`- [${l.color}] ${l.id} — ${l.title.slice(0, 120)} — ${l.status.slice(0, 80)}${l.path ? ` — ${l.path}` : ""}${l.flags.length ? ` — flags: ${l.flags.join(", ")}` : ""}`);
-  if (leaves.length > cap) lines.push(`- +${leaves.length - cap} more (GET /api/milestones/${t.milestoneId}/tree)`);
+  if (leaves.length > cap) {
+    const by = new Map<string, number>();
+    for (const l of leaves.slice(cap)) by.set(l.color, (by.get(l.color) ?? 0) + 1);
+    lines.push(`- +${leaves.length - cap} more (${[...by].map(([c, k]) => `${k} ${c}`).join(", ")}): GET /api/milestones/${t.milestoneId}/tree`);
+  }
   lines.push(...nightQueueSection(t, now)); // the night queue: evening wakes mark it, night wakes start it first
   return lines.join("\n");
 }

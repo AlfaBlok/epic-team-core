@@ -95,6 +95,14 @@ article p{margin:2px 0 0;font-size:14px}article ul{margin:8px 0 0;padding-left:1
 </style></head><body><main><h1>Every workspace</h1><p class="muted">Only you see this page. Join a workspace during its setup, leave it after.</p>${note ? `<p><b>${esc(note)}</b></p>` : ""}<div class="tiles">${tiles}</div>${cards}</main></body></html>`;
 }
 
+/** the page any other signed-in browser gets: whose page this is, nothing listed. */
+function notYours(): string {
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Every workspace</title>
+<style>:root{--paper:#f6f3ec;--ink:#1c1b19;--muted:#6b675f}@media (prefers-color-scheme:dark){:root{--paper:#171614;--ink:#ece8df;--muted:#a19c92}}
+body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.5 system-ui,-apple-system,Segoe UI,sans-serif}main{max-width:640px;margin:0 auto;padding:28px 16px}h1{font-size:26px;font-weight:600;margin:0 0 6px}</style>
+</head><body><main><h1>Every workspace</h1><p>This page is for the platform owner's own login. You are signed in as someone else here: sign out, then sign in with your own login.</p><p class="muted"><a href="/login">Sign in</a></p></main></body></html>`;
+}
+
 export function mountWorkspaceAdmin(api: Hono, d: WorkspaceAdminDeps) {
   const notFound = (c: Context) => c.json({ error: { code: "not_found", message: "Not found." } }, 404);
   const owner = () => {
@@ -108,6 +116,8 @@ export function mountWorkspaceAdmin(api: Hono, d: WorkspaceAdminDeps) {
   };
   api.get("/admin/workspaces", (c) => {
     if (signedOutBrowser(c)) return c.redirect("/login?next=%2Fapi%2Fadmin%2Fworkspaces", 302);
+    // another login in a browser (a customer workspace's, an agent's): say whose page it is, list nothing
+    if (!owner() && !(c.req.header("accept") ?? "").includes("application/json")) return c.html(notYours(), 200);
     if (!owner()) return notFound(c);
     c.header("cache-control", "no-store");
     const rows = listWorkspaces(d.db, d.clinics(), meId());

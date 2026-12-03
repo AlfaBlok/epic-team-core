@@ -156,6 +156,8 @@ export const TENANT_SAFE: [string, RegExp][] = [
   ["POST", new RegExp(`^/api/crm/deals/${ID}/(move|status|value)$`)],
   ["POST", new RegExp(`^/api/crm/activities/${ID}/done$`)],
   ["GET|POST", /^\/api\/(milestones|personas|assignments|runs|needs-owner)$/],
+  // the long rules a wake reads on demand (wakeRules.ts): the same text for every world, no data in it
+  ["GET", /^\/api\/wake-rules$/],
   ["GET|PATCH|PUT|DELETE", new RegExp(`^/api/(milestones|personas|assignments)/${ROW_ID}$`)],
   ["GET|PATCH", new RegExp(`^/api/(runs|needs-owner)/${ROW_ID}$`)],
   // the Runs page's and Team home's charts, each counted over the request-scoped store (the world's own runs only)

@@ -33,9 +33,11 @@ describe("visual first (root L-59)", () => {
     expect(m).toContain(VISUAL_FIRST_RULE);
   });
 
-  it("the wake's closing step carries it", () => {
+  it("the wake's closing step points to it, served word for word", async () => {
     const p = buildWakePrompt({ name: "Delivery Manager", remit: "Run E4.", skills: [], mayWrite: false }, { title: "E4", repo: "Acme/poly-maker", path: "docs/E4.md", owner: "" });
-    expect(p).toContain(VISUAL_FIRST_RULE);
+    expect(p).toContain("Show, don't write walls (root L-59)");
+    expect(p).toContain("/wake-rules?part=pages");
+    expect((await import("../src/wakeRules.js")).wakeRulesText("pages")).toContain(VISUAL_FIRST_RULE);
   });
 });
 

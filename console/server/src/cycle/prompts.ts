@@ -1,10 +1,11 @@
 import { outcomeDefLine, TICKET_WORKER } from "../outcomeDefs.js";
 import { objectivesRule } from "../objectives.js";
 import { MAP_RULE } from "../totemMap.js";
-import { ASK_LINE_FORMAT, ASK_TIER_ITEMS, ASK_WHEN_UNSURE_RULE, FINISH_THE_JOB_RULE, REPO_IS_SOURCE_RULE, STEPS_PAGE_RULE, VISUAL_FIRST_RULE, ASK_TYPE_RULES, ASK_WRITING_RULE, NO_COMMANDS_RULE, isDeliveryManager, isUnblocker, managerTriageRules, unblockerRules } from "../inbox/asks.js";
+import { ASK_LINE_FORMAT, ASK_TIER_ITEMS, ASK_WHEN_UNSURE_RULE, FINISH_THE_JOB_RULE, REPO_IS_SOURCE_RULE, STEPS_PAGE_RULE, VISUAL_FIRST_RULE, ASK_RULES_IN_WAKE, ASK_WRITING_RULE, NO_COMMANDS_RULE, isDeliveryManager, isUnblocker, managerTriageRules, unblockerRules } from "../inbox/asks.js";
 import { WAKE_ENDING_RULE } from "./wakeEnding.js";
 import { CONTEXT_HEAD } from "./ticketContext.js";
 import { CARD_FIELDS_RULE, FEATURE_LIST_RULE } from "../review/cardRule.js";
+import { wakeRulePointer } from "../wakeRules.js";
 import { DEFAULT_RUBRIC, rubricRules, type RubricSettings, type RubricStamp } from "./rubric.js";
 import { LEFT_READY_RULE } from "./followUp.js";
 import { GRANT_BRIEF_RULE, grantsSection, type Grant } from "./grants.js";
@@ -336,7 +337,8 @@ export function wakeProtocol(o: {
       ? "C. You raise no ask of your own (see U), except the remainder of a SPLIT: one coded line under `## Waiting on` of the spine you can write:"
       : `C. Drive to green; ask ${ownerName()} only in the ask tier. When a step is in the ask tier, raise it in ONE place, the spine, as a coded ask, one line under \`## Waiting on\` of the spine you can write:`,
     `   ${ASK_LINE_FORMAT}`,
-    ...ASK_TYPE_RULES.map((l) => `   ${l}`),
+    ...ASK_RULES_IN_WAKE.map((l) => `   ${l}`),
+    `   How an ask is written (its first line by kind, context, impact, risk, recommend, why ${ownerName()}, the approve and do kinds, the ask gate, priority asks): ${wakeRulePointer("asks", base)}.`,
     `   (CODE = \`<epic code>-A<n>\`). If another epic already has that ask open, do not write a second one: put \`waits on <repo>/<CODE>\` (e.g. \`waits on ${opsRepo()}/EPIC-910-A7\`)`,
     `   in the row that waits; ${ownerName()} answers once at the canonical line and every referencing milestone is told. Never raise one question twice (spine line and API).`,
     "   The API below is only for a spine you cannot write yourself or an action outside your write rule: the console writes the same coded line into the spine for you.",

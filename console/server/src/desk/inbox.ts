@@ -211,22 +211,24 @@ export function hisUrgentNotes(checkoutDir: string): Array<DeskNote & { at: stri
     });
 }
 
-const BODY_MAX = 600;
+const BODY_MAX = 400;
 /**
- * the wake carries at most this many notes in full (urgent first, then the oldest), then one line each for the next
- * ones up to LINES_MAX characters, then a count and the command that lists the rest (136 open notes in full
- * were 131 KB of a 235 KB wake; a wake stays under 100,000 characters).
+ * the wake carries urgent notes in full, then the newest FULL_NOTES_MAX in full, then one line each for the next newest
+ * up to LINES_MAX characters, then a count by sender and the command that lists the rest (136 open notes in full
+ * were 131 KB of a 235 KB wake). Newest first, since the oldest six (17 Nov) rode every wake for two weeks
+ * while 711 notes stayed open; the oldest are one count line, their files unchanged.
  */
-export const FULL_NOTES_MAX = 6;
-export const LINES_MAX = 3_000;
+export const FULL_NOTES_MAX = 3;
+export const LINES_MAX = 1_500;
 
 const headOf = (n: DeskNote) =>
   `- ${n.urgent ? "**URGENT** " : ""}\`${n.file}\` from **${n.from}**${n.replyTo ? ` (reply to ${n.replyTo})` : ""}${n.inReplyTo ? `, answering ${n.inReplyTo}` : ""}: ${n.about}`;
 
-/** urgent notes first, then the oldest: the first FULL_NOTES_MAX in full, the next as one line each, then the count left. */
+/** urgent notes first, then the newest: those in full, the next as one line each, then the rest counted by sender. */
 export function noteLines(open: DeskNote[], repo: string): string[] {
-  const order = [...open.filter((n) => n.urgent), ...open.filter((n) => !n.urgent)];
-  const full = order.slice(0, Math.max(FULL_NOTES_MAX, open.filter((n) => n.urgent).length));
+  const newest = [...open].sort((a, b) => b.file.localeCompare(a.file));
+  const order = [...newest.filter((n) => n.urgent), ...newest.filter((n) => !n.urgent)];
+  const full = order.slice(0, FULL_NOTES_MAX + open.filter((n) => n.urgent).length);
   const out = full.map((n) => {
     const body = n.body.length > BODY_MAX ? `${n.body.slice(0, BODY_MAX)}… (open the note for the rest)` : n.body;
     return [headOf(n), ...body.split("\n").map((l) => `  > ${l}`)].join("\n");
@@ -239,8 +241,15 @@ export function noteLines(open: DeskNote[], repo: string): string[] {
     used += line.length;
     listed++;
   }
-  if (listed < order.length)
-    out.push(`- …and ${order.length - listed} more open note${order.length - listed > 1 ? "s" : ""}: \`python3 <${homeRepo()} checkout>/scripts/desk_note.py list <this checkout>\` lists every one (${repo}); open each note's file for its body.`);
+  const rest = order.slice(listed);
+  if (rest.length) {
+    const by = new Map<string, number>();
+    for (const n of rest) by.set(n.from, (by.get(n.from) ?? 0) + 1);
+    const top = [...by].sort((a, b) => b[1] - a[1]);
+    const senders = top.slice(0, 6).map(([f, k]) => `${f} ${k}`).join(", ") + (top.length > 6 ? `, ${top.length - 6} more senders` : "");
+    const oldest = rest[rest.length - 1].file.replace(/^.*\//, "").slice(0, 10);
+    out.push(`- …and ${rest.length} more open note${rest.length > 1 ? "s" : ""}, older, the oldest from ${oldest} (${senders}): \`python3 <${homeRepo()} checkout>/scripts/desk_note.py list <this checkout>\` lists every one (${repo}); open each note's file for its body.`);
+  }
   return out;
 }
 

@@ -51,7 +51,7 @@ describe("T8-S4 ask tier and ask-writing rules", () => {
     expect(TIER_ASK).toContain(ASK_TIER_ITEMS);
   });
 
-  it("L-13/L-14 writing rules reach every persona (ASK_TYPE_RULES) and every worker (WORKER_TIER_RULE)", () => {
+  it("L-13/L-14 writing rules reach every persona (ASK_TYPE_RULES) and every worker (WORKER_TIER_RULE)", async () => {
     expect(ASK_WRITING_RULE).toContain("ask only for the step that blocks now, never a later step");
     expect(ASK_WRITING_RULE).toContain("Lead with the decision in plain words: what, why it matters, your recommendation");
     expect(ASK_WRITING_RULE).toContain("One decision per ask; never fold non-blocking extras into a blocking ask.");
@@ -62,7 +62,8 @@ describe("T8-S4 ask tier and ask-writing rules", () => {
     expect(ASK_LEAD_RULE).toContain("`Why: <one line>`");
     expect(WORKER_TIER_RULE).toContain(ASK_WRITING_RULE);
     const p = protocol("archivist");
-    expect(p).toContain(ASK_WRITING_RULE);
+    expect(p).toContain("/wake-rules?part=asks"); // Read on demand, served word for word
+    expect((await import("../src/wakeRules.js")).wakeRulesText("asks")).toContain(ASK_WRITING_RULE);
     expect(p).toContain("/api/worker-rules"); // served, not pasted into the wake
     expect(workerBriefRules()).toContain(WORKER_TIER_RULE);
   });

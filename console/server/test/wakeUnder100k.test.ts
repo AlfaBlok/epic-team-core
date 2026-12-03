@@ -25,9 +25,9 @@ describe("the desk inbox in a wake stays small", () => {
     expect(s).toContain("## Desk inbox (136 open notes from other worlds)");
     const first = s.indexOf("- **URGENT** ");
     expect(first).toBeGreaterThan(0);
-    expect(first).toBeLessThan(s.indexOf("note-000.md"));
+    expect(first).toBeLessThan(s.indexOf("note-129.md")); // Urgent first, then the newest (2026-11-19)
     expect((s.match(/\n  > /g) ?? []).length).toBeGreaterThan(0);
-    expect(s).toMatch(/…and \d+ more open notes: `python3 <[^>]+ checkout>\/scripts\/desk_note\.py list <this checkout>`/);
+    expect(s).toMatch(/…and \d+ more open notes, older, the oldest from [^:]+: `python3 <[^>]+ checkout>\/scripts\/desk_note\.py list <this checkout>`/);
   });
   it("a few notes are all shown in full", () => {
     const s = deskInboxSection([note(1), note(2)], "home_repo")!;

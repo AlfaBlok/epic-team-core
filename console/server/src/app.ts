@@ -32,7 +32,8 @@ import { createMovement } from "./cycle/movementRoutes.js";
 import { createIdleWatch } from "./cycle/wheelIdle.js";
 import { currentStateFor, doctrineFor, docTitleFor, dodFor, invalidateSpines, outcomeFor, softSpines, SPINES_TIMEOUT_MS, type SpinesJson } from "./adapters/spines.js";
 import { deriveVerdict, runCommitsLookup, type RunCommit } from "./adapters/outcome.js";
-import { buildTree, subtree, treeTodoSection, type Tree } from "./adapters/tree.js";
+import { wakeRulesText, WAKE_RULE_PARTS } from "./wakeRules.js";
+import { buildTree, subtree, TREE_TODO_CAP, treeTodoSection, type Tree } from "./adapters/tree.js";
 import { DEFAULT_OWNER, ownerOf } from "./tenancy/owner.js";
 import { activeGrantsFor } from "./cycle/grants.js";
 import { hisViewsFor, workerBriefRules, type HisView } from "./cycle/prompts.js";
@@ -899,7 +900,7 @@ export function createApp(
       const referenced = items ? await answeredReferences(inboxDeps, m, items).catch(() => []) : [];
       // answers come from the spine only (its `[answered]` lines, in the tree); an answer the console could not
       // write is no answer here: the ask is still open in the spine (the owner's card shows the error and Retry).
-      return treeTodoSection(tree, 30, referenced);
+      return treeTodoSection(tree, TREE_TODO_CAP, referenced);
     } catch {
       return undefined; // the wake never fails on the tree
     }
@@ -2603,6 +2604,11 @@ export function createApp(
     });
     if (w.status !== "written") return c.json({ error: { code: w.status === "failed" ? "git_failed" : "conflict", message: `nothing written: ${w.reason ?? w.status}` } }, w.status === "failed" ? 502 : 409);
     return c.json({ id, label, sha: w.sha }, 201);
+  });
+  // The long rules a wake reads only when it needs them (writing an ask, a review card, a page), word for word.
+  api.get("/wake-rules", (c) => {
+    const text = wakeRulesText(c.req.query("part") || undefined);
+    return text ? c.text(text) : c.json({ error: { code: "unknown_part", message: `part is one of: ${Object.keys(WAKE_RULE_PARTS).join(", ")}` } }, 400);
   });
   api.get("/worker-rules", async (c) => {
     const owned = await ownerObjectivesNow?.().catch(() => undefined);

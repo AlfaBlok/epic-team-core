@@ -1,7 +1,7 @@
 import { copyPasteInText } from "../steps/copyPaste.js";
 import { OWNER_ONLY_RUN, ownerOnlyWords } from "../cycle/ownerOnly.js";
 import { ownBoxProblem } from "./phantomRefs.js";
-import { ASK_GATE_RULE } from "./askGate.js";
+import { ASK_GATE_RULE } from "./askGateRule.js";
 import fs from "node:fs";
 import path from "node:path";
 import { inside } from "../adapters/doc.js";
@@ -360,6 +360,11 @@ export const KEY_ASK_RULE =
   "`secret: <app> <NAME>` (e.g. `secret: whatgpt-service STRIPE_SECRET_KEY`): the console card then shows a private paste box and stores the key with " +
   `\`secret put\` (and sets it in ${deployerName()}). Say in one plain step what to create where (e.g. \"create a restricted Stripe key with write on Checkout\"); ` +
   `never tell ${ownerName()} to paste it into ${deployerName()}, a dashboard env page, a file or the chat.`;
+/** the approve and do kinds of an ask (in ASK_TYPE_RULES, served at GET /api/wake-rules?part=asks). */
+export const APPROVE_ASK_RULE =
+  "Irreversible, data-deleting, access-widening or production-config steps in the ask tier are an `approve` ask: say what it does, why, and the rollback;";
+export const DO_ASK_RULE =
+  `after ${ownerName()} approves, YOU run it and record the result. Use \`do\` only for what only ${ownerName()} can physically do (his face or voice, his phone, payments, his identity); a form, a sign-up or a sign-in goes to the Team Browser or the server browser first, and only what they cannot do reaches him, its \`why ${ownerName()}:\` saying what stopped them.`;
 export const ASK_TYPE_RULES = [
   ...TIER_RULES,
   ASK_WRITING_RULE,
@@ -367,11 +372,19 @@ export const ASK_TYPE_RULES = [
   HUMAN_FORMAT_RULE,
   NO_COMMANDS_RULE,
   KEY_ASK_RULE,
-  "Irreversible, data-deleting, access-widening or production-config steps in the ask tier are an `approve` ask: say what it does, why, and the rollback;",
-  `after ${ownerName()} approves, YOU run it and record the result. Use \`do\` only for what only ${ownerName()} can physically do (his face or voice, his phone, payments, his identity); a form, a sign-up or a sign-in goes to the Team Browser or the server browser first, and only what they cannot do reaches him, its \`why ${ownerName()}:\` saying what stopped them.`,
+  APPROVE_ASK_RULE,
+  DO_ASK_RULE,
   ASK_GATE_RULE,
   priorityAskRule(ownerName()),
 ];
+/**
+ * how an ask is written, past the tiers: a wake reads it on demand at GET /api/wake-rules?part=asks. Built when
+ * asked, so ASK_GATE_RULE is set: in the const list above it reads `undefined` (askGate.ts is still loading when this module runs),
+ * and every wake prompt carried a line `undefined` where the gate rule belonged.
+ */
+export const askWritingRules = (): string[] => [ASK_WRITING_RULE, ASK_LEAD_RULE, HUMAN_FORMAT_RULE, APPROVE_ASK_RULE, DO_ASK_RULE, ASK_GATE_RULE, priorityAskRule(ownerName())];
+/** what stays in every wake's section C: the tiers, never a command for him, a key found before it is asked for. */
+export const ASK_RULES_IN_WAKE = [...TIER_RULES, NO_COMMANDS_RULE, KEY_ASK_RULE];
 
 export type AskKind = "decide" | "approve" | "provide" | "do" | "unknown";
 

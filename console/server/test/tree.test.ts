@@ -274,7 +274,7 @@ describe("persona to-do", () => {
     expect(s).toContain("- [red] T-2 — Needs a decision — blocked — waiting on Sam approval");
     const capped = treeTodoSection(t, 3);
     expect(capped.split("\n").filter((l) => l.startsWith("- [")).length).toBe(3);
-    expect(capped).toContain(`- +${leaves.length - 3} more (GET /api/milestones/ms_t/tree)`);
+    expect(capped).toMatch(new RegExp(`- \\+${leaves.length - 3} more \\(\\d+ \\w+.*\\): GET /api/milestones/ms_t/tree`)); // The rest counted by color
   });
 
   it("is injected into the wake prompt", async () => {

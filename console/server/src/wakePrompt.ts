@@ -1,4 +1,4 @@
-import { REVIEW_RULE } from "./review/review.js";
+import { wakeRulePointer } from "./wakeRules.js";
 import { effectiveWrite, type Assignment, type Milestone, type Persona } from "./store.js";
 import { ASK_WHEN_UNSURE_RULE, FINISH_THE_JOB_RULE, NO_COPY_PASTE_RULE, VISUAL_FIRST_RULE, isDeliveryManager } from "./inbox/asks.js";
 import { LEFT_READY_RULE } from "./cycle/followUp.js";
@@ -296,6 +296,16 @@ export function deckSection(deckUrl: string): string {
 }
 
 /**
+ * The long review and page rules (6.5 KB and 3 KB, word for word every wake) are read on demand at
+ * GET /api/wake-rules; the wake keeps their first sentence and when to read the rest (wakeRules.ts).
+ */
+export const REVIEW_LINE =
+  `Review is only for a finished outcome (root L-43) ${ownerName()} can open and judge himself: set its ledger row's Status to \`review\` in the spine (root L-45; never on the run PATCH); ` +
+  `a step that only prepares an ask or the next build closes \`done (fed <ask code>)\` once its ask is posted. Every wake runs \`python3 scripts/feature_gap.py\` in ${homeRepo()}. The card file, the review gate, followups, iterations, the feature list and clips: ${wakeRulePointer("review")}.`;
+export const PAGES_LINE =
+  `Show, don't write walls (root L-59): a page, card evidence, report or proposal for ${ownerName()} opens with its one-line answer, then a diagram or boxed summary; ${wakeRulePointer("pages")}.`;
+
+/**
  * The prompt a persona wakes with for one milestone. Generic: everything role-specific
  * comes from persona.remit; everything milestone-specific from the milestone pointer.
  */
@@ -372,13 +382,13 @@ export function buildWakePrompt(
           "1. Read the spine and its tickets; list EVERY unblocked item that falls in your remit (an open ask blocks only the rows it names; a blocked row never stops the others).",
           `2. ${dispatch(maxWorkers)} Or decide there is nothing to do. Your goal is green: do the reversible step instead of asking (see C of the console protocol).`,
         ]),
-    `3. Before you PATCH, finish what this wake started: ${FINISH_THE_JOB_RULE} ${VISUAL_FIRST_RULE}`,
+    `3. Before you PATCH, finish what this wake started: ${FINISH_THE_JOB_RULE} ${PAGES_LINE}`,
     "4. Finish with one line: `outcome: progressed: <step done>, next <step> | blocked: waits on <open ask code> | monitoring: <what> until <when>, next check <ISO> | idle: no step ready` " +
       "followed by a one-line summary of what you did, the agents you launched, and the ready rows still queued with their reason. " +
       LEFT_READY_RULE +
       ` ${READY_ACCOUNT_RULE}` +
       ` ${BLOCKER_RULE}` +
-      ` ${REVIEW_RULE}` +
+      ` ${REVIEW_LINE}` +
       (instructions?.trim() ? ` ${NOTE_ACK_RULE}` : "") +
       (steer
         ? " Then list the children: `picked up: <paths>` · `queued for a seat: <paths>` · `left to its persona: <path (persona)>` · `skipped as planning: <paths>`."
