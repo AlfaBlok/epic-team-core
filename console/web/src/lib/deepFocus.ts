@@ -61,14 +61,41 @@ function cssEsc(v: string): string {
   return typeof CSS !== "undefined" && CSS.escape ? CSS.escape(v) : v.replace(/["\\]/g, "\\$&");
 }
 
-/** Scroll it to the middle and glow it briefly (one quiet amber, gone after a few seconds). */
+/** How long the target is kept in place while late pictures above it load, and the room left for the sticky header. */
+const SETTLE_MS = 4000;
+const HEAD_PX = 72;
+
+/** Where it should sit: a tall thing (a diagram) with its top just under the header, anything else in the middle. */
+export function placeOff(r: { top: number; bottom: number; height: number }, viewH: number): number {
+  if (r.height > viewH * 0.8) return r.top - HEAD_PX;
+  return (r.top + r.bottom) / 2 - viewH / 2;
+}
+
+function place(el: HTMLElement): void {
+  const off = placeOff(el.getBoundingClientRect(), window.innerHeight);
+  if (Math.abs(off) > 1) window.scrollTo?.({ top: window.scrollY + off });
+}
+
+/**
+ * Scroll it into place and glow it briefly (one quiet amber, gone after a few seconds). Lazy pictures above it load after
+ * the jump and push it down (once by about 2000 px on the Blueprint, so a link opened on the wrong picture), so it is put
+ * back each time it drifts, for a few seconds; the reader's own scroll, key, touch or click stops that at once.
+ */
 export function glow(el: HTMLElement): void {
-  // an instant jump, then once more after late boxes settle (a smooth scroll stops halfway when the page moves)
-  el.scrollIntoView?.({ block: "center" });
-  window.setTimeout(() => {
-    const r = el.getBoundingClientRect();
-    if (r.top < 0 || r.bottom > window.innerHeight) el.scrollIntoView?.({ block: "center" });
-  }, 600);
+  place(el);
+  let stopped = false;
+  const stop = () => {
+    stopped = true;
+  };
+  const evs = ["wheel", "touchstart", "keydown", "mousedown"] as const;
+  for (const e of evs) window.addEventListener(e, stop, { once: true, passive: true });
+  const until = Date.now() + SETTLE_MS;
+  const keep = () => {
+    if (!stopped && el.isConnected && Math.abs(placeOff(el.getBoundingClientRect(), window.innerHeight)) > 40) place(el);
+    if (!stopped && Date.now() < until) window.setTimeout(keep, 250);
+    else for (const e of evs) window.removeEventListener(e, stop);
+  };
+  window.setTimeout(keep, 250);
   el.setAttribute("data-deep-focus", "");
   const s = el.style;
   const before = { outline: s.outline, outlineOffset: s.outlineOffset, backgroundColor: s.backgroundColor, transition: s.transition, borderRadius: s.borderRadius };

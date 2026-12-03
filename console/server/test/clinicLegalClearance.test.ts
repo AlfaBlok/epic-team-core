@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import Database from "better-sqlite3";
-import { CALL_TEXT_NOTICE, CLINIC_KEEP_DAYS, CLINIC_PRIVACY, CLINIC_RETENTION_DAYS, clinicAgentBody, clinicGreeting, ensureClinicTables, keepDaysOf, sweepCallText, type Clinic, clinicPrompt, loadClinics, NO_HEALTH_QUESTIONS_EN, NO_HEALTH_QUESTIONS_ES, salesPromptEn } from "../src/clinicDemo.js";
+import { CALL_TEXT_NOTICE, CLINIC_KEEP_DAYS, CLINIC_PRIVACY, CLINIC_RETENTION_DAYS, clinicAgentBody, clinicGreeting, ensureClinicTables, keepDaysOf, sweepCallText, type Clinic, clinicPrompt, loadClinics, NO_HEALTH_QUESTIONS_EN, NO_HEALTH_QUESTIONS_ES, noHealthQuestionsEn, salesPromptEn } from "../src/clinicDemo.js";
 
 // Legal clearance steps 1 and 2: every clinic agent keeps no call audio and the text
 // only a week at ElevenLabs, and the receptionist never asks about symptoms or health.
@@ -25,7 +25,9 @@ describe("Legal clearance: no call audio, short retention, no health questions",
     expect(all.length).toBeGreaterThan(0);
     for (const c of all) {
       const p = clinicPrompt(c);
-      expect(p).toContain(c.lang === "en" ? NO_HEALTH_QUESTIONS_EN : NO_HEALTH_QUESTIONS_ES);
+      // a non-dental workspace books by its own kinds of visit; the no-health rule itself is the same
+      expect(p).toContain(c.lang === "en" ? noHealthQuestionsEn(c) : NO_HEALTH_QUESTIONS_ES);
+      if (c.lang === "en") expect(p).toContain("Rule number three: you never ask about symptoms, pain, health conditions, medicines or medical history");
       expect(p).not.toMatch(/^1\. Ask what they need\./m);
       if (c.rep && c.sales) expect(salesPromptEn(c)).toContain("never ask anyone about symptoms");
     }

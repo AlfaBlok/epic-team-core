@@ -24,6 +24,10 @@ import { currentAuth } from "./auth/identity.js";
  */
 
 export const CALENDAR_SCOPES = ["https://www.googleapis.com/auth/calendar.readonly", "https://www.googleapis.com/auth/calendar.events"];
+/** asked for too, never required (the owner's demo: a booking with one of two people): lets the console make one calendar per person
+ * of the clinic in the connected account, so a booking with one of two people shows in that person's own calendar. */
+export const CREATE_SCOPE = "https://www.googleapis.com/auth/calendar.app.created";
+export const CALENDAR_ASK_SCOPES = [...CALENDAR_SCOPES, CREATE_SCOPE];
 /** the one-time Allow that switches the Calendar API on in the console's own Google project, given straight back. */
 export const ENABLE_SCOPES = ["https://www.googleapis.com/auth/service.management"];
 export const CALENDAR_API = "calendar-json.googleapis.com";
@@ -68,6 +72,11 @@ export function googleCalendar(http: typeof fetch = fetch) {
     async list(access: string): Promise<(CalendarPick & { primary: boolean; role: string })[]> {
       const j = await get(access, `${API}/users/me/calendarList?minAccessRole=writer&maxResults=50`);
       return ((j.items ?? []) as any[]).map((x) => ({ id: String(x.id), name: String(x.summaryOverride ?? x.summary ?? x.id), primary: !!x.primary, role: String(x.accessRole ?? "") }));
+    },
+    /** a new calendar in this login, owned by it (needs CREATE_SCOPE): one per person of the clinic. */
+    async create(access: string, summary: string, tz: string): Promise<CalendarPick> {
+      const j = await get(access, `${API}/calendars`, { method: "POST", body: JSON.stringify({ summary, timeZone: tz }) });
+      return { id: String(j.id), name: String(j.summary ?? summary) };
     },
     /** busy times per calendar between two moments. */
     async busy(access: string, ids: string[], from: number, to: number): Promise<Map<string, Busy>> {
@@ -274,6 +283,36 @@ export function createClinicCalendar(d: ClinicCalendarDeps) {
     for (const r of db.prepare("SELECT tenant FROM clinic_calendar_grants").all() as { tenant: string }[]) await push(r.tenant);
   };
 
+  /** the first picks: a clinic of two or more people gets one calendar each in this login (made once, found again by
+   * name), so a call books with the person asked for and it shows in that person's calendar; else the login's own
+   * calendar. Either way a call can book at once; he changes the picks on the page. */
+  const firstPicks = async (tenant: string, cl: Clinic, accessToken: string, mayCreate: boolean) => {
+    try {
+      const list = await g.list(accessToken);
+      const people = (cl.dentists ?? []).map((x) => x.trim()).filter(Boolean).slice(0, CALENDARS_MAX);
+      let chosen: CalendarPick[] = [];
+      if (people.length > 1 && mayCreate && g.create) {
+        try {
+          for (const p of people) {
+            const title = `${p} · ${cl.clinic}`;
+            const have = list.find((x) => x.name === title);
+            chosen.push({ id: have ? have.id : (await g.create(accessToken, title, CLINIC_TZ)).id, name: p });
+          }
+        } catch (e) {
+          console.error(`clinic calendar ${tenant} make calendars: ${(e as Error).message}`);
+          chosen = [];
+        }
+      }
+      if (!chosen.length) {
+        const own = list.find((x) => x.primary);
+        if (own) chosen = [{ id: own.id, name: cl.dentists?.[0] ?? own.name }];
+      }
+      if (chosen.length) db.prepare("UPDATE clinic_calendar_grants SET calendars = ? WHERE tenant = ?").run(JSON.stringify(chosen), tenant);
+    } catch (e) {
+      console.error(`clinic calendar ${tenant} first picks: ${(e as Error).message}`);
+    }
+  };
+
   /** Google's answer for a workspace's Allow (auth/oauth.ts calls it from its callback). */
   const finish = async (c: Context, gr: GoogleGrant): Promise<Response> => {
     const tenant = gr.data;
@@ -290,19 +329,23 @@ export function createClinicCalendar(d: ClinicCalendarDeps) {
     db.prepare(
       "INSERT INTO clinic_calendar_grants (tenant, slug, account, refresh_sealed, calendars, at) VALUES (?, ?, ?, ?, '[]', ?) ON CONFLICT(tenant) DO UPDATE SET slug = excluded.slug, account = excluded.account, refresh_sealed = excluded.refresh_sealed, at = excluded.at",
     ).run(tenant, cl.slug, gr.email, seal(await d.sealKey(), gr.refresh), at);
-    // the first time: pick the login's own calendar, so a call can book at once; he adds the others on the page
-    const r = row(tenant)!;
-    if (!picks(r).length) {
-      try {
-        const own = (await g.list(gr.access)).find((x) => x.primary);
-        if (own) db.prepare("UPDATE clinic_calendar_grants SET calendars = ? WHERE tenant = ?").run(JSON.stringify([{ id: own.id, name: cl.dentists?.[0] ?? own.name }]), tenant);
-      } catch (e) {
-        console.error(`clinic calendar ${tenant} list: ${(e as Error).message}`);
-      }
-    }
+    if (!picks(row(tenant)!).length) await firstPicks(tenant, cl, gr.access, gr.scopes.includes(CREATE_SCOPE));
     await push(tenant);
     console.log(`clinic calendar ${tenant}: connected (names only)`);
     return c.redirect(`${back}?connected=1`, 302);
+  };
+
+  const afterEnable = async (tenant: string) => {
+    const r = row(tenant);
+    const cl = clinicOfWorkspace(d.clinics(), tenant);
+    if (r && cl && !picks(r).length) {
+      try {
+        await firstPicks(tenant, cl, (await access(r)).access, true);
+      } catch (e) {
+        console.error(`clinic calendar ${tenant} after switch-on: ${(e as Error).message}`);
+      }
+    }
+    await push(tenant);
   };
 
   /** the switch-on Allow's answer: the Calendar API on in our Google project, that permission given straight back. */
@@ -312,8 +355,9 @@ export function createClinicCalendar(d: ClinicCalendarDeps) {
     await d.revoke?.(gr.access).catch(() => undefined);
     console.log(`clinic calendar ${gr.data}: calendar api switch-on ${ok ? "ok" : "refused"}`);
     if (!ok) return c.html(shell("Google refused", `<p>That Google login cannot change the team's Google app. Press the button again and pick the Google login that owns it.</p><p><a class="btn" href="${esc(back)}">Back to the calendars</a></p>`), 409);
-    // Google takes a minute to spread a switch-on: hand the token over again then
-    setTimeout(() => void push(gr.data), 70_000).unref?.();
+    // Google takes a minute to spread a switch-on: then make the first picks the Connect could not (the API was off),
+    // and hand the token over again
+    setTimeout(() => void afterEnable(gr.data), 70_000).unref?.();
     return c.redirect(`${back}?enabled=1`, 302);
   };
 
@@ -429,5 +473,5 @@ ${pushed}
     });
   };
 
-  return { finish, finishEnable, mount, push, pushAll, start: () => (process.env.VITEST ? undefined : setInterval(() => void pushAll(), PUSH_EVERY_MS).unref?.()) };
+  return { finish, finishEnable, afterEnable, mount, push, pushAll, start: () => (process.env.VITEST ? undefined : setInterval(() => void pushAll(), PUSH_EVERY_MS).unref?.()) };
 }

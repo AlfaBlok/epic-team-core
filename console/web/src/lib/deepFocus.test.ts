@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
-import { findFocus, focusTarget } from "./deepFocus";
+import { findFocus, focusTarget, placeOff } from "./deepFocus";
 
 /** E948-S180 (the owner 22 Nov: "You lead my attention to what you want to show me"): a card's link lands on the one thing. */
 describe("deep focus", () => {
@@ -28,3 +28,16 @@ describe("deep focus", () => {
     expect(findFocus(document, { value: "Her context in three layers", words: true })?.tagName).toBe("FIGURE");
   });
 });
+
+describe("placeOff: a diagram stays in place while late pictures above it load", () => {
+  it("puts a tall diagram's top just under the header", () => {
+    expect(placeOff({ top: 2331, bottom: 2744, height: 716 }, 800)).toBe(2331 - 72);
+  });
+  it("centres anything shorter", () => {
+    expect(placeOff({ top: 400, bottom: 500, height: 100 }, 800)).toBe(50);
+  });
+  it("leaves a placed one where it is", () => {
+    expect(placeOff({ top: 72, bottom: 788, height: 716 }, 800)).toBe(0);
+  });
+});
+

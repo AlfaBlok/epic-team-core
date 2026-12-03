@@ -172,10 +172,12 @@ export function mountDirect(app: Hono, o: DirectOpts = {}) {
       return;
     }
     const peer = (c.env as any)?.incoming?.socket?.remoteAddress as string | undefined;
-    const who = clientAddress(peer, (n) => c.req.header(n));
+    // her server tool steps come from ElevenLabs' few addresses: counted per clinic, with room for many calls
+    const hook = /^\/api\/public\/clinic\/([a-z0-9-]{2,41})\/hook\/[a-z_]{2,40}$/.exec(c.req.path);
+    const who = (hook ? `hook|${hook[1]}|` : "") + clientAddress(peer, (n) => c.req.header(n));
     const t = now();
     const hits = (seen.get(who) ?? []).filter((x) => t - x < 60_000);
-    if (hits.length >= perMinute) {
+    if (hits.length >= (hook ? perMinute * 8 : perMinute)) {
       seen.set(who, hits);
       cors(c);
       return c.json({ error: { code: "rate_limited", message: "Too many requests. Try again in a minute." } }, 429);

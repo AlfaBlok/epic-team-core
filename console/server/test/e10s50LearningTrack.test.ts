@@ -182,3 +182,43 @@ describe("the learning track: feedback, a learner that wakes, his yes, the agent
     expect(safe("POST", "/api/tenants/et-harbour/clinic/feedback/../../x")).toBe(false);
   });
 });
+
+describe("the read side, from the real copy: what ElevenLabs holds is read back on every call ", () => {
+  // his note vn_0104f4cc (3 Dec): "Where are the learnings stored? Where are they read from? How are they written?"
+  it("records ElevenLabs' own copy of her instructions on the call, and the proof says whether it carried the learning", async () => {
+    const db = new Database(":memory:");
+    db.exec("CREATE TABLE voice_settings (key TEXT PRIMARY KEY, value TEXT)");
+    // the account's copy: stale (yesterday's prompt) until `synced`, then the spec the console sent
+    let synced = false;
+    const stale = clinicAgentSpec(clinic("harbour-dental-demo")).prompt();
+    const eleven = () => ({ link: async () => ({ agentId: "agent_x", signedUrl: "wss://signed/1" }), live: async () => ({ agentId: "agent_x", prompt: synced ? clinicAgentSpec(clinic("harbour-dental-demo")).prompt() : stale }) });
+    const demo = createClinicDemo({ db, clinics: () => loadClinics(DIR), key: async () => "k", eleven, now: () => t });
+    const api = new Hono();
+    mountClinicDemo(api, demo, {});
+    const app = new Hono().route("/api", api);
+    const first = await call(demo, [{ who: "voice", text: greeting() }, { who: "caller", text: "Is there step-free access?" }, { who: "voice", text: "I'm not sure, sorry." }]);
+    t += 60_000;
+    demo.feedback(first, { text: "Tell callers there is step-free access and a lift to the first floor" });
+    await tick();
+    const lp = demo.learnings("harbour-dental-demo").pending[0];
+    await demo.decideLearning(lp.id, { action: "approve", by: "the test owner" });
+    // a call while the account still holds the old copy: ours carried it, ElevenLabs' did not, and the proof says so
+    t += 60_000;
+    const a = await call(demo, [{ who: "voice", text: greeting() }]);
+    await tick();
+    const ctxA = JSON.parse((db.prepare("SELECT context FROM clinic_calls WHERE id = ?").get(a) as { context: string }).context);
+    expect(ctxA.learnings).toEqual([lp.text]);
+    expect(ctxA.live).toMatchObject({ agentId: "agent_x", learnings: [], missing: [lp.text] });
+    expect(demo.learningTrack("harbour-dental-demo").proof[0]).toMatchObject({ state: "carried", call: a, live: "missing" });
+    // once the account holds it, the live route and the next call both show it read from ElevenLabs' copy
+    synced = true;
+    const live = await (await app.request("/api/clinic-demo/live-prompt/harbour-dental-demo")).json();
+    expect(live).toMatchObject({ agentId: "agent_x", learnings: [lp.text], missing: [] });
+    expect(live.learnedBlock).toBe(`# What you learned (your Learnings, follow it on every call)\n- ${lp.text}`);
+    t += 60_000;
+    const b = await call(demo, [{ who: "voice", text: greeting() }], "10.0.0.3");
+    await tick();
+    expect(JSON.parse((db.prepare("SELECT context FROM clinic_calls WHERE id = ?").get(b) as { context: string }).context).live.learnings).toEqual([lp.text]);
+    expect(demo.learningTrack("harbour-dental-demo").events.map((e) => e.kind)).toContain("call.live");
+  });
+});

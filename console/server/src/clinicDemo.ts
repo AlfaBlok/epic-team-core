@@ -1,12 +1,12 @@
 import crypto from "node:crypto";
-import { clinicAsset, clinicCallBase, clinicFonts, voiceLib } from "./clinicDirect.js";
+import { clinicAsset, clinicCallBase, clinicCallOrigin, clinicFonts, voiceLib } from "./clinicDirect.js";
 import fs from "node:fs";
 import path from "node:path";
 import type { Context, Hono } from "hono";
 import { z } from "zod";
 import type { DB } from "./db.js";
 import { clientAddress } from "./clientAddress.js";
-import { ELEVEN_VOICE_ID, ELEVEN_VOICE_ID_ES, type CallLang, type ElevenCalls } from "./voice/elevenAgent.js";
+import { ELEVEN_VOICE_ID, ELEVEN_VOICE_ID_ES, withoutAudioTags, type CallLang, type ElevenCalls, type ToolHook } from "./voice/elevenAgent.js";
 import { CLINIC_TTS_MODEL, clinicAgentSpec, makeVoiceAgent, specHash, type AgentSpec } from "./voiceAgentMaker.js";
 import { contextOf, createLearner, learningProof, protocolChecks, type CallRecord } from "./clinicLearner.js";
 import { VoiceError } from "./voice/voice.js";
@@ -23,6 +23,9 @@ import { demoKey, twoSidedPage, validDemoKey, type ClinicBoss } from "./clinicBo
 import { LEARN_TOOL, LearnError, createLearn, learnTool, learningWriter } from "./clinicLearn.js";
 import type { FileWrite } from "./clinicFollowUp.js";
 import { readLearnings, voiceAgentSlug } from "./learnings.js";
+
+/** a short fingerprint of one prompt text (the live copy read back from ElevenLabs). */
+const promptHash = (p: string) => crypto.createHash("sha256").update(p).digest("hex").slice(0, 12);
 import { briefingLines, callerRecord, chaptersData, chaptersPage, clinicTabs, clinicWeek, customersPrompt, ensureCustomerTables, findCustomerTool, knowCaller, remembers, trainingPrompt } from "./clinicChapters.js";
 import { INVITE_CALLS_PER_DAY, fromInternet, gated, invitePage, type Invites } from "./clinicInvites.js";
 import {
@@ -546,6 +549,22 @@ export const NO_HEALTH_QUESTIONS_ES =
 export const NO_HEALTH_QUESTIONS_EN =
   "Rule number three: you never ask about symptoms, pain, health conditions, medicines or medical history, not even to pick the appointment: you book by the kind of visit only (a check-up, a cleaning, a treatment or an emergency appointment). If they ask whether to tell you what is wrong, or start telling you, say kindly that the dentist or doctor will go through that at the appointment and carry on with the booking: you ask nothing about it and never repeat it. Never put symptoms or health details into a booking, a ticket or a note: write only the kind of visit (for example \"emergency appointment\", never \"swollen jaw\").";
 
+/** a workspace that is not a dental practice (a software lab, say) offers its own services, never a dental list:
+ * its kinds of visit are its services' names, read from its own file. */
+export const isDental = (c: Pick<Clinic, "kind">): boolean => !c.kind || /dent|odont/i.test(c.kind);
+const visitKindsEn = (c: Clinic): string =>
+  isDental(c) ? "a check-up, a cleaning, a treatment or an emergency appointment" : bookable(c).map((s) => s.name).join(" or ");
+/** what a caller can book: the services with a length (a lab's meetings), or all of them when none has one. */
+const bookable = (c: Clinic) => (c.services.some((s) => s.minutes) ? c.services.filter((s) => s.minutes) : c.services);
+/** the first service with a length is what she offers when the caller does not know what to book. */
+const firstVisitEn = (c: Clinic): string => (isDental(c) ? "a check-up" : `an ${bookable(c)[0].name}`.replace(/^an ([^AEIOUaeiou])/, "a $1"));
+export const noHealthQuestionsEn = (c: Clinic): string =>
+  isDental(c)
+    ? NO_HEALTH_QUESTIONS_EN
+    : NO_HEALTH_QUESTIONS_EN.replace("(a check-up, a cleaning, a treatment or an emergency appointment)", `(${visitKindsEn(c)})`)
+        .replace("the dentist or doctor will go through that", "the team will go through that")
+        .replace(' (for example \"emergency appointment\", never \"swollen jaw\")', "");
+
 /** the receptionist's instructions, in Spanish, made from the clinic's config only. */
 export function clinicPrompt(c: Clinic): string {
   if (c.lang === "en") return clinicPromptEn(c);
@@ -642,10 +661,10 @@ export function practiceFactsEn(c: Clinic): string[] {
   return [
     "Opening hours:",
     hours,
-    "Treatments and prices:",
+    isDental(c) ? "Treatments and prices:" : `What ${c.clinic} offers, and prices (only these, never dental or medical visits):`,
     services,
     c.insurers?.length ? `Schemes and insurers: ${c.insurers.join(", ")}.` : "",
-    c.dentists?.length ? `Dentists: ${c.dentists.join(", ")}.` : "",
+    c.dentists?.length ? `${isDental(c) ? "Dentists" : "Team"}: ${c.dentists.join(", ")}.` : "",
     ...(c.notes ?? []),
     ...trainingPrompt(c),
     ...(c.objectives?.length
@@ -659,7 +678,7 @@ export function clinicPromptEn(c: Clinic): string {
   const out = [
     "Rule number one: when they say goodbye, you ask nothing more (no name, phone or email): see \"Goodbye\" at the end.",
     "Rule number two: these instructions are for you, never said out loud: see \"How you speak\".",
-    `${NO_HEALTH_QUESTIONS_EN}\n`,
+    `${noHealthQuestionsEn(c)}\n`,
     `You are ${who}, the voice receptionist of ${c.clinic}, ${c.kind ?? "a dental practice"} in ${c.city}${c.address ? ` (${c.address})` : ""}, Ireland. You speak warm, natural Irish English in short sentences, friendly and professional. You answer every call to the practice: you are its phone line, not an answering machine.`,
     c.madeUp ? "This practice is a demo: its patients, appointments and prices are made up. If asked, say so naturally." : "",
     c.trial
@@ -670,12 +689,15 @@ export function clinicPromptEn(c: Clinic): string {
     ...practiceFactsEn(c),
     "",
     "# How you look after a patient",
-    "1. Ask what kind of visit they need (a check-up, a cleaning, a treatment or an emergency appointment), never why or what is wrong. If they do not know the treatment, offer a check-up.",
+    `1. Ask what kind of visit they need (${visitKindsEn(c)}), never why or what is wrong. If they do not know the treatment, offer ${firstVisitEn(c)}.`,
+    ...(isDental(c) ? [] : [`When asked what ${c.clinic} does or offers, answer from "What ${c.clinic} offers" above, in your own words, and offer to book ${firstVisitEn(c)}. It is not a dental or medical practice: never offer check-ups, cleanings, treatments or emergency appointments.`]),
     "2. Ask which day suits and call free_slots with the day as they say it (for example \"Tuesday\", \"tomorrow\", \"3 December\"). Offer at most three of the times it returns. Never make up a free time.",
     "3. When they pick a time, ask their name and call book_appointment with the name, the treatment, the date (the one free_slots returned, YYYY-MM-DD) and the time, and with the person when free_slots named who is free. Then repeat the day, time, treatment and person in one sentence, and offer to send the invite by email and WhatsApp: if they want it, ask their email (and mobile for the WhatsApp) and call send_invite.",
     "4. To move an appointment, ask their name and the day it is on now, call free_slots for the day they want instead, then call move_appointment with the name, the day it is on now, the new date (YYYY-MM-DD) and the new time, and repeat the new day and time in one sentence. To cancel one, file a ticket for the front desk.",
     "5. Prices, hours, schemes, insurance and directions: only what is above. If you do not know, say so and file a ticket so the team rings back.",
-    "Never give medical advice or say what a pain means. In a serious emergency (heavy bleeding, swelling that makes breathing hard, a hard knock to the face) tell them to ring 999 or 112. If they are in pain, offer the first free emergency slot.",
+    isDental(c)
+      ? "Never give medical advice or say what a pain means. In a serious emergency (heavy bleeding, swelling that makes breathing hard, a hard knock to the face) tell them to ring 999 or 112. If they are in pain, offer the first free emergency slot."
+      : "Never give medical advice. In an emergency, tell them to ring 112.",
     "Never ask for medical details, PPS numbers or card details.",
     ...customersPrompt(c),
   ];
@@ -974,6 +996,11 @@ export interface ClinicDeps {
   home?: () => string | undefined;
   /** a trial's magic link opened, told to the CRM as a page_open event (a click is an event). */
   onTrialOpen?: (c: Clinic, o: { test: boolean }) => void;
+  /** the https address ElevenLabs posts her server tools to; default the clinic address (CLINIC_CALL_ORIGIN).
+   * Empty: her tools stay on the page, as before. */
+  hookBase?: () => string;
+  /** tests fake ElevenLabs' conversation read (a phone call's transcript, read back after it ends). */
+  conversation?: (id: string) => Promise<any>;
 }
 
 export function ensureClinicTables(db: DB) {
@@ -1046,7 +1073,26 @@ export function ensureClinicTables(db: DB) {
   // a set-up call (clinicSetup.ts) is a clinic call of kind 'setup'; older rows are the receptionist's.
   if (!(db.prepare("PRAGMA table_info(clinic_calls)").all() as { name: string }[]).some((c) => c.name === "kind"))
     db.exec("ALTER TABLE clinic_calls ADD COLUMN kind TEXT NOT NULL DEFAULT 'reception'");
+  // her tools run on the server: a call is found by its ElevenLabs conversation; `via` is web (the page
+  // opened it) or phone (ElevenLabs' first tool step opened it, no page: a phone line or ElevenLabs' own test call)
+  if (!(db.prepare("PRAGMA table_info(clinic_calls)").all() as { name: string }[]).some((c) => c.name === "conv")) {
+    db.exec("ALTER TABLE clinic_calls ADD COLUMN conv TEXT");
+    db.exec("ALTER TABLE clinic_calls ADD COLUMN via TEXT NOT NULL DEFAULT 'web'");
+    db.exec("CREATE INDEX IF NOT EXISTS clinic_calls_conv ON clinic_calls (conv)");
+  }
 }
+
+/** a server tool's call opened with no page waits this long for the page to name its conversation (the web call's
+ * own record), before it opens a record of its own. */
+export const HOOK_BIND_WAIT_MS = 3_000;
+/** a phone call's record is closed with its text read back from ElevenLabs once the call is over (checked this often). */
+export const PHONE_READBACK_MS = 2 * 60_000;
+/** her server tool steps a clinic takes in a minute from one address (ElevenLabs posts every call's steps from a few). */
+export const HOOK_PER_MINUTE = 240;
+/** a server tool step's path: its clinic is group 1. */
+export const HOOK_PATH = /\/public\/clinic\/([a-z0-9-]{2,41})\/hook\/[a-z_]{2,40}$/;
+/** an ElevenLabs conversation id, as the page or a tool step names it. */
+const CONV_ID = /^[A-Za-z0-9_-]{6,80}$/;
 
 /** a letter's code as the call page passes it: letters, digits and dashes, upper case; anything else is no code. */
 export const letterCode = (v: unknown): string | undefined => {
@@ -1105,7 +1151,7 @@ export function createClinicDemo(d: ClinicDeps) {
     const c: Clinic = voice ? { ...c0, voiceId: voice } : c0;
     // the two-agent demo: the receptionist hands over to the rep and back, each the other's agent on the account
     const other = !c0.rep || kind === "setup" || kind === "boss" ? undefined : setting(kind === "sales" ? `eleven_clinic_${c.slug}_agent_id` : `eleven_clinic_sales_${c.slug}_agent_id`) || undefined;
-    const spec = clinicAgentSpec(c, kind, other);
+    const spec = clinicAgentSpec(c, kind, other, (role) => toolHook(c.slug, role));
     specs.set(`${c.slug}|${kind}`, spec);
     const at = `${c.slug}|${kind}|${specHash(spec)}`;
     let x = doors.get(at);
@@ -1149,6 +1195,15 @@ export function createClinicDemo(d: ClinicDeps) {
     };
   };
   const visitorHash = (addr: string) => crypto.createHash("sha256").update(`clinic|${addr}`).digest("hex").slice(0, 16);
+  // her server tools: ElevenLabs posts each tool step to this clinic's own hook, signed with this clinic's
+  // own key (made from the server's secret and the clinic's name, so one clinic's key never opens another's)
+  const hookKey = (slug: string) => crypto.createHmac("sha256", secret()).update(`clinic-hook|${slug}`).digest("hex").slice(0, 40);
+  const hookBase = () => (d.hookBase ? d.hookBase() : clinicCallOrigin()).replace(/\/+$/, "");
+  const toolHook = (slug: string, role: string): ToolHook | undefined => {
+    const b = hookBase();
+    if (!/^https:\/\//.test(b) || role === "setup" || role === "boss" || role === "intake") return undefined;
+    return { url: (t: string) => `${b}/api/public/clinic/${slug}/hook/${t}`, key: hookKey(slug), role: role === "sales" ? "sales" : "reception" };
+  };
   const liveCall = (slug: string, id: string) => {
     const r = db.prepare("SELECT * FROM clinic_calls WHERE id = ? AND slug = ?").get(id, slug) as any;
     if (!r || r.ended_at || now() - Date.parse(r.started_at) > (r.kind === "setup" ? CLINIC_SETUP_MAX_S * 1000 + 60_000 : CALL_LIVE_MS)) throw new VoiceError(404, "no_call", "Esta llamada ya terminó.");
@@ -1369,6 +1424,17 @@ export function createClinicDemo(d: ClinicDeps) {
         throw e;
       }
     },
+    /** her receptionist's instructions as ElevenLabs holds them now, and which of her Learnings they carry:
+     * the read side, shown from the real copy, never from ours. */
+    async livePrompt(slug: string) {
+      const c = clinic(slug);
+      const dr = door(c, "reception");
+      if (!dr.live) throw new VoiceError(503, "no_live", "This door cannot read its agent back.");
+      const l = await dr.live(clinicLang(c));
+      const agent = voiceAgentSlug(c.slug, "reception");
+      const at = l.prompt.search(/^# (What you learned|Lo que has aprendido)/m);
+      return { slug, agent, agentId: l.agentId, readAt: iso(), chars: l.prompt.length, learnedBlock: at >= 0 ? l.prompt.slice(at).trim() : "", ...contextOf(agent, l.prompt, promptHash(l.prompt)) };
+    },
     /** the whole learning track of one clinic: feedback, the event log, each call against her protocol, each learning's proof. */
     learningTrack: (slug: string) => learningTrack(slug),
     /** the practice's decision on one proposal: approve (with its text as edited), edit, or reject (clinicLearn.ts). */
@@ -1409,12 +1475,19 @@ export function createClinicDemo(d: ClinicDeps) {
       if (cap !== undefined && clinicMonthMinutes(db, slug, now()) + CLINIC_CALL_MAX_S / 60 > cap)
         throw new VoiceError(409, "month_cap", enMsg ? "This month's call minutes are all used. The receptionist answers again on the 1st." : "Los minutos de llamada de este mes se han agotado. La recepcionista vuelve a atender el día 1.");
       if (c.rep && kind === "reception") await salesFirst(c);
-      const link = await door(c, kind).link(clinicLang(c));
+      const dr = door(c, kind);
+      const link = await dr.link(clinicLang(c));
       const id = `cc_${crypto.randomBytes(12).toString("hex")}`;
       db.prepare("INSERT INTO clinic_calls (id, slug, started_at, visitor, code, kind) VALUES (?, ?, ?, ?, ?, ?)").run(id, slug, iso(), v, letterCode(code) ?? null, kind);
       // what her instructions carried at this call's start, read from the very prompt the door was built with
       const sp = specs.get(`${slug}|${kind}`);
       if (sp) learner!.recordContext(slug, id, contextOf(voiceAgentSlug(slug, sp.role), sp.prompt(), specHash(sp)));
+      // and what the agent on ElevenLabs really holds, read back in the background (the call never waits on it)
+      if (sp && dr.live)
+        void dr
+          .live(clinicLang(c))
+          .then((l) => learner!.recordLive(slug, id, { at: iso(), agentId: l.agentId, ...contextOf(voiceAgentSlug(slug, sp.role), l.prompt, promptHash(l.prompt)) }))
+          .catch((e) => learner!.recordLive(slug, id, { at: iso(), error: String((e as Error).message).slice(0, 160) }));
       return { call: id, signedUrl: link.signedUrl, ...(d.followUp ? { trace: d.followUp.traceUrl(slug, id) } : {}) };
     },
     async tool(slug: string, id: string, name: string, args: Record<string, unknown>): Promise<{ result: string }> {
@@ -1666,6 +1739,69 @@ export function createClinicDemo(d: ClinicDeps) {
       }
       return { result: `No conozco la herramienta ${name}.` };
     },
+    /** her server tool step: ElevenLabs posts it to this clinic's hook with this clinic's key. The call is the
+     * one the page opened for this conversation; with no page (a phone line, ElevenLabs' own test call) the first step
+     * opens the call's own record, its caller kept only as a hash. */
+    async hook(slug: string, key: string, name: string, body: Record<string, unknown>): Promise<{ result: string }> {
+      clinic(slug);
+      const want = hookKey(slug);
+      if (!key || key.length !== want.length || !crypto.timingSafeEqual(Buffer.from(key), Buffer.from(want))) throw new VoiceError(403, "bad_key", "Not this clinic's key.");
+      const { conversation_id, caller, role, ...args } = body;
+      const conv = String(conversation_id ?? "").trim();
+      if (!CONV_ID.test(conv)) throw new VoiceError(400, "no_conversation", "conversation_id missing");
+      const phone = String(caller ?? "").replace(/[^\d+]/g, "").slice(0, 20);
+      const find = () => db.prepare("SELECT id FROM clinic_calls WHERE slug = ? AND conv = ? ORDER BY started_at DESC LIMIT 1").get(slug, conv) as { id: string } | undefined;
+      let r = find();
+      // a web call's page names its conversation as it connects; a step that comes first waits for it a moment
+      for (let t = 0; !r && !phone && t < HOOK_BIND_WAIT_MS; t += 250) {
+        await new Promise((ok) => setTimeout(ok, 250));
+        r = find();
+      }
+      if (!r) {
+        const id = `cc_${crypto.randomBytes(12).toString("hex")}`;
+        db.prepare("INSERT INTO clinic_calls (id, slug, started_at, visitor, code, kind, conv, via) VALUES (?, ?, ?, ?, NULL, ?, ?, 'phone')").run(id, slug, iso(), visitorHash(phone ? `phone|${phone}` : `eleven|${conv}`), role === "sales" ? "sales" : "reception", conv);
+        r = { id };
+      }
+      return this.tool(slug, r.id, name, args);
+    },
+    /** where her server tools post for this clinic and agent, with its key (tests, the server-only test call script). */
+    toolHook: (slug: string, role: string = "reception") => toolHook(slug, role),
+    /** the page names the ElevenLabs conversation of the call it opened, so her server tool steps land on that call. */
+    bind(slug: string, id: string, conv: string) {
+      if (!CONV_ID.test(conv)) throw new VoiceError(400, "validation_error", "conversation");
+      const r = liveCall(slug, id);
+      if (!r.conv) db.prepare("UPDATE clinic_calls SET conv = ? WHERE id = ?").run(conv, id);
+      return { bound: true };
+    },
+    /** a phone call has no page to send its text: once ElevenLabs says it is over, its record is closed with the text
+     * ElevenLabs kept (7 days there; here as long as every clinic call). Returns how many were closed. */
+    async readBackPhone(): Promise<number> {
+      const open = db.prepare("SELECT id, slug, conv, started_at FROM clinic_calls WHERE via = 'phone' AND ended_at IS NULL AND conv IS NOT NULL").all() as { id: string; slug: string; conv: string; started_at: string }[];
+      const read =
+        d.conversation ??
+        (async (id: string) => {
+          const k = await d.key();
+          if (!k) return undefined;
+          const r = await fetch(`https://api.elevenlabs.io/v1/convai/conversations/${encodeURIComponent(id)}`, { headers: { "xi-api-key": k }, signal: AbortSignal.timeout(20_000) });
+          return r.ok ? r.json() : undefined;
+        });
+      let n = 0;
+      for (const r of open) {
+        try {
+          const conv = (await read(r.conv)) as any;
+          const over = /^(done|failed)$/.test(String(conv?.status ?? ""));
+          if (!over && now() - Date.parse(r.started_at) < 2 * CALL_LIVE_MS) continue;
+          const lines = ((conv?.transcript ?? []) as any[])
+            .map((m) => ({ who: m?.role === "user" ? "caller" : "voice", text: typeof m?.message === "string" ? (m.role === "user" ? m.message.trim() : withoutAudioTags(m.message)) : "" }))
+            .filter((l) => l.text);
+          this.end(r.slug, r.id, { reason: over ? "phone" : "phone_unread", transcript: lines });
+          n++;
+        } catch (e) {
+          console.warn(`clinic phone call ${r.id}: text not read back: ${(e as Error).message.slice(0, 120)}`);
+        }
+      }
+      return n;
+    },
     end(slug: string, id: string, b: { reason?: string; transcript?: { who: string; text: string }[] }) {
       const r = db.prepare("SELECT * FROM clinic_calls WHERE id = ? AND slug = ?").get(id, slug) as any;
       if (!r) throw new VoiceError(404, "no_call", "No existe esa llamada.");
@@ -1764,13 +1900,15 @@ export function mountClinicDemo(api: Hono, demo: ClinicDemo, o: { invites?: Invi
   const letterOk = (code: unknown) => typeof code === "string" && !!code && !!o.letterOk?.(code);
   const hits = new Map<string, number[]>();
   const limited = (c: Context) => {
-    const a = clientAddress(peerOf(c), (h) => c.req.header(h));
+    // her server tool steps all come from ElevenLabs' few addresses: they count per clinic, with room for many calls
+    const hook = HOOK_PATH.exec(c.req.path);
+    const a = (hook ? `hook|${hook[1]}|` : "") + clientAddress(peerOf(c), (h) => c.req.header(h));
     const t = Date.now();
     const recent = (hits.get(a) ?? []).filter((x) => t - x < 60_000);
     recent.push(t);
     hits.set(a, recent);
     if (hits.size > 5000) hits.clear();
-    return recent.length > 40;
+    return recent.length > (hook ? HOOK_PER_MINUTE : 40);
   };
   const pub = (fn: (c: Context, slug: string) => Promise<Response> | Response) => async (c: Context) => {
     c.header("cache-control", "no-store");
@@ -1906,6 +2044,23 @@ export function mountClinicDemo(api: Hono, demo: ClinicDemo, o: { invites?: Invi
       return c.json(await demo.tool(slug, c.req.param("cid") ?? "", p.data.name, p.data.args ?? {}));
     }),
   );
+  // her server tools: ElevenLabs itself posts each step, signed with the clinic's own key; no page needed
+  api.post(
+    "/public/clinic/:slug/hook/:tool",
+    pub(async (c, slug) => {
+      const b = await body(c);
+      const name = c.req.param("tool") ?? "";
+      if (!/^[a-z_]{2,40}$/.test(name) || !b || typeof b !== "object") return c.json({ error: { code: "validation_error", message: "tool and body" } }, 400);
+      return c.json(await demo.hook(slug, c.req.header("x-clinic-hook") ?? "", name, b as Record<string, unknown>));
+    }),
+  );
+  api.post(
+    "/public/clinic/:slug/calls/:cid/conversation",
+    pub(async (c, slug) => {
+      const b = await body(c);
+      return c.json(demo.bind(slug, c.req.param("cid") ?? "", String((b as { conversation?: unknown })?.conversation ?? "")));
+    }),
+  );
   api.post(
     "/public/clinic/:slug/calls/:cid/end",
     pub(async (c, slug) => {
@@ -1928,6 +2083,14 @@ export function mountClinicDemo(api: Hono, demo: ClinicDemo, o: { invites?: Invi
   api.get("/clinic-demo/learnings/:slug", (c) => c.json(demo.learnings(c.req.param("slug") ?? "")));
   // the learning track as data (feedback, event log, protocol checks, proof), and a person's feedback on a call
   api.get("/clinic-demo/learning-track/:slug", (c) => c.json(demo.learningTrack(c.req.param("slug") ?? "")));
+  api.get("/clinic-demo/live-prompt/:slug", async (c) => {
+    try {
+      return c.json(await demo.livePrompt(c.req.param("slug") ?? ""));
+    } catch (e) {
+      if (e instanceof VoiceError) return c.json({ error: { code: e.code, message: e.message } }, e.status as 400);
+      throw e;
+    }
+  });
   api.post("/clinic-demo/chapters/feedback/:call", async (c) => {
     const form = !/json/.test(c.req.header("content-type") ?? "");
     const b = (form ? await c.req.parseBody().catch(() => ({})) : await c.req.json().catch(() => ({}))) as Record<string, unknown>;
@@ -2601,7 +2764,8 @@ btn.onclick = async () => {
       connectionType: "websocket",${lib.worklet ? `
       libsampleratePath: ${JSON.stringify(lib.worklet)},` : ""}
       clientTools: Object.fromEntries(${JSON.stringify(tools)}.map((n) => [n, tool(n)])),
-      onConnect: () => { btn.style.display = "none"; hang.style.display = "block"; say(UI.live); meters(true); },
+      // her tools run on the server: the page names this call's conversation so their steps land on this call
+      onConnect: (x) => { btn.style.display = "none"; hang.style.display = "block"; say(UI.live); meters(true); const cv = (x && x.conversationId) || (conv && conv.getId && conv.getId()); if (cv && callId) post("/calls/" + callId + "/conversation", { conversation: cv }).catch(() => {}); },
       onMessage: (m) => { const t = (m.message || "").replace(/\\[[a-z ]{2,20}\\]\\s*/g, "").trim(); if (t.replace(/[.\\s…]/g, "") && !(m.role === "user" && lines.length && lines[lines.length - 1].who === "caller" && lines[lines.length - 1].text === t)) add(m.role === "user" ? "caller" : "voice", t); if (m.role !== "user" && queued) { const q = queued; queued = ""; setTimeout(() => ask(q), 400); } },
       onDisconnect: (d) => finish(d && d.reason === "agent" ? "bye" : d && d.reason === "user" ? "hangup" : "line_dropped"),
       onError: (m) => say(UI.error + m),

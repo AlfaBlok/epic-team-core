@@ -21,7 +21,7 @@ import { fileURLToPath } from "node:url";
 import Database from "better-sqlite3";
 import { Hono } from "hono";
 import type { DB } from "./db.js";
-import { clinicsIn, createClinicDemo, mountClinicDemo, sweepCallText } from "./clinicDemo.js";
+import { PHONE_READBACK_MS, clinicsIn, createClinicDemo, mountClinicDemo, sweepCallText } from "./clinicDemo.js";
 import { useLearningsHome } from "./learnings.js";
 import { createClinicIntake, mountClinicIntake } from "./clinicIntake.js";
 import { createLetters, lettersIn, mountLetters } from "./clinicLetters.js";
@@ -29,6 +29,7 @@ import { createInvites, mountInvites } from "./clinicInvites.js";
 import { createFollowUp, repoFileWriter } from "./clinicFollowUp.js";
 import { createLeads } from "./clinicLeads.js";
 import { ensureClinicPlans } from "./clinicPlan.js";
+import { endedCalls } from "./clinicMeter.js";
 import { calendarLive, mountCalendarHandover } from "./clinicCalendar.js";
 import { mountApptInvites } from "./clinicAppointmentInvite.js";
 import { cloudflareSender } from "./auth/emailAccess.js";
@@ -135,6 +136,13 @@ export function createClinicServer(o: ClinicServerOpts) {
     }
     return c.json({ ok: true, n });
   });
+  // the meter's read: ended calls with their times only (id, clinic, kind, start, end), never a word said;
+  // the main console sends each billable call's minutes to Stripe (clinicMeter.ts). Staff port only.
+  api.get("/clinic-de/minutes", (c) => {
+    const since = c.req.query("since") ?? "";
+    if (!Number.isFinite(Date.parse(since))) return c.json({ error: { code: "validation_error", message: "since: an ISO time" } }, 400);
+    return c.json({ calls: endedCalls(db, new Date(Date.parse(since)).toISOString()) });
+  });
   // where a record lives, for the checks: counts only, never a record.
   mountCalendarHandover(api, calendar);
   // the appointment invites: the main console's pump reads and marks them (staff), the calendar file is public
@@ -207,6 +215,13 @@ export function startClinicServer(env: NodeJS.ProcessEnv = process.env) {
   };
   sweep();
   setInterval(sweep, 3_600_000).unref();
+  // a phone call (her server tools) has no page to send its text: read back from ElevenLabs once it is over
+  setInterval(() => {
+    void s.demo
+      .readBackPhone()
+      .then((n) => n && console.log(`epic clinic (Germany): ${n} phone call(s) closed with their text`))
+      .catch((e) => console.error("epic clinic (Germany): phone read-back:", (e as Error).message));
+  }, PHONE_READBACK_MS).unref();
   const none = new Map<string, number>();
   const pub = Number(env.CLINIC_PUBLIC_PORT || 8790);
   const staff = Number(env.CLINIC_STAFF_PORT || 8791);

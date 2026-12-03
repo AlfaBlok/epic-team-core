@@ -27,7 +27,7 @@ import { PROMPT_LINES, readLearnings, voiceAgentSlug } from "./learnings.js";
  * Nothing here asks a model: the learner is plain code, so what it proposes and why can be read and tested.
  */
 
-export type EventKind = "feedback.given" | "learner.woke" | "learning.proposed" | "learning.skipped" | "learning.approved" | "learning.rejected" | "call.context";
+export type EventKind = "feedback.given" | "learner.woke" | "learning.proposed" | "learning.skipped" | "learning.approved" | "learning.rejected" | "call.context" | "call.live";
 
 export interface ClinicEvent {
   id: string;
@@ -162,7 +162,14 @@ export interface CallRecord {
   transcript: { who: string; text: string }[];
   bookings: { kind: string; date?: string; time?: string }[];
   /** what her instructions carried at the start (call.context); absent on calls before it was recorded. */
-  context?: { hash: string; learnings: string[]; missing: string[] };
+  context?: CallContext;
+}
+/** what her instructions carried at a call's start: the console's copy, and (live) ElevenLabs' own copy read back. */
+export interface CallContext {
+  hash: string;
+  learnings: string[];
+  missing: string[];
+  live?: { at: string; agentId: string; hash: string; learnings: string[]; missing: string[] } | { at: string; error: string };
 }
 export interface ProtocolResult {
   id: string;
@@ -329,6 +336,14 @@ export function createLearner(d: LearnerDeps) {
       db.prepare("UPDATE clinic_calls SET context = ? WHERE id = ?").run(JSON.stringify(ctx), call);
       event(slug, "call.context", call, ctx);
     },
+    /** ElevenLabs' own copy of her instructions, read back right after the call's link was made: added to
+     * the call's context, so the proof says what the agent on the account really held, not only what we sent. */
+    recordLive(slug: string, call: string, live: NonNullable<CallContext["live"]>) {
+      const r = db.prepare("SELECT context FROM clinic_calls WHERE id = ?").get(call) as { context?: string } | undefined;
+      if (!r?.context) return;
+      db.prepare("UPDATE clinic_calls SET context = ? WHERE id = ?").run(JSON.stringify({ ...JSON.parse(r.context), live }), call);
+      event(slug, "call.live", call, live);
+    },
   };
 }
 export type Learner = ReturnType<typeof createLearner>;
@@ -351,6 +366,8 @@ export function learningProof(learned: { at: string; text: string; from: string 
       at: l.at,
       from: l.from,
       state: !first ? ("waiting" as const) : first.context!.learnings.includes(l.text) ? ("carried" as const) : ("missing" as const),
+      // ElevenLabs' own copy on that first call: carried, missing, or not read (older calls, or the read failed)
+      ...(first?.context?.live && "learnings" in first.context.live ? { live: first.context.live.learnings.includes(l.text) ? ("carried" as const) : ("missing" as const) } : {}),
       ...(first ? { call: first.id, callAt: first.startedAt } : {}),
       ...(heard ? { heardOn: heard.id } : {}),
     };

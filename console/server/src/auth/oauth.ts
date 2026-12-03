@@ -4,7 +4,7 @@ import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import type { DB } from "../db.js";
 import { sudoRead } from "../secretCache.js";
 import { AuthError, outsideRequest, SESSION_COOKIE, SESSION_DAYS, type Auth } from "./identity.js";
-import { customerHosts, platformBlocked, PLATFORM_PRIVATE, productOf, requestHost, type DoorKey, type Product } from "./gate.js";
+import { customerHosts, deskHosts, platformBlocked, PLATFORM_PRIVATE, productOf, requestHost, type DoorKey, type Product } from "./gate.js";
 import { keyFile, sites } from "../identity.js";
 import { scopeName, validConnects, type ConnectSpec, type ConnectView } from "./connects.js";
 import { mountEmailAccess, type MailSender } from "./emailAccess.js";
@@ -279,6 +279,9 @@ export function mountOAuth(api: Hono, o: OAuthOptions) {
   const enabled = async (p: ProviderId, host: string): Promise<boolean> => {
     if (p === "test") return testOn;
     if (!customers.has(host)) return false;
+    // EpicDesk's app address is not yet a callback our Google and GitHub sign-in apps list (one GitHub
+    // callback per app): its sign-in is email and password until they do; set CONSOLE_DESK_OAUTH=on once they list it.
+    if (deskHosts(env).has(host) && env.CONSOLE_DESK_OAUTH !== "on") return false;
     return !!(await creds(p, productOf(host, env)));
   };
   /** This site's own address (Traefik passes the host and says https; a local proof keeps its port). */

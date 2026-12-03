@@ -127,6 +127,55 @@ export function clientTool(t: ToolDef) {
   };
 }
 
+/** where a server tool posts: the clinic records server's hook for one clinic, signed with that clinic's own key. */
+export interface ToolHook {
+  /** the https url of one tool's hook, by tool name. */
+  url: (tool: string) => string;
+  /** the clinic's own key, sent as the x-clinic-hook header (one key per clinic: a leaked key opens one clinic only). */
+  key: string;
+  /** which of the clinic's agents is calling (reception, sales): sent as a constant, never asked of the caller. */
+  role: string;
+}
+
+/**
+ * One of the console's tools as an ElevenLabs server tool (a webhook): ElevenLabs posts the tool's arguments to our
+ * clinic records server itself, so the tool works on any call, a phone line with no browser too. Beside the
+ * arguments the body carries, filled by ElevenLabs and never by the caller: the conversation's id (the call it belongs
+ * to), the caller's number on a phone call (empty on the web) and which agent calls.
+ */
+export function webhookTool(t: ToolDef, hook: ToolHook) {
+  const properties: Record<string, unknown> = Object.fromEntries(
+    Object.entries(t.parameters?.properties ?? {}).map(([k, p]) => [k, { type: p.type === "integer" ? "number" : p.type, description: p.description ?? k }]),
+  );
+  properties.conversation_id = { type: "string", dynamic_variable: "system__conversation_id" };
+  properties.caller = { type: "string", dynamic_variable: "system__caller_id" };
+  properties.role = { type: "string", constant_value: hook.role };
+  return {
+    type: "webhook",
+    name: t.name,
+    description: t.description.slice(0, 1000),
+    response_timeout_secs: 20,
+    api_schema: {
+      url: hook.url(t.name),
+      method: "POST",
+      request_headers: { "x-clinic-hook": hook.key },
+      request_body_schema: { type: "object", description: `the ${t.name} tool's arguments`, properties, required: [...(t.parameters?.required ?? []), "conversation_id", "role"] },
+    },
+  };
+}
+
+/** an agent's tool on the account differs from the one the console would send: missing, another kind (client or
+ * webhook), or a webhook to another address. Only then does a PATCH carry the tools (each carry makes new copies). */
+export function toolsDiffer(have: any, want: any[]): boolean {
+  const live = new Map<string, any>(((have?.conversation_config?.agent?.prompt?.tools ?? []) as any[]).map((t) => [String(t?.name ?? ""), t]));
+  return want.some((t) => {
+    const h = live.get(t.name);
+    if (!h) return true;
+    if (h.type && h.type !== t.type) return true;
+    return t.type === "webhook" && (h.api_schema?.url !== t.api_schema?.url || h.api_schema?.request_headers?.["x-clinic-hook"] !== t.api_schema?.request_headers?.["x-clinic-hook"]);
+  });
+}
+
 /**
  * Several console doors share one agent on the account (ELEVEN_AGENT_NAME, OBJECTIVE_AGENT_NAME): the agent carries the
  * tools of all of them, one copy per name, so no door's update takes away another door's tools.
@@ -222,6 +271,8 @@ export function elevenCalls(o0: ElevenOpts & { knownLang?: CallLang }) {
     /** the call page opened: make the next call's link in this language now. */
     warm: (lang?: CallLang) => of(lang).warm(),
     isWarm: (lang?: CallLang) => of(lang).isWarm(),
+    /** the agent's instructions as ElevenLabs holds them now: the copy a call really uses, read back. */
+    live: (lang?: CallLang) => of(lang).live(),
   };
 }
 
@@ -261,9 +312,9 @@ function elevenLine(o: ElevenOpts, lang: CallLang) {
       patched = api(k, "GET", `/v1/convai/agents/${encodeURIComponent(known)}`)
         .catch(() => undefined)
         .then((have) => {
-          const names = new Set(toolNames(have));
-          // an agent that could not be read keeps its tools (never a copy of every tool on a failed read)
-          const missing = !!have && body.conversation_config.agent.prompt.tools.some((t) => !names.has(t.name));
+          // an agent that could not be read keeps its tools (never a copy of every tool on a failed read); a tool that
+          // moved from the page to the server or to a new address counts as changed
+          const missing = !!have && toolsDiffer(have, body.conversation_config.agent.prompt.tools as any[]);
           return api(k, "PATCH", `/v1/convai/agents/${encodeURIComponent(known)}`, missing ? body : withoutTools(body));
         })
         .catch((e) => {
@@ -348,11 +399,20 @@ function elevenLine(o: ElevenOpts, lang: CallLang) {
     },
     /** a link is waiting for the next call (tests, the state route). */
     isWarm: () => fresh(),
+    /** her instructions as the account holds them (after any update in flight): what a call is really given. */
+    async live(): Promise<{ agentId: string; prompt: string }> {
+      const k = await o.key();
+      if (!k) throw new VoiceError(503, "no_key", "no ELEVENLABS_API_KEY");
+      const id = await agent(k);
+      if (patched) await patched;
+      const have = await api(k, "GET", `/v1/convai/agents/${encodeURIComponent(id)}`);
+      return { agentId: id, prompt: String(have?.conversation_config?.agent?.prompt?.prompt ?? "") };
+    },
   };
 }
 /** the door a voice uses; tests fake `link` alone (warm is the page-open link). */
 const knowledgeSent = new Set<string>();
-export type ElevenCalls = { link(lang?: CallLang): Promise<ElevenLink & { warm?: boolean }>; warm?(lang?: CallLang): Promise<void>; isWarm?(lang?: CallLang): boolean };
+export type ElevenCalls = { link(lang?: CallLang): Promise<ElevenLink & { warm?: boolean }>; warm?(lang?: CallLang): Promise<void>; isWarm?(lang?: CallLang): boolean; live?(lang?: CallLang): Promise<{ agentId: string; prompt: string }> };
 
 /**
  * A call's transcript as ElevenLabs kept it (the owner on call_33379122: "I want that answer to become yes": every

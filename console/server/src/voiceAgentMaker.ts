@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import type { DB } from "./db.js";
-import { ELEVEN_LLM, agentBody, elevenCalls, type CallLang, type ElevenCalls } from "./voice/elevenAgent.js";
+import { ELEVEN_LLM, agentBody, elevenCalls, webhookTool, type CallLang, type ElevenCalls, type ToolHook } from "./voice/elevenAgent.js";
 import { CLINIC_CALL_MAX_S, CLINIC_TOOLS, SALES_TOOLS_EN, clinicAgentName, clinicGreeting, clinicLang, clinicPrompt, salesAgentName, salesGreeting, salesPromptEn, type Clinic, type ClinicCallKind } from "./clinicDemo.js";
 import { CLINIC_SETUP_MAX_S, SETUP_TOOLS, setupAgentName, setupGreeting, setupPrompt } from "./clinicSetup.js";
 import { oursAgentName, oursGreeting, oursPromptEn } from "./clinicOurs.js";
@@ -57,6 +57,9 @@ export interface AgentSpec {
   transfers: { agent_id: string; condition: string }[];
   /** the console setting that keeps the agent's id on the account. */
   keptAs: string;
+  /** set: its tools are server tools posting to the clinic records server (a phone call has no page to answer
+   * a client tool); unset: the page answers them, as before (tests, a console with no public clinic address). */
+  hook?: ToolHook;
 }
 
 // ---------- Legal chapter: what every agent other people call is made with ----------
@@ -77,7 +80,7 @@ export const CLINIC_TTS_MODEL: Record<CallLang, string> = { en: "eleven_flash_v2
 
 /** the agent as made on the account: Spanish, multilingual voice, end_call only on a goodbye, a short call, no
  * overrides (the public page can never change what it says) and signed links only. */
-export function clinicAgentBody(c: Pick<Clinic, "voiceId"> & { lang?: Clinic["lang"] }, maxS: number = CLINIC_CALL_MAX_S, endCall = "Termina la llamada cuando la persona se despide, después de una despedida corta y sin hacer ninguna pregunta.", transfers: { agent_id: string; condition: string }[] = []) {
+export function clinicAgentBody(c: Pick<Clinic, "voiceId"> & { lang?: Clinic["lang"] }, maxS: number = CLINIC_CALL_MAX_S, endCall = "Termina la llamada cuando la persona se despide, después de una despedida corta y sin hacer ninguna pregunta.", transfers: { agent_id: string; condition: string }[] = [], hook?: ToolHook) {
   if (c.lang === "en" && endCall.startsWith("Termina")) endCall = "End the call when the person says goodbye, after a short goodbye and without asking anything.";
   return (prompt: string, firstMessage: string, tools: Parameters<typeof agentBody>[2], name?: string, tags?: string[], lang: CallLang = "es") => {
     const b = agentBody(prompt, firstMessage, tools, name, tags, c.lang === "en" ? "en" : lang === "en" ? "es" : lang);
@@ -88,8 +91,9 @@ export function clinicAgentBody(c: Pick<Clinic, "voiceId"> & { lang?: Clinic["la
     // the model every clinic voice thinks with, pinned here, never the account's default: the same model as the owner's
     // call agents, tested daily on one voice of each kind by the routine tool test
     (agent.prompt as { llm?: string }).llm = ELEVEN_LLM;
+    // a tool runs on our server when the agent has a hook (a phone call works with no browser), else the page answers it
     agent.prompt.tools = agent.prompt.tools.map((t: any) =>
-      t.type === "system" ? { ...t, description: endCall } : { ...t, response_timeout_secs: 20 },
+      t.type === "system" ? { ...t, description: endCall } : hook ? webhookTool({ name: t.name, description: t.description, parameters: t.parameters }, hook) : { ...t, response_timeout_secs: 20 },
     ) as typeof agent.prompt.tools;
     // the two-agent demo: each agent may hand the call to the other, who answers in its own voice
     if (transfers.length)
@@ -119,7 +123,7 @@ export function clinicAgentBody(c: Pick<Clinic, "voiceId"> & { lang?: Clinic["la
  * Customers: whether it remembers callers; Remit: its objectives from the set-up call) and the Legal chapter above.
  * `reception` is the company's own agent when the file has `ours`. `other`: the id of the other agent of a two-agent line.
  */
-export function clinicAgentSpec(c: Clinic, kind: ClinicCallKind = "reception", other?: string): AgentSpec {
+export function clinicAgentSpec(c: Clinic, kind: ClinicCallKind = "reception", other?: string, hook?: (role: AgentRole) => ToolHook | undefined): AgentSpec {
   // boss mode: a second agent with the receptionist's name, voice and practice facts, talking to the owner
   // and driving the inbox screen with its page's client tools; no hand-over, its own id kept apart
   if (kind === "boss" && c.boss)
@@ -167,6 +171,9 @@ export function clinicAgentSpec(c: Clinic, kind: ClinicCallKind = "reception", o
     maxS: setup ? CLINIC_SETUP_MAX_S : CLINIC_CALL_MAX_S,
     transfers,
     keptAs: setup ? `eleven_clinic_setup_${c.slug}_agent_id` : sales ? `eleven_clinic_sales_${c.slug}_agent_id` : `eleven_clinic_${c.slug}_agent_id`,
+    // the receptionist's, our own agent's and the sales rep's tools run on the server; the set-up call's
+    // stay on its private page, which shows what they make, and boss mode's drive the inbox screen, so they stay there
+    ...(!setup && hook?.(role) ? { hook: hook(role) } : {}),
   };
 }
 
@@ -174,13 +181,13 @@ export function clinicAgentSpec(c: Clinic, kind: ClinicCallKind = "reception", o
 export const specHash = (s: AgentSpec) =>
   crypto
     .createHash("sha256")
-    .update(JSON.stringify([s.name, s.tags, s.lang, s.prompt(), s.firstMessage(), s.voiceId ?? "", s.maxS, s.endCall ?? "", s.transfers, s.keptAs]))
+    .update(JSON.stringify([s.name, s.tags, s.lang, s.prompt(), s.firstMessage(), s.voiceId ?? "", s.maxS, s.endCall ?? "", s.transfers, s.keptAs, ...(s.hook ? [s.hook.url("*"), crypto.createHash("sha256").update(s.hook.key).digest("hex").slice(0, 8)] : [])]))
     .digest("hex")
     .slice(0, 12);
 
 /** the whole body the agent is made and kept with (the same one makeVoiceAgent sends). */
 export const specBody = (s: AgentSpec, name: string = s.name) =>
-  clinicAgentBody({ voiceId: s.voiceId, lang: s.workspace.lang }, s.maxS, s.endCall, s.transfers)(s.prompt(), s.firstMessage(), s.tools() as Parameters<typeof agentBody>[2], name, s.tags, s.lang);
+  clinicAgentBody({ voiceId: s.voiceId, lang: s.workspace.lang }, s.maxS, s.endCall, s.transfers, s.hook)(s.prompt(), s.firstMessage(), s.tools() as Parameters<typeof agentBody>[2], name, s.tags, s.lang);
 
 // ---------- the maker ----------
 
@@ -195,7 +202,7 @@ export function makeVoiceAgent(s: AgentSpec, d: { db: DB; key: () => Promise<str
     prompt: s.prompt,
     firstMessage: s.firstMessage,
     tools: s.tools,
-    body: clinicAgentBody({ voiceId: s.voiceId, lang: s.workspace.lang }, s.maxS, s.endCall, s.transfers),
+    body: clinicAgentBody({ voiceId: s.voiceId, lang: s.workspace.lang }, s.maxS, s.endCall, s.transfers, s.hook),
     knownLang: s.lang,
     known: {
       get: () => (d.db.prepare("SELECT value FROM voice_settings WHERE key = ?").get(s.keptAs) as { value: string } | undefined)?.value,

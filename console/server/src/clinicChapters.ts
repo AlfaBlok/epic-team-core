@@ -339,7 +339,7 @@ export interface ChaptersData {
   /** each call against her protocol, rule by rule (clinicLearner.ts protocolChecks). */
   protocol?: { call: string; at: string; checks: ProtocolResult[] }[];
   /** each learning's proof: carried by the next call's instructions, and heard in her words. */
-  proof?: { text: string; at: string; state: "waiting" | "carried" | "missing"; call?: string; callAt?: string; heardOn?: string }[];
+  proof?: { text: string; at: string; state: "waiting" | "carried" | "missing"; call?: string; callAt?: string; heardOn?: string; live?: "carried" | "missing" }[];
 }
 export interface InboxCard {
   /** the newest call of this caller */
@@ -559,7 +559,7 @@ ${
     ? `<ul class="list" data-testid="learned">${d.learned
         .map((l) => {
           const pr = d.proof?.find((x) => x.text === l.text);
-          const st = !pr || pr.state === "waiting" ? "Waiting for her next call" : pr.state === "carried" ? `✓ In her instructions on her next call, ${when(pr.callAt!)}${pr.heardOn ? ", and she used it" : ""}` : `✗ Missing from her next call's instructions`;
+          const st = !pr || pr.state === "waiting" ? "Waiting for her next call" : pr.state === "carried" ? `✓ In her instructions on her next call, ${when(pr.callAt!)}${pr.live === "carried" ? ", read back from ElevenLabs" : pr.live === "missing" ? ", but ✗ not yet in ElevenLabs' copy" : ""}${pr.heardOn ? ", and she used it" : ""}` : `✗ Missing from her next call's instructions`;
           return `<li>${esc(l.text)}<span>${esc(l.from || "her Learnings")}, ${esc(sayDay(l.at))}</span><span data-testid="learning-proof">${esc(st)}</span></li>`;
         })
         .join("")}</ul>`

@@ -85,6 +85,7 @@ const OPEN: [string, RegExp][] = [
   ["POST", /^\/api\/public\/clinic\/[a-z0-9-]{2,41}\/checkout$/],
   // whether the clinic checkout takes real cards (its live switch), read only, for the payment key result check
   ["GET", /^\/api\/public\/clinic\/[a-z0-9-]{2,41}\/pay$/],
+  ["GET", /^\/api\/public\/epicdesk\/start\/(x|esx)$/], // the product page's sign-up link: one hosted checkout, then Stripe (stripeClinic.ts)
   ["POST", /^\/api\/public\/clinic\/[a-z0-9-]{2,41}\/calls(\/cc_[a-f0-9]{24}\/(tool|end))?$/],
   // the Catalan call-me page (clinicIntake.ts): one button, a rate-limited call with the Catalan agent that takes a
   // clinic's requirements and writes its config; the call id is the credential for its tools.

@@ -41,7 +41,7 @@ function BlueprintText({ text }: { text: string }) {
           <figure key={i} className="my-1" data-testid="blueprint-diagram">
             {/* a wide picture opens whole in a new tab, so a phone can zoom it */}
             <a href={`/api/blueprint/diagrams/${p.name}`} target="_blank" rel="noopener">
-              <img src={`/api/blueprint/diagrams/${p.name}`} alt={p.alt} loading="lazy" className="block h-auto w-full max-w-3xl rounded-lg border" />
+              <img src={`/api/blueprint/diagrams/${p.name}`} alt={p.alt} loading="lazy" className="block h-auto w-auto max-w-[min(100%,48rem)] rounded-lg border" />
             </a>
             <figcaption className="mt-1 text-xs text-muted-foreground">{p.alt}</figcaption>
           </figure>

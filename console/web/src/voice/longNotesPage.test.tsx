@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { AppRoutes } from "@/App";
+import { SKINS, SkinProvider } from "@/lib/skin";
 import { MemoryRouter } from "react-router-dom";
 import { NoteProvider } from "./NoteProvider";
 import { clearNoteState } from "./useNote";
@@ -8,6 +10,12 @@ import { LongNoteRecorder, OnDevicePage } from "./OnDevice";
 
 // (the owner, 3 Dec: "Yes: long notes go through the app"): the long notes page opens with one big record
 // button to the Team desk, and every note says whether it landed.
+
+globalThis.ResizeObserver ??= class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+} as unknown as typeof ResizeObserver;
 
 afterEach(() => {
   cleanup();
@@ -55,5 +63,25 @@ describe("long notes page", () => {
     const b = await screen.findByTestId("long-note-button");
     await waitFor(() => expect(b.textContent).toContain("Voice notes are off here"));
     expect((b as HTMLButtonElement).disabled).toBe(true);
+  });
+});
+
+// (the owner, 3 Dec, on the long notes card: "Yes: I use this page"): one tap from the menu, beside Chat.
+describe("the menu's Long notes item", () => {
+  it("sits in the menu's top group right after Chat and opens the long notes page", async () => {
+    console200();
+    render(
+      <SkinProvider skin={SKINS.console}>
+        <MemoryRouter initialEntries={["/inbox"]}>
+          <AppRoutes />
+        </MemoryRouter>
+      </SkinProvider>,
+    );
+    const nav = (await screen.findAllByTestId("nav-main"))[0];
+    const link = within(nav).getByTestId("nav-long-notes");
+    expect(link.getAttribute("href")).toBe("/long-notes");
+    expect(link.textContent).toContain("Long notes");
+    const hrefs = [...nav.querySelectorAll("a")].map((a) => a.getAttribute("href"));
+    expect(hrefs.indexOf("/long-notes")).toBe(hrefs.indexOf("/chat") + 1);
   });
 });

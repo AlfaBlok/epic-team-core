@@ -33,6 +33,16 @@ describe("clinic server in Germany", () => {
     expect(w.counts.clinic_plans).toBe(1);
     expect(counts(db).clinic_calls).toBe(0);
   });
+  it("staff port answers the meter's ended calls, times only; the public port never", async () => {
+    db.prepare("INSERT INTO clinic_calls (id, slug, started_at, visitor, kind, ended_at, transcript) VALUES ('cc_m', 'cork-test', '2026-12-03T10:00:00.000Z', 'v', 'reception', '2026-12-03T10:02:10.000Z', '[\"hola\"]')").run();
+    expect((await s.public.request("/api/clinic-de/minutes?since=2026-12-01T00:00:00Z")).status).toBe(404);
+    expect((await s.staff.request("/api/clinic-de/minutes")).status).toBe(400);
+    const r = await s.staff.request("/api/clinic-de/minutes?since=2026-12-01T00:00:00Z");
+    expect(r.status).toBe(200);
+    const j = (await r.json()) as { calls: Record<string, unknown>[] };
+    expect(j.calls).toEqual([{ id: "cc_m", slug: "cork-test", kind: "reception", startedAt: "2026-12-03T10:00:00.000Z", endedAt: "2026-12-03T10:02:10.000Z" }]);
+    db.prepare("DELETE FROM clinic_calls WHERE id = 'cc_m'").run();
+  });
   it("staff port answers the clinic views", async () => {
     const r = await s.staff.request("/api/clinic-demo/calls");
     expect(r.status).toBe(200);

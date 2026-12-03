@@ -18,3 +18,13 @@ describe("applyDeskHead", () => {
     expect(document.title).toBe("EpicTeam");
   });
 });
+
+// EpicDesk's own app address is EpicDesk whatever the workspace
+describe("onDeskHost", () => {
+  it("knows EpicDesk's app address and nothing else", async () => {
+    const { onDeskHost } = await import("@/components/deskAppHead");
+    expect(onDeskHost("cloud.epicdesk.app")).toBe(true);
+    expect(onDeskHost("cloud.epicteam.app")).toBe(false);
+    expect(onDeskHost("epicdesk.app.evil.com")).toBe(false);
+  });
+});

@@ -30,7 +30,7 @@ export const BRAND_MARKS = {
   desk: {
     name: "EpicDesk",
     plate: { rect: false, d: "M6 0h20a6 6 0 0 1 6 6v16a6 6 0 0 1-6 6H15l-8 4v-4H6a6 6 0 0 1-6-6V6a6 6 0 0 1 6-6z" },
-    letter: { dx: "2.98", d: "M8 4L18 4A6 6 0 0 1 24 10L24 18A6 6 0 0 1 18 24L8 24ZM14 8L14 20L16 20A2 2 0 0 0 18 18L18 10A2 2 0 0 0 16 8Z" },
+    letter: { dx: "2.98", d: "M10 7L17 7A5 5 0 0 1 22 12L22 16A5 5 0 0 1 17 21L10 21ZM14 10L14 18L16 18A2 2 0 0 0 18 16L18 12A2 2 0 0 0 16 10Z" },
     tile: "fill-[#1E4A47] dark:fill-[#9CC3B4]",
     glyph: "fill-[#FAFAF7] dark:fill-[#13282B]",
   },

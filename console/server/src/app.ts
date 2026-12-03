@@ -144,7 +144,7 @@ import { companyPathStaysOff, companyViewOn } from "./plug/companyView.js";
 import { ensurePeople, mountPeople, mountPersonGate } from "./people/routes.js";
 import { clinicsIn, createClinicDemo, mountClinicDemo, publicDemo, clinicPublicBase } from "./clinicDemo.js";
 import { mountClinicWorkspace, workspacePlanRows } from "./clinicWorkspace.js";
-import { CALENDAR_API, CALENDAR_SCOPES, ENABLE_SCOPES, calendarLive, createClinicCalendar } from "./clinicCalendar.js";
+import { CALENDAR_API, CALENDAR_ASK_SCOPES, ENABLE_SCOPES, calendarLive, createClinicCalendar } from "./clinicCalendar.js";
 import { inviteSender, mountApptInvites } from "./clinicAppointmentInvite.js";
 import { mountWorkspaceAdmin } from "./workspaceAdmin.js";
 import { clinicTabs } from "./clinicChapters.js";
@@ -243,10 +243,10 @@ import { mountProviders } from "./providers/routes.js";
 import { noticeRef, parseNoticeRef } from "./plug/marks.js";
 import { ensureAuth } from "./auth/schema.js";
 import { authModeFromEnv, credentialWorld, currentAuth, outsideRequest, runWithAuth, type AuthMode } from "./auth/identity.js";
-import { customerHosts, doorLogins, mountAuth, requestHost, socialHosts } from "./auth/gate.js";
+import { customerHosts, deskHosts as deskSiteHosts, doorLogins, mountAuth, requestHost, socialHosts } from "./auth/gate.js";
 import { customerLogins, isOwnerLoginEmail, mountOAuth, storeCreds } from "./auth/oauth.js";
 import { mountWorldGithub } from "./tenancy/worldGithub.js";
-import { socialHead, TEAM_HEAD } from "./brand.js";
+import { deskHead, socialHead, TEAM_HEAD } from "./brand.js";
 import { requestScopedStore } from "./auth/scopedStore.js";
 import { createAttachments, mountAttachments } from "./desk/attachments.js";
 import { createVoiceNoteRelay, defaultMemoryHookSecretFile, mountVoiceHook, mountVoiceNotes, TRANSCRIPT_MAX, voiceNoteMessage } from "./desk/voiceNotes.js";
@@ -391,6 +391,19 @@ export const SOCIAL_ICONS: Record<string, string> = {
   "/manifest.webmanifest": "manifest-social.webmanifest",
 };
 
+/** icon path → EpicDesk's file (web/public), served on the desk hosts (auth/gate.ts deskHosts). */
+export const DESK_ICONS: Record<string, string> = {
+  "/favicon.svg": "favicon-desk.svg",
+  "/favicon.ico": "icon-desk-192.png",
+  "/apple-touch-icon.png": "apple-touch-icon-desk.png",
+  "/icon-192.png": "icon-desk-192.png",
+  "/icon-512.png": "icon-desk-512.png",
+  "/favicon-16.png": "favicon-16-desk.png",
+  "/favicon-32.png": "favicon-32-desk.png",
+  "/og-image.png": "og-image-desk.png",
+  "/manifest.webmanifest": "manifest-desk.webmanifest",
+};
+
 /** a static file read once per (path, mtime, size), with its gzip (text types over 1 kB) and an ETag. */
 const staticFiles = new Map<string, { key: string; raw: Buffer; gzip?: Buffer; br?: Buffer; etag: string }>();
 function staticFile(file: string): { raw: Buffer; gzip?: Buffer; br?: Buffer; etag: string } {
@@ -409,15 +422,16 @@ function staticFile(file: string): { raw: Buffer; gzip?: Buffer; br?: Buffer; et
   return out;
 }
 
-/** index.html with the social product's head, made once per index version (same caching as the file it comes from). */
+/** index.html with the social product's (or EpicDesk's) head, made once per index version (same caching as the file it comes from). */
 const socialIndexes = new Map<string, { raw: Buffer; gzip?: Buffer; etag: string }>();
-function socialIndex(f: { raw: Buffer; etag: string }): { raw: Buffer; gzip?: Buffer; etag: string } {
-  const have = socialIndexes.get(f.etag);
+function socialIndex(f: { raw: Buffer; etag: string }, desk = false): { raw: Buffer; gzip?: Buffer; etag: string } {
+  const key = `${desk ? "desk" : "social"}:${f.etag}`;
+  const have = socialIndexes.get(key);
   if (have) return have;
-  const raw = Buffer.from(socialHead(f.raw.toString("utf8")));
+  const raw = Buffer.from((desk ? deskHead : socialHead)(f.raw.toString("utf8")));
   const out = { raw, ...(raw.length > 1024 ? { gzip: zlib.gzipSync(raw, { level: 6 }) } : {}), etag: `"${createHash("sha1").update(raw).digest("base64url").slice(0, 20)}"` };
-  socialIndexes.clear();
-  socialIndexes.set(f.etag, out);
+  if (socialIndexes.size > 4) socialIndexes.clear();
+  socialIndexes.set(key, out);
   return out;
 }
 
@@ -5404,7 +5418,7 @@ export function createApp(
     db,
     auth,
     grants: {
-      "clinic-calendar": { scopes: CALENDAR_SCOPES, finish: (c, g) => clinicCalendar.finish(c, g) },
+      "clinic-calendar": { scopes: CALENDAR_ASK_SCOPES, finish: (c, g) => clinicCalendar.finish(c, g) },
       "clinic-calendar-enable": { scopes: ENABLE_SCOPES, finish: (c, g) => clinicCalendar.finishEnable(c, g) },
     },
     signup: testerWorlds?.makeSignupWorld ?? (async () => { throw new Error("this console has one team: sign-ups make no new world"); }),
@@ -6731,10 +6745,13 @@ export function createApp(
   // the social hosts get the social product's violet icon set at the usual icon paths (another origin, so no cache clash),
   // before any script runs and on the server's login page too; web/public holds both sets.
   const iconHosts = socialHosts();
+  const deskIconHosts = deskSiteHosts();
   if (staticDir) {
     app.get("*", (c) => {
-      const onSocial = iconHosts.has(requestHost((n) => c.req.header(n)) ?? "");
-      const socialIcon = onSocial ? SOCIAL_ICONS[c.req.path] : undefined;
+      const reqHost = requestHost((n) => c.req.header(n)) ?? "";
+      const onSocial = iconHosts.has(reqHost);
+      const onDesk = !onSocial && deskIconHosts.has(reqHost);
+      const socialIcon = onSocial ? SOCIAL_ICONS[c.req.path] : onDesk ? DESK_ICONS[c.req.path] : undefined;
       if (socialIcon && fs.existsSync(path.join(staticDir, socialIcon))) return c.body(fs.readFileSync(path.join(staticDir, socialIcon)), 200, { "Content-Type": contentType(socialIcon) });
       const index = path.join(staticDir, "index.html");
       if (!fs.existsSync(index)) return c.text("console UI not built (core/console/web/dist missing)", 404);
@@ -6757,7 +6774,7 @@ export function createApp(
       // the app page carries the identity (owner, home world, home repo) before the bundle, so its first paint names them.
       // the steps kit's voice page opens on this console's https address (the kit names the neutral one)
       const base = target === index ? identityIndex(staticFile(target), consoleIdentity(), { hosts: !!hostsArea }) : target === path.join(staticDir, "steps-kit.js") ? originFile(staticFile(target)) : staticFile(target);
-      const f = target === index && onSocial ? socialIndex(base) : base;
+      const f = target === index && (onSocial || onDesk) ? socialIndex(base, onDesk) : base;
       const immutable = rel.startsWith("/assets/") && target !== index;
       const accepts = c.req.header("accept-encoding") ?? "";
       // brotli only for the hashed files as built (never a page rewritten here, like the app page or the steps kit)

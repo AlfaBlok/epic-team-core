@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { MAP_HEAD, MAP_RULE, chaptersNamed, mapSection, productFor, readMaps, sectionOf, totemView } from "../src/totemMap.js";
+import { MAP_HEAD, MAP_RULE, chaptersNamed, mapSection, productFor, readMaps, sameRepoName, sectionOf, totemView } from "../src/totemMap.js";
 import { workerBriefRules } from "../src/cycle/prompts.js";
 import { seedObjectives } from "./helpers/objectivesSeed.js";
 
@@ -32,6 +32,8 @@ seedObjectives(path.join(dir, "home"), { version: 1, pursuits: [
   { id: "gamma-live", name: "Gamma live", greenWhen: "live", plan: { repo: "w", path: "docs/spines/camp.md" } },
   { id: "delta-live", name: "Delta live", greenWhen: "live" },
   { id: "eps-two", name: "Eps two", greenWhen: "live" },
+  { id: "beta-new", name: "Beta: Get a new thing", greenWhen: "live" },
+  { id: "by-field", name: "Plain name", product: "gamma", greenWhen: "live" },
 ] }, { "eps-two": { keyResults: [], plan: { line: "Green by Friday", steps: [{ kr: 1, step: "Ship it", owner: "Ticket worker", by: "2026-11-28" }] } } });
 const maps = readMaps(path.join(dir, "home"));
 const repoDir = (r: string) => path.join(dir, r);
@@ -60,8 +62,14 @@ describe("the product map", () => {
     expect(productFor(maps, { objective: "beta-live", repo: "w" })?.product).toBe("beta");
     expect(productFor(maps, { repo: "w" })?.product).toBe("alpha");
     expect(productFor(maps, { repo: "nowhere" })).toBeUndefined();
+    // an objective no map file lists takes the product its own name says (`Product: goal`), else its product field,
+    // never the repo's product: a wake never gets another app's chapters
+    expect(productFor(maps, { objective: "beta-new", repo: "w" })?.product).toBe("beta");
+    expect(productFor(maps, { objective: "by-field", repo: "w" })?.product).toBe("gamma");
     // a milestone carries the full name; the map files carry the short one
     expect(productFor(maps, { repo: "Owner/w" })?.product).toBe("alpha");
+    // a missing repo name is no match, never a throw (a throw dropped the whole map from a wake)
+    expect(sameRepoName(undefined, "w")).toBe(false);
   });
   it("the wake section names exactly the app's chapters, its tabs in screen order, and nothing else", () => {
     const s = mapSection(maps, productFor(maps, { objective: "alpha-live" }));

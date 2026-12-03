@@ -31,7 +31,7 @@ import { useShows, useSkin, useWords, type ScreenId } from "@/lib/skin";
 import { BRAND_MARKS, BrandMark, brandOf, siblingOf, type BrandId } from "@/components/brand";
 import { useWorkspaceClinic } from "@/components/clinicReceptionist";
 import { COMPANY_PATH } from "@/lib/company";
-import { BRIEFINGS_PATH, DIRECTORY_PATH, ENGINE_SHARE_PATH, GAP_FINDER_PATH, NEW_CAMPAIGN_PATH, OUTCOMES_PATH, PAGES_PATH, VOICE_NOTES_PATH, X_STATS_PATH } from "@/lib/routePaths";
+import { BRIEFINGS_PATH, DIRECTORY_PATH, ENGINE_SHARE_PATH, GAP_FINDER_PATH, LONG_NOTES_PATH, NEW_CAMPAIGN_PATH, OUTCOMES_PATH, PAGES_PATH, VOICE_NOTES_PATH, X_STATS_PATH } from "@/lib/routePaths";
 import { SETTINGS_PATH, useOperatorPages, useToolPages } from "@/lib/settingsPath";
 import { useCompanyView } from "@/lib/companyView";
 import { useGapFinder } from "@/lib/gapFinder";
@@ -449,6 +449,13 @@ export function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
             <MessageCircle className="h-4 w-4" />
             Chat
             <Pills chat={counts?.chat} ids={{ chat: "chat-unread" }} />
+          </NavLink>
+        )}
+        {/* his answer on the long notes card (3 Dec, "Yes: I use this page"): the page one tap from the menu, beside Chat. */}
+        {shows("chat") && !campaigns && (
+          <NavLink to={`/${LONG_NOTES_PATH}`} className={itemClass} onClick={onNavigate} data-testid="nav-long-notes">
+            <Mic className="h-4 w-4" />
+            Long notes
           </NavLink>
         )}
         {/* Runs high (the owner, 22 Nov: "Runs I would make much higher. That's the one I actually use the most"). */}

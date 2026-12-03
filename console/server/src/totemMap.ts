@@ -91,6 +91,9 @@ export interface TotemMaps {
   shared?: string[];
   every: { totems: Totem[]; grows: Grows[] };
   products: ProductMap[];
+  /** objective id → the product it belongs to, read from the objectives list itself (its name's `Product:` part, else its
+   * `product` field), so a wake never gets another app's chapters because a map file's own objectives list is behind. */
+  owners?: Record<string, string>;
 }
 
 const SHAPES = new Set(["page", "table", "tree"]);
@@ -191,6 +194,7 @@ export function readMaps(homeDir: string | undefined): TotemMaps {
     if (m) products.push(m);
   }
   products.sort((a, b) => (a.order ?? 99) - (b.order ?? 99) || a.name.localeCompare(b.name));
+  const owners = objectiveOwners(homeDir, products, files);
   // a plan totem: where its objective's `campaignPlan` entry points (one source with the Plan tab), never a copy in the map file
   let plans = new Map<string, { repo: string; path: string }>();
   try {
@@ -214,7 +218,38 @@ export function readMaps(homeDir: string | undefined): TotemMaps {
       const at = p.objectives.map((o) => plans.get(o)).find(Boolean);
       return { ...t, lives: at ? { repo: at.repo, path: at.path, section: "Plan", plan: true } : { note: "no plan named yet (its objective has no campaignPlan entry in docs/pursuits.json)", plan: true } };
     });
-  return { statement, shared, every, products };
+  return { statement, shared, every, products, owners };
+}
+
+const key = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
+/** each objective's product, from the objectives list: the part of its name before the colon (the naming rule) matched to a
+ * map's name, former names or id; else its `product` field matched to a map's id or aliases; else none. */
+function objectiveOwners(homeDir: string, products: ProductMap[], files: string[]): Record<string, string> {
+  const names = new Map<string, string>();
+  for (const p of products) [p.name, p.product].forEach((n) => names.set(key(n), p.product));
+  for (const f of files) {
+    try {
+      const o = obj(JSON.parse(fs.readFileSync(path.join(homeDir, TOTEMS_DIR, f), "utf8")));
+      const id = str(o.product);
+      if (id) [...strs(o.namesWas), ...strs(o.aliases)].forEach((n) => names.set(key(n), id));
+    } catch {
+      /* a broken file: scripts/totems.py check names it */
+    }
+  }
+  const out: Record<string, string> = {};
+  try {
+    for (const x of arr(obj(JSON.parse(readObjectivesText(homeDir) ?? "{}")).pursuits)) {
+      const o = obj(x);
+      const id = str(o.id);
+      if (!id) continue;
+      const prefix = str(o.name)?.split(":")[0];
+      const owner = (prefix && names.get(key(prefix))) ?? (str(o.product) ? names.get(key(str(o.product)!)) : undefined);
+      if (owner) out[id] = owner;
+    }
+  } catch {
+    /* no objectives file: the map files' own lists decide */
+  }
+  return out;
 }
 
 /** an objective's wheel plan has a line or a step: its own `plan` or its key results' (objectivesStore.ts card). */
@@ -230,14 +265,19 @@ function wheelPlanWritten(homeDir: string, id: string): boolean {
   }
 }
 
-/** the product whose map holds this objective, else the first whose repos hold the milestone's repo. */
+/** the product the objectives list names for this objective, else the one whose map holds it, else the first whose repos hold the milestone's repo. */
 export function productFor(maps: TotemMaps, o: { objective?: string; repo?: string }): ProductMap | undefined {
+  const owner = o.objective ? maps.owners?.[o.objective] : undefined;
+  const own = owner ? maps.products.find((p) => p.product === owner) : undefined;
+  if (own) return own;
   return (o.objective ? maps.products.find((p) => p.objectives.includes(o.objective!)) : undefined) ?? (o.repo ? maps.products.find((p) => p.repos.some((r) => sameRepoName(r, o.repo!))) : undefined);
 }
 
 /** a milestone names its repo in full (`Owner/name`, the renamed name too), the map files and the objectives
  * file by its short name: the same repo either way. Compared letter for letter, no wake prompt ever got its map. */
-export function sameRepoName(a: string, b: string): boolean {
+export function sameRepoName(a: string | undefined, b: string | undefined): boolean {
+  // a watch entry with no repo is no match, never a throw (a throw here left the wake with no map at all)
+  if (!a || !b) return false;
   return repoKey(a.split("/").pop()!) === repoKey(b.split("/").pop()!);
 }
 

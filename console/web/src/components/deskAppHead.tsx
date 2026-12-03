@@ -39,6 +39,10 @@ export function applyDeskHead(doc: Document = document): () => void {
   return () => undo.reverse().forEach((u) => u());
 }
 
+/** EpicDesk's app address, cloud.epicdesk.app (server auth/gate.ts deskHosts). */
+export const onDeskHost = (host: string = typeof location === "undefined" ? "" : location.hostname): boolean =>
+  /(^|\.)epicdesk\.app$/.test(host.toLowerCase());
+
 /** mounted once in the app: EpicDesk's head while the caller's customer workspace is a clinic. */
 export function DeskAppHead() {
   const [known] = useState(knownWorld);
@@ -46,7 +50,8 @@ export function DeskAppHead() {
   const w = world.data ?? known;
   const customer = !!w && w !== homeWorld() && !knownDoor() ? w : false;
   const { data: clinic } = useWorkspaceClinic(customer);
-  const desk = !!clinic;
+  // EpicDesk's own app address is EpicDesk whatever the workspace; the server already sent its head.
+  const desk = !!clinic || onDeskHost();
   useEffect(() => (desk ? applyDeskHead() : undefined), [desk]);
   return null;
 }

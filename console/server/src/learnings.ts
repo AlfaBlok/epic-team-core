@@ -176,7 +176,7 @@ export function listLearnings(dir = learningsDir()): AgentLearnings[] {
 
 /** the file a new agent is born with (scripts/learnings.py writes the same header). */
 export function birthText(agent: string, name: string, kind: "persona" | "voice", at: string): string {
-  const reads = kind === "voice" ? "every build of this voice agent (its instructions and its knowledge base)" : "every wake of this persona (its wake prompt)";
+  const reads = kind === "voice" ? "every build of this voice agent (its instructions, the system prompt ElevenLabs holds; no knowledge base)" : "every wake of this persona (its wake prompt)";
   return [
     `# Learnings: ${name}`,
     "",

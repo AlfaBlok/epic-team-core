@@ -84,3 +84,27 @@ describe("the clinic product's home-screen app", () => {
     expect((await res.json()).name).toBe("EpicDesk");
   });
 });
+
+// the owner's words: "The app is the fucking app". EpicDesk's app has its own address,
+// cloud.epicdesk.app. There the app page and the sign-in name EpicDesk and the usual icon paths serve EpicDesk's files.
+describe("EpicDesk's app address", () => {
+  it("serves EpicDesk's manifest and icon at the usual paths on cloud.epicdesk.app, EpicTeam's elsewhere", async () => {
+    const get = makeApp();
+    const desk = await get("/manifest.webmanifest", "cloud.epicdesk.app");
+    expect(desk.status).toBe(200);
+    expect((await desk.json()).name).toBe("EpicDesk");
+    const team = await get("/manifest.webmanifest", "cloud.epicteam.app");
+    expect((await team.json()).name).toBe("EpicTeam");
+    const icon = await get("/apple-touch-icon.png", "cloud.epicdesk.app");
+    expect(Buffer.from(await icon.arrayBuffer()).equals(fs.readFileSync(path.join(PUBLIC, "apple-touch-icon-desk.png")))).toBe(true);
+  });
+
+  it("names EpicDesk on its sign-in page", async () => {
+    const get = makeApp();
+    const page = await (await get("/login", "cloud.epicdesk.app")).text();
+    expect(page).toContain("<title>Log in · EpicDesk</title>");
+    expect(page).toContain('name="apple-mobile-web-app-title" content="EpicDesk"');
+    const team = await (await get("/login", "cloud.epicteam.app")).text();
+    expect(team).toContain("<title>Log in · EpicTeam</title>");
+  });
+});

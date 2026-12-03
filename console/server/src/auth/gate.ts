@@ -7,7 +7,7 @@ import { AuthError, createAuth, currentAuth, runWithAuth, SESSION_COOKIE, SESSIO
 import { actsAsHomeWorld, isSignInPage, judge, ownerOfPath } from "./routeScope.js";
 import { apiPathRefusal } from "./pathGuard.js";
 import { LOGIN_PAGE } from "./loginPage.js";
-import { SOCIAL_HEAD, socialHead, TEAM_HEAD } from "../brand.js";
+import { deskHead, SOCIAL_HEAD, socialHead, TEAM_HEAD } from "../brand.js";
 import { hasOwnerPower } from "./owner.js";
 import { crossSiteRefusal } from "./csrf.js";
 import { clientAddress } from "../clientAddress.js";
@@ -46,6 +46,13 @@ const callerOf = (header: (n: string) => string | undefined) =>
  * hosts that serve the social skin (web/src/lib/skin.tsx SOCIAL_HOSTS). `CONSOLE_SOCIAL_HOSTS`
  * (space- or comma-separated) replaces the default.
  */
+/**
+ * EpicDesk's app address (cloud.epicdesk.app, a team-product customer host): its pages wear EpicDesk's
+ * head (brand.ts deskHead, app.ts DESK_ICONS). `CONSOLE_DESK_HOSTS` (space- or comma-separated) replaces the default.
+ */
+export const deskHosts = (env: NodeJS.ProcessEnv = process.env): Set<string> =>
+  new Set((env.CONSOLE_DESK_HOSTS ?? "cloud.epicdesk.app").split(/[\s,]+/).map((h) => h.trim().toLowerCase()).filter(Boolean));
+
 export const socialHosts = (env: NodeJS.ProcessEnv = process.env): Set<string> =>
   new Set([
     ...(env.CONSOLE_SOCIAL_HOSTS ?? hostOf(sites().socialUrl)).split(/[\s,]+/).map((h) => h.trim().toLowerCase()).filter(Boolean),
@@ -354,7 +361,7 @@ export function mountAuth(
   // on a customer site its own address replaces team/the social site in the page's link-preview tags.
   app.get("/login", (c) => {
     const host = requestHost((n) => c.req.header(n)) ?? "";
-    const page = social.has(host) ? socialHead(LOGIN_PAGE()) : LOGIN_PAGE();
+    const page = social.has(host) ? socialHead(LOGIN_PAGE()) : deskHosts().has(host) ? deskHead(LOGIN_PAGE()) : LOGIN_PAGE();
     return c.html(customers.has(host) ? page.split(social.has(host) ? SOCIAL_HEAD.origin : TEAM_HEAD.origin).join(`https://${host}`) : page);
   });
 
