@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import type { Hono } from "hono";
+import type { Context, Hono } from "hono";
 import { DEFAULT_TENANT, type DB } from "./db.js";
 import { currentAuth } from "./auth/identity.js";
 import { clinicIn, loadClinics, type Clinic } from "./clinicDemo.js";
@@ -41,6 +41,9 @@ export interface WorkspaceClinicView {
   setupLink?: string;
   /** the clinic's own Google calendars page (clinicCalendar.ts). */
   calendar: string;
+  /** every wheel of this workspace when it runs more than one business : its own clinic first, then each
+   * clinic file whose `wheelOf` names this workspace. Each wheel has its own agent, knowledge and chapters. */
+  wheels?: { slug: string; clinic: string; receptionist: string }[];
 }
 
 export interface ClinicWorkspaceDeps {
@@ -65,11 +68,30 @@ export interface ClinicWorkspaceDeps {
   publicBase?: () => string;
 }
 
-/** the clinic whose file names this workspace, or undefined. */
-export function clinicOfWorkspace(clinics: Map<string, Clinic>, tenant: string): Clinic | undefined {
+/**
+ * the workspace's wheels (the owner's words, 4 Dec 2026: "One account of Epic Desk, and then inside I have
+ * 10 wheels ... each wheel is like an environment with different knowledge, a different number, and a different ElevenLabs
+ * agent"): the clinic whose file names this workspace first, then every clinic whose `wheelOf` names it. A wheel keeps its
+ * own workspace too, so nothing it had there moves.
+ */
+export function clinicsOfWorkspace(clinics: Map<string, Clinic>, tenant: string): Clinic[] {
+  if (!tenant) return [];
+  const all = [...clinics.values()];
+  return [...all.filter((c) => c.workspace === tenant), ...all.filter((c) => c.workspace !== tenant && (c.wheelOf ?? []).includes(tenant))];
+}
+
+/** the clinic whose file names this workspace (or, with `wheel`, that wheel of it), or undefined. */
+export function clinicOfWorkspace(clinics: Map<string, Clinic>, tenant: string, wheel?: string): Clinic | undefined {
   if (!tenant) return undefined;
+  if (wheel) return clinicsOfWorkspace(clinics, tenant).find((c) => c.slug === wheel);
   for (const c of clinics.values()) if (c.workspace === tenant) return c;
   return undefined;
+}
+
+/** the workspace route of one wheel: its own clinic at /clinic, another wheel at /clinic/w/<slug>. */
+export function wheelBase(tenant: string, cl: Clinic): string {
+  const t = `/api/tenants/${encodeURIComponent(tenant)}/clinic`;
+  return cl.workspace === tenant ? t : `${t}/w/${encodeURIComponent(cl.slug)}`;
 }
 
 /**
@@ -208,7 +230,9 @@ export function mountClinicWorkspace(api: Hono, d: ClinicWorkspaceDeps) {
   api.get("/tenants/:id/clinic", async (c) => {
     const tenant = c.req.param("id") ?? "";
     if (!mayRead(tenant)) return c.json(notHere, 404);
-    const cl = clinicOfWorkspace(d.clinics(), tenant);
+    const all = clinicsOfWorkspace(d.clinics(), tenant);
+    const want = c.req.query("wheel");
+    const cl = want ? all.find((x) => x.slug === want) : (clinicOfWorkspace(d.clinics(), tenant) ?? all[0]);
     // a workspace he may read with no clinic is an answer, not a missing page (the page asks on every
     // objective, and a 404 there read as a dead end to the card check); a stranger still gets the same 404 as before
     if (!cl) return c.json(null);
@@ -224,19 +248,20 @@ export function mountClinicWorkspace(api: Hono, d: ClinicWorkspaceDeps) {
       madeUp: !!cl.madeUp,
       tabs: d.tabs().map((t) => ({ id: t.id, label: t.label, ...(t.holds ? { holds: t.holds } : {}) })),
       ...(callLink ? { callLink } : {}),
-      chapters: `/api/tenants/${encodeURIComponent(tenant)}/clinic/chapters`,
+      chapters: `${wheelBase(tenant, cl)}/chapters`,
       ...(setupLink ? { setupLink } : {}),
       calendar: `/api/tenants/${encodeURIComponent(tenant)}/clinic/calendar`,
+      ...(all.length > 1 ? { wheels: all.map((x) => ({ slug: x.slug, clinic: x.clinic, receptionist: x.receptionist ?? x.ours?.name ?? "Your receptionist" })) } : {}),
     };
     return c.json(view);
   });
 
   // the desk manager or owner decides on what the receptionist proposed to learn: the chapters page's form
   // posts here (learnings/<id>, relative to the page); the decision is the clinic server's, for this workspace's clinic only
-  api.post("/tenants/:id/clinic/learnings/:lid", async (c) => {
+  const learningRoute = async (c: Context) => {
     const tenant = c.req.param("id") ?? "";
     if (!mayRead(tenant)) return c.json(notHere, 404);
-    const cl = clinicOfWorkspace(d.clinics(), tenant);
+    const cl = clinicOfWorkspace(d.clinics(), tenant, c.req.param("wheel"));
     if (!cl) return c.json(notHere, 404);
     const form = !/json/.test(c.req.header("content-type") ?? "");
     const b = (form ? await c.req.parseBody().catch(() => ({})) : await c.req.json().catch(() => ({}))) as Record<string, unknown>;
@@ -244,7 +269,7 @@ export function mountClinicWorkspace(api: Hono, d: ClinicWorkspaceDeps) {
     const by = a && a.kind === "session" ? a.name || a.email : "the practice";
     const body = { action: String(b.action ?? ""), ...(typeof b.text === "string" ? { text: b.text } : {}), by, slug: cl.slug };
     const lid = c.req.param("lid") ?? "";
-    const back = () => c.redirect(`/api/tenants/${encodeURIComponent(tenant)}/clinic/chapters#inbox`, 303);
+    const back = () => c.redirect(`${wheelBase(tenant, cl)}/chapters#inbox`, 303);
     try {
       if (!d.de) {
         if (!d.decideHere) return c.json(notHere, 404);
@@ -266,14 +291,17 @@ export function mountClinicWorkspace(api: Hono, d: ClinicWorkspaceDeps) {
       console.error(`clinic workspace ${tenant} learning: ${(e as Error).message}`);
       return c.json({ error: { code: "clinic_host_unreachable", message: "The clinic service is not answering. Try again in a minute." } }, 503);
     }
-  });
+  };
+
+  api.post("/tenants/:id/clinic/learnings/:lid", learningRoute);
+  api.post("/tenants/:id/clinic/w/:wheel/learnings/:lid", learningRoute);
 
   // a person's feedback on one of her calls (the inbox's Give feedback, relative to the page: feedback/<call>);
   // the clinic server records the event and wakes its learner, for this workspace's clinic only
-  api.post("/tenants/:id/clinic/feedback/:call", async (c) => {
+  const feedbackRoute = async (c: Context) => {
     const tenant = c.req.param("id") ?? "";
     if (!mayRead(tenant)) return c.json(notHere, 404);
-    const cl = clinicOfWorkspace(d.clinics(), tenant);
+    const cl = clinicOfWorkspace(d.clinics(), tenant, c.req.param("wheel"));
     if (!cl) return c.json(notHere, 404);
     const form = !/json/.test(c.req.header("content-type") ?? "");
     const b = (form ? await c.req.parseBody().catch(() => ({})) : await c.req.json().catch(() => ({}))) as Record<string, unknown>;
@@ -281,7 +309,7 @@ export function mountClinicWorkspace(api: Hono, d: ClinicWorkspaceDeps) {
     const by = a && a.kind === "session" ? a.name || a.email : "the practice";
     const body = { text: String(b.text ?? ""), voice: b.voice === true || b.voice === "1", by, slug: cl.slug };
     const call = c.req.param("call") ?? "";
-    const back = () => c.redirect(`/api/tenants/${encodeURIComponent(tenant)}/clinic/chapters#inbox`, 303);
+    const back = () => c.redirect(`${wheelBase(tenant, cl)}/chapters#inbox`, 303);
     try {
       if (!d.de) {
         if (!d.feedbackHere) return c.json(notHere, 404);
@@ -303,12 +331,15 @@ export function mountClinicWorkspace(api: Hono, d: ClinicWorkspaceDeps) {
       console.error(`clinic workspace ${tenant} feedback: ${(e as Error).message}`);
       return c.json({ error: { code: "clinic_host_unreachable", message: "The clinic service is not answering. Try again in a minute." } }, 503);
     }
-  });
+  };
 
-  api.get("/tenants/:id/clinic/chapters", async (c) => {
+  api.post("/tenants/:id/clinic/feedback/:call", feedbackRoute);
+  api.post("/tenants/:id/clinic/w/:wheel/feedback/:call", feedbackRoute);
+
+  const chaptersRoute = async (c: Context) => {
     const tenant = c.req.param("id") ?? "";
     if (!mayRead(tenant)) return c.json(notHere, 404);
-    const cl = clinicOfWorkspace(d.clinics(), tenant);
+    const cl = clinicOfWorkspace(d.clinics(), tenant, c.req.param("wheel"));
     if (!cl) return c.json(notHere, 404);
     c.header("referrer-policy", "no-referrer");
     c.header("cache-control", "no-store");
@@ -321,5 +352,7 @@ export function mountClinicWorkspace(api: Hono, d: ClinicWorkspaceDeps) {
       console.error(`clinic workspace ${tenant}: ${(e as Error).message}`);
       return c.json({ error: { code: "clinic_host_unreachable", message: "The clinic service is not answering. Try again in a minute." } }, 503);
     }
-  });
+  };
+  api.get("/tenants/:id/clinic/chapters", chaptersRoute);
+  api.get("/tenants/:id/clinic/w/:wheel/chapters", chaptersRoute);
 }

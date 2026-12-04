@@ -16,7 +16,8 @@ import { knownDoor, knownWorld, worldId } from "@/lib/useSocial";
 import { Loading } from "@/components/common";
 import { useOnboardingLeads } from "@/lib/onboardingLeads";
 import { DeskCall } from "@/voice/DeskCall";
-import { ClinicReceptionistTab, useWorkspaceClinic } from "@/components/clinicReceptionist";
+import { useWorkspaceClinic } from "@/components/clinicReceptionist";
+import { DeskHome } from "@/components/deskHome";
 
 // The Inbox page (and Home in a world with no goal sets) loads its script when shown.
 const TeamPage = lazyPage(() => import("@/pages/Team"), "TeamPage");
@@ -46,15 +47,19 @@ export function HomePage() {
   // an onboarding call that wrote the first objective reads Home again at its end
   const [ended, setEnded] = useState(0);
   // an EpicDesk Clinic workspace leads with its receptionist: who answers, Call, and the clinic's chapters
-  const { data: clinic } = useWorkspaceClinic(!campaigns && w ? w : false);
+  const { data: clinic, loading: clinicLoading } = useWorkspaceClinic(!campaigns && w ? w : false);
+  // EpicDesk (the owner's note of 4 Dec: "the minimal required version of ... Epic Team"): a clinic workspace's Home is
+  // its desk alone, the business, its key results and its chapters; none of EpicTeam's set-up steps
+  if (!campaigns && w && clinicLoading && clinic === undefined) return <Loading />;
+  if (clinic && w)
+    return (
+      <div className="min-w-0" data-testid="home-clinic">
+        <DeskHome clinic={clinic} world={w} />
+      </div>
+    );
   // a customer world that can buy the paid plan sees one line with the Buy button on top of Home
   return (
     <>
-      {clinic && (
-        <div className="mb-8 min-w-0 max-w-5xl" data-testid="home-clinic">
-          <ClinicReceptionistTab clinic={clinic} />
-        </div>
-      )}
       {/* (call_910685a3: "guide the user towards a button at the beginning"): a new EpicTeam workspace's first screen
           leads to one Call, its Team desk manager running the onboarding, until it has an objective of its own;
           the rest waits under it */}

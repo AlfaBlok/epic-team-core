@@ -4,7 +4,7 @@ import { DEFAULT_TENANT, type DB } from "../db.js";
 import { forTenant, type Store } from "../store.js";
 import { hooks } from "../plug/hooks.js";
 import { AuthError, createAuth, currentAuth, runWithAuth, SESSION_COOKIE, SESSION_DAYS, type Auth, type AuthMode, type Identity } from "./identity.js";
-import { actsAsHomeWorld, isSignInPage, judge, ownerOfPath } from "./routeScope.js";
+import { actsAsHomeWorld, isHomeOwnerDoor, isSignInPage, judge, ownerOfPath } from "./routeScope.js";
 import { apiPathRefusal } from "./pathGuard.js";
 import { LOGIN_PAGE } from "./loginPage.js";
 import { deskHead, SOCIAL_HEAD, socialHead, TEAM_HEAD } from "../brand.js";
@@ -248,6 +248,9 @@ export function mountAuth(
     const m = auth.memberships(i.userId).find((x) => x.tenantId === world);
     return m ? { id: m.tenantId, name: m.tenantName || m.tenantId } : undefined;
   };
+  /** the platform owner's own login (home world owner, or its door owner) may join any customer world for setup (workspaceAdmin.ts). */
+  const mayJoin = (i: Identity, world: string, host: string | undefined): boolean =>
+    i.kind === "session" && world !== DEFAULT_TENANT && !platformBlocked(host, world) && ((!i.door && !i.plain && i.tenant === DEFAULT_TENANT && hasOwnerPower(i, mode)) || isHomeOwnerDoor(i));
   const resolve = (c: Context): Identity => {
     const i = auth.resolve({ header: (n) => c.req.header(n), cookie: getCookie(c, SESSION_COOKIE), peer: peerOf(c) });
     // the home world credential on a customer site is no credential (its open pages still answer, the rest is 401).
@@ -343,11 +346,17 @@ export function mountAuth(
         // the whole link survives sign-in (a card's ?call=1&focus=call); the browser keeps its #hash on the login page
         if (!path.startsWith("/api/") && v.status === 401) return c.redirect(`/login?next=${encodeURIComponent(path + new URL(c.req.url).search)}`, 302);
         // a page served under /api (a clinic's calendars, the owner's workspace list), opened signed out from a link
-        if (v.status === 401 && isSignInPage(c.req.method, path) && (c.req.header("accept") ?? "").includes("text/html")) return c.redirect(`/login?next=${encodeURIComponent(path)}`, 302);
+        if (v.status === 401 && isSignInPage(c.req.method, path) && (c.req.header("accept") ?? "").includes("text/html")) return c.redirect(`/login?next=${encodeURIComponent(path + new URL(c.req.url).search)}`, 302);
         // a link to another world's page this same login belongs to (the owner's Google login on the social site,
         // a campaign of his social world) names that world, so the page switches there and opens it; anyone else still
         // gets the plain 404, so no world is revealed to a login outside it.
         const other = v.reason === "cross_tenant" ? otherWorldOf(identity, c.req.method, path, hostOfReq(c)) : undefined;
+        // a browser opening a page of another world that this login may enter (a member, or the platform owner who joins
+        // for setup) goes through the one tap into it and lands on that page: a clinic's Calendars link opened from the
+        // owner's own workspace answered raw cross_tenant JSON before.
+        const ws = ownerOfPath(o.db, path);
+        if (v.reason === "cross_tenant" && ws && isSignInPage(c.req.method, path) && (c.req.header("accept") ?? "").includes("text/html") && (other || mayJoin(identity, ws, hostOfReq(c))))
+          return c.redirect(`/api/access/open/${encodeURIComponent(ws)}?next=${encodeURIComponent(path)}`, 302);
         if (other) return c.json({ error: { code: "other_world", message: `this page is in ${other.name}: opening it there`, world: other.id, worldName: other.name } }, 404);
         return c.json({ error: { code: v.reason, message: v.message } }, v.status);
       }
@@ -588,13 +597,16 @@ export function mountAuth(
     const want = c.req.param("tenant") ?? "";
     if (!/^[a-z0-9][a-z0-9-]{0,79}$/.test(want)) return c.text("No workspace here.", 404);
     const t = JSON.stringify(want).replace(/</g, "\\u003c");
+    // where the tap lands: Home, or one of this same world's own sign-in pages (its Calendars), never anywhere else
+    const asked = c.req.query("next") ?? "";
+    const land = JSON.stringify(isSignInPage("GET", asked) && ownerOfPath(o.db, asked) === want ? asked : "/").replace(/</g, "\\u003c");
     c.header("cache-control", "no-store");
     return c.html(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Opening the workspace</title>
 <style>:root{--paper:#f6f3ec;--ink:#1c1b19;--muted:#6b675f}@media (prefers-color-scheme:dark){:root{--paper:#171614;--ink:#ece8df;--muted:#a19c92}}
 body{margin:0;background:var(--paper);color:var(--ink);font:17px/1.5 system-ui,-apple-system,Segoe UI,sans-serif}main{max-width:560px;margin:0 auto;padding:40px 16px}button{font:inherit;padding:12px 18px;border:1px solid var(--ink);background:var(--ink);color:var(--paper);border-radius:6px}</style>
 </head><body><main><h1 style="font-size:24px;font-weight:600">Opening the workspace…</h1><p id="s" class="muted">One moment.</p><p><button id="b" hidden>Try again</button></p></main>
-<script>(function(){var T=${t},s=document.getElementById("s"),b=document.getElementById("b");var H={"content-type":"application/json"};
-function go(){b.hidden=true;s.textContent="One moment.";fetch("/api/admin/workspaces/"+encodeURIComponent(T)+"/join",{method:"POST",headers:H,body:"{}",credentials:"same-origin"}).catch(function(){}).then(function(){return fetch("/api/access/switch",{method:"POST",headers:H,body:JSON.stringify({tenant:T}),credentials:"same-origin"})}).then(function(r){return r.json().catch(function(){return {}}).then(function(j){if(!r.ok)throw new Error((j&&j.error&&j.error.message)||("status "+r.status));location.replace(j.handoff||"/")})}).catch(function(e){s.textContent="It did not open: "+e.message;b.hidden=false})}
+<script>(function(){var T=${t},L=${land},s=document.getElementById("s"),b=document.getElementById("b");var H={"content-type":"application/json"};
+function go(){b.hidden=true;s.textContent="One moment.";fetch("/api/admin/workspaces/"+encodeURIComponent(T)+"/join",{method:"POST",headers:H,body:"{}",credentials:"same-origin"}).catch(function(){}).then(function(){return fetch("/api/access/switch",{method:"POST",headers:H,body:JSON.stringify({tenant:T}),credentials:"same-origin"})}).then(function(r){return r.json().catch(function(){return {}}).then(function(j){if(!r.ok)throw new Error((j&&j.error&&j.error.message)||("status "+r.status));location.replace(j.handoff||L)})}).catch(function(e){s.textContent="It did not open: "+e.message;b.hidden=false})}
 b.onclick=go;go()})()</script></body></html>`);
   });
 

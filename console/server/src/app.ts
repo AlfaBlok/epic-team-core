@@ -145,6 +145,8 @@ import { companyPathStaysOff, companyViewOn } from "./plug/companyView.js";
 import { ensurePeople, mountPeople, mountPersonGate } from "./people/routes.js";
 import { clinicsIn, createClinicDemo, mountClinicDemo, publicDemo, clinicPublicBase } from "./clinicDemo.js";
 import { clinicOfWorkspace, makeWorkspaceClinic, mountClinicWorkspace, workspacePlanRows } from "./clinicWorkspace.js";
+import { mountClinicDesk } from "./clinicDesk.js";
+import type { ClinicWeek } from "./clinicChapters.js";
 import { CALENDAR_API, CALENDAR_ASK_SCOPES, ENABLE_SCOPES, calendarLive, createClinicCalendar } from "./clinicCalendar.js";
 import { inviteSender, mountApptInvites } from "./clinicAppointmentInvite.js";
 import { mountWorkspaceAdmin } from "./workspaceAdmin.js";
@@ -5280,6 +5282,17 @@ export function createApp(
     setupLinkHere: (c) => clinicDemo.setupLink(c.slug),
     publicBase: clinicPublicBase,
     ...(clinicDe ? { de: clinicDe } : {}),
+  });
+  // EpicDesk's own screen: each business of the workspace as a wheel, its objective and key results, its voice agents
+  mountClinicDesk(api, {
+    clinics: clinicsIn(clinicsDir),
+    home: clinicHome,
+    write: repoFileWriter(),
+    week: async (slug) => {
+      if (!clinicDe) return clinicDemo.briefing(slug).week;
+      const r = await fetch(`${clinicDe.staff}/api/clinic-demo/briefing/${encodeURIComponent(slug)}`, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(10_000) });
+      return r.ok ? ((await r.json()) as { week?: ClinicWeek }).week : undefined;
+    },
   });
   // the clinic's Google calendars: Connect (Google's Allow on the console's own client), pick up to six, handed to the
   // receptionist as a one-hour token every 20 minutes (the grant itself stays sealed here)

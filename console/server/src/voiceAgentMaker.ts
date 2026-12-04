@@ -50,6 +50,8 @@ export interface AgentSpec {
   firstMessage: () => string;
   tools: () => ToolDef[];
   voiceId?: string;
+  /** the practice's pick of her pace (ElevenLabs 0.7 to 1.2); unset: ElevenLabs' own. */
+  speed?: number;
   maxS: number;
   /** what ends the call (the system end_call tool's description); the language's default when unset. */
   endCall?: string;
@@ -80,12 +82,14 @@ export const CLINIC_TTS_MODEL: Record<CallLang, string> = { en: "eleven_flash_v2
 
 /** the agent as made on the account: Spanish, multilingual voice, end_call only on a goodbye, a short call, no
  * overrides (the public page can never change what it says) and signed links only. */
-export function clinicAgentBody(c: Pick<Clinic, "voiceId"> & { lang?: Clinic["lang"] }, maxS: number = CLINIC_CALL_MAX_S, endCall = "Termina la llamada cuando la persona se despide, después de una despedida corta y sin hacer ninguna pregunta.", transfers: { agent_id: string; condition: string }[] = [], hook?: ToolHook) {
+export function clinicAgentBody(c: Pick<Clinic, "voiceId"> & { lang?: Clinic["lang"]; speed?: number }, maxS: number = CLINIC_CALL_MAX_S, endCall = "Termina la llamada cuando la persona se despide, después de una despedida corta y sin hacer ninguna pregunta.", transfers: { agent_id: string; condition: string }[] = [], hook?: ToolHook) {
   if (c.lang === "en" && endCall.startsWith("Termina")) endCall = "End the call when the person says goodbye, after a short goodbye and without asking anything.";
   return (prompt: string, firstMessage: string, tools: Parameters<typeof agentBody>[2], name?: string, tags?: string[], lang: CallLang = "es") => {
     const b = agentBody(prompt, firstMessage, tools, name, tags, c.lang === "en" ? "en" : lang === "en" ? "es" : lang);
     // the clinic line keeps ElevenLabs' own pace and turn taking (the desk calls' slower pace is the owner's)
     delete (b.conversation_config.tts as { speed?: number }).speed;
+    // ...unless the practice picked her pace on EpicDesk's Voice agents chapter
+    if (typeof c.speed === "number") (b.conversation_config.tts as { speed?: number }).speed = Math.min(1.2, Math.max(0.7, c.speed));
     delete (b.conversation_config.turn as { turn_eagerness?: string }).turn_eagerness;
     const agent = b.conversation_config.agent;
     // the model every clinic voice thinks with, pinned here, never the account's default: the same model as the owner's
@@ -168,6 +172,7 @@ export function clinicAgentSpec(c: Clinic, kind: ClinicCallKind = "reception", o
     firstMessage: () => (setup ? setupGreeting(c) : sales ? salesGreeting(c) : ours ? oursGreeting(c) : clinicGreeting(c)),
     tools: () => (setup ? SETUP_TOOLS : sales || ours ? SALES_TOOLS_EN(c) : CLINIC_TOOLS(c)) as any,
     voiceId: workspace.voiceId,
+    ...(role === "reception" && typeof c.speed === "number" ? { speed: c.speed } : {}),
     maxS: setup ? CLINIC_SETUP_MAX_S : CLINIC_CALL_MAX_S,
     transfers,
     keptAs: setup ? `eleven_clinic_setup_${c.slug}_agent_id` : sales ? `eleven_clinic_sales_${c.slug}_agent_id` : `eleven_clinic_${c.slug}_agent_id`,
@@ -181,13 +186,13 @@ export function clinicAgentSpec(c: Clinic, kind: ClinicCallKind = "reception", o
 export const specHash = (s: AgentSpec) =>
   crypto
     .createHash("sha256")
-    .update(JSON.stringify([s.name, s.tags, s.lang, s.prompt(), s.firstMessage(), s.voiceId ?? "", s.maxS, s.endCall ?? "", s.transfers, s.keptAs, ...(s.hook ? [s.hook.url("*"), crypto.createHash("sha256").update(s.hook.key).digest("hex").slice(0, 8)] : [])]))
+    .update(JSON.stringify([s.name, s.tags, s.lang, s.prompt(), s.firstMessage(), s.voiceId ?? "", s.maxS, s.endCall ?? "", s.transfers, s.keptAs, ...(typeof s.speed === "number" ? [`speed ${s.speed}`] : []), ...(s.hook ? [s.hook.url("*"), crypto.createHash("sha256").update(s.hook.key).digest("hex").slice(0, 8)] : [])]))
     .digest("hex")
     .slice(0, 12);
 
 /** the whole body the agent is made and kept with (the same one makeVoiceAgent sends). */
 export const specBody = (s: AgentSpec, name: string = s.name) =>
-  clinicAgentBody({ voiceId: s.voiceId, lang: s.workspace.lang }, s.maxS, s.endCall, s.transfers, s.hook)(s.prompt(), s.firstMessage(), s.tools() as Parameters<typeof agentBody>[2], name, s.tags, s.lang);
+  clinicAgentBody({ voiceId: s.voiceId, lang: s.workspace.lang, ...(typeof s.speed === "number" ? { speed: s.speed } : {}) }, s.maxS, s.endCall, s.transfers, s.hook)(s.prompt(), s.firstMessage(), s.tools() as Parameters<typeof agentBody>[2], name, s.tags, s.lang);
 
 // ---------- the maker ----------
 
@@ -202,7 +207,7 @@ export function makeVoiceAgent(s: AgentSpec, d: { db: DB; key: () => Promise<str
     prompt: s.prompt,
     firstMessage: s.firstMessage,
     tools: s.tools,
-    body: clinicAgentBody({ voiceId: s.voiceId, lang: s.workspace.lang }, s.maxS, s.endCall, s.transfers, s.hook),
+    body: clinicAgentBody({ voiceId: s.voiceId, lang: s.workspace.lang, ...(typeof s.speed === "number" ? { speed: s.speed } : {}) }, s.maxS, s.endCall, s.transfers, s.hook),
     knownLang: s.lang,
     known: {
       get: () => (d.db.prepare("SELECT value FROM voice_settings WHERE key = ?").get(s.keptAs) as { value: string } | undefined)?.value,

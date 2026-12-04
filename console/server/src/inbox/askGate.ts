@@ -288,6 +288,8 @@ export function aboutLineProblem(a: GateAsk): string | undefined {
 
 /** A button that is only a yes or a no (with its next step: "Yes, build it", "No: drop it"). */
 const YES_NO_OPTION = /^\s*(?:yes|no)\b/i;
+/** An acknowledgement button on an answer card ("Got it: nothing more to do", "Not enough: say what you still need"): nothing to see. */
+const ACK_OPTION = /^\s*(?:got it|not enough)\b/i;
 /** An option that is only a letter or number he must look up elsewhere: "A", "Pick B", "Option 2", "(c)", "Pick A: build A". */
 const LETTERED_OPTION = /^\s*(?:(?:pick|option|choose|version|go with|build)\s+)?\(?([A-F]|[1-6])\)?\s*(?:[:.\-–—]\s*(?:(?:pick|option|choose|build|go with|use)\s+)?\(?\1\)?\s*\.?)?\s*$/i;
 /** Words that say the options are things to see. */
@@ -301,7 +303,7 @@ export function choiceLinkProblem(a: GateAsk): string | undefined {
   if (a.state && a.state !== "open") return undefined;
   if (a.ask.toLowerCase() !== "decide") return undefined;
   if (a.since !== undefined && (!a.since || a.since < CHOICE_LINK_FROM)) return undefined;
-  const choices = decideChoices({ ask: "decide", question: a.question, options: a.options, recommend: a.recommend }).options.filter((o) => !YES_NO_OPTION.test(o));
+  const choices = decideChoices({ ask: "decide", question: a.question, options: a.options, recommend: a.recommend }).options.filter((o) => !YES_NO_OPTION.test(o) && !ACK_OPTION.test(o));
   if (choices.length < 2) return undefined;
   // things he has to see: lettered options, or a choice of mockups, layouts, designs… (a choice in words shows itself)
   const toSee = choices.filter((o) => LETTERED_OPTION.test(o)).length >= 2 || SEEN_THINGS.test(text(a.question, ...(a.options ?? [])));

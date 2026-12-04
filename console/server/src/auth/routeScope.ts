@@ -351,10 +351,15 @@ export const TENANT_SAFE: [string, RegExp][] = [
   ["GET", new RegExp(`^/api/tenants/${ID}/lines/${ID}$`)],
   // the clinic that lives in the path workspace and its chapters page (clinicWorkspace.ts): only the clinic file
   // that names this workspace, read for its own members (the handler checks the session's workspace again)
-  ["GET", new RegExp(`^/api/tenants/${ID}/clinic(/chapters)?$`)],
+  ["GET", new RegExp(`^/api/tenants/${ID}/clinic(/w/[a-z0-9-]{2,41})?(/chapters)?$`)],
   // its Inbox's two presses (clinicWorkspace.ts): a decision on what the receptionist proposes to learn, and a person's
   // feedback on one of her calls, which wakes the clinic server's learner; the same clinic-file check
-  ["POST", new RegExp(`^/api/tenants/${ID}/clinic/(learnings/lp_[a-f0-9]{16}|feedback/cc_[a-f0-9]{24})$`)],
+  ["POST", new RegExp(`^/api/tenants/${ID}/clinic(/w/[a-z0-9-]{2,41})?/(learnings/lp_[a-f0-9]{16}|feedback/cc_[a-f0-9]{24})$`)],
+  // EpicDesk's own screen (clinicDesk.ts): the workspace's wheels with their key results and voice agents, and the
+  // practice's two writes, the front desk's voice and pace and her learnings; the handler checks the session's workspace again
+  ["GET", new RegExp(`^/api/tenants/${ID}/desk$`)],
+  ["POST", new RegExp(`^/api/tenants/${ID}/desk/[a-z0-9-]{2,41}/voice$`)],
+  ["PUT", new RegExp(`^/api/tenants/${ID}/desk/[a-z0-9-]{2,41}/learnings$`)],
   // the clinic's own Google calendars (clinicCalendar.ts): its page, the hop to Google's Allow, the picks, disconnect;
   // the same clinic-file check and the handler checks the session's workspace again
   ["GET", new RegExp(`^/api/tenants/${ID}/clinic/calendar(/start)?$`)],

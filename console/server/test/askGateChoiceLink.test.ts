@@ -29,6 +29,10 @@ describe("rule 13: a choice shows its options (E948-S151)", () => {
     const a = ask(`You decide: which sidebar, A or B? ${WHY} https://github.com/example/team/blob/main/docs/spines/root.md — options: A: one | B: two`);
     expect(choiceLinkProblem(a)).toMatch(/shows none of them/);
   });
+  it("leaves an answer card's Got it and Not enough buttons alone, even when the answer names screens and colours", () => {
+    const a = ask(`Urgent. The desk answers itself: Phone: buy in Italy instead, the 512 GB in black, screen as new. ${WHY} — options: Got it: nothing more to do | Not enough: say what you still need`);
+    expect(choiceLinkProblem(a)).toBeUndefined();
+  });
   it("leaves a yes or no question alone", () => {
     const a = ask(`Should we build the sidebar now? ${WHY} — options: Yes, build it | No: drop it`);
     expect(choiceLinkProblem(a)).toBeUndefined();

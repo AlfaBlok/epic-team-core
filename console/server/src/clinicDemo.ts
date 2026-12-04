@@ -105,6 +105,8 @@ export interface Clinic {
   notes?: string[];
   /** ElevenLabs voice (default: the account's narration voice, multilingual model). */
   voiceId?: string;
+  /** her pace, picked on EpicDesk's Voice agents chapter (ElevenLabs 0.7 to 1.2); unset: ElevenLabs' own. */
+  speed?: number;
   greeting?: string;
   callsPerDay?: number;
   /** call minutes its agent may spend this month (default CLINIC_MONTH_MINUTES, the €150 tier); a call that would pass it is refused. */
@@ -172,6 +174,9 @@ export interface Clinic {
    * environment"): an EpicDesk Clinic workspace on cloud.epicteam.app shows this clinic's receptionist and chapters
    * (clinicWorkspace.ts). One clinic, one workspace. */
   workspace?: string;
+  /** other workspaces that show this clinic as one of their wheels (the owner's words: "One account of Epic
+   * Desk, and then inside I have 10 wheels"): each wheel keeps its own number, knowledge and ElevenLabs agent. */
+  wheelOf?: string[];
 }
 export interface ClinicTrial {
   /** the clinic's website the file was made from. */
@@ -208,6 +213,7 @@ export const clinicIn = z.object({
   dentists: z.array(z.string().max(80)).max(20).optional(),
   notes: z.array(z.string().max(300)).max(20).optional(),
   voiceId: z.string().max(60).optional(),
+  speed: z.number().min(0.7).max(1.2).optional(),
   greeting: z.string().max(400).optional(),
   callsPerDay: z.number().int().min(1).max(500).optional(),
   monthMinutes: z.number().int().min(1).max(6000).optional(),
@@ -277,6 +283,7 @@ export const clinicIn = z.object({
     })
     .optional(),
   workspace: z.string().regex(/^[a-z0-9][a-z0-9-]{1,79}$/).optional(),
+  wheelOf: z.array(z.string().regex(/^[a-z0-9][a-z0-9-]{1,79}$/)).max(20).optional(),
   trial: z
     .object({
       from: z.string().url().max(300),

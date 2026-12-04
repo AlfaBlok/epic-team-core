@@ -262,7 +262,12 @@ export function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
   // differs only by its words (Campaigns), its hidden operator pages and Setup while something is unconnected.
   const w = useWords();
   const product = useProductMark();
-  const shows = useShows();
+  const shows0 = useShows();
+  // EpicDesk (the owner, 4 Dec: "minimum amount of chapters possible, minimally confusing"): its menu is Inbox and
+  // Chat, its account and its workspaces; EpicTeam's operator pages stay reachable by address
+  const desk = product.brand === "desk";
+  const DESK_HIDES = new Set(["runs", "goalSets", "company", "setup", "messages", "settings", "personas"]);
+  const shows = desk ? (x: Parameters<typeof shows0>[0]) => shows0(x) && !DESK_HIDES.has(x) : shows0;
   const companyView = useCompanyView(); // parked unless the server turns it on
   const gapFinder = useGapFinder();
   const campaigns = !!useSkin().campaigns;
@@ -429,7 +434,7 @@ export function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
 
       {/* in the social skin projects are the
           headings of the campaign list below Home and Chat, no longer the first thing in the menu. */}
-      {!byProject && !campaigns && <ProjectSwitcher statuses={statuses} cards={allCards} onNavigate={onNavigate} />}
+      {!byProject && !campaigns && !desk && <ProjectSwitcher statuses={statuses} cards={allCards} onNavigate={onNavigate} />}
 
       <nav className="grid min-w-0 grid-cols-1 gap-0.5" aria-label="Main" data-testid="nav-main">
         {/* one main list for both skins, the console skin's (the name at the top opens Home in both). */}
@@ -452,7 +457,7 @@ export function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
           </NavLink>
         )}
         {/* his answer on the long notes card (3 Dec, "Yes: I use this page"): the page one tap from the menu, beside Chat. */}
-        {shows("chat") && !campaigns && (
+        {shows("chat") && !campaigns && !desk && (
           <NavLink to={`/${LONG_NOTES_PATH}`} className={itemClass} onClick={onNavigate} data-testid="nav-long-notes">
             <Mic className="h-4 w-4" />
             Long notes
@@ -486,13 +491,13 @@ export function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
         {shows("messages") && <MessagesNav onNavigate={onNavigate} />}
         {/* His note e-b2cd17, 29 Nov: "the phone directory to have an entry there ... We need briefings to have an
             entry there"): both apps. Never named "Call…": the calls check reads a "Call" link as a call button. */}
-        {shows("chat") && (
+        {shows("chat") && !desk && (
           <NavLink to={`/${DIRECTORY_PATH}`} className={itemClass} onClick={onNavigate} data-testid="nav-directory">
             <BookUser className="h-4 w-4" />
             Phone directory
           </NavLink>
         )}
-        {shows("chat") && (
+        {shows("chat") && !desk && (
           <NavLink to={`/${BRIEFINGS_PATH}`} className={itemClass} onClick={onNavigate} data-testid="nav-briefings">
             <Newspaper className="h-4 w-4" />
             Briefings
@@ -500,7 +505,7 @@ export function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
         )}
       </nav>
 
-      {menu}
+      {!desk && menu}
 
       <AccountBlock />
       {/* the worlds come last, in the flow of the menu, seen when you scroll to them. */}
