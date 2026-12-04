@@ -1,4 +1,4 @@
-import { askGateProblem, type HeldAsk } from "./askGate.js";
+import { askGateProblem, URGENT_ANSWER_RE, type HeldAsk } from "./askGate.js";
 import { createDryRunReader, dryRunNote, dryRunOverdue, dryRunProblem } from "./askDryRun.js";
 import { sameOpenProblem, sameQuestion } from "./duplicate.js";
 import { citesRef, meaningCall, nearest, sameMeaningProblem } from "./sameMeaning.js";
@@ -21,8 +21,7 @@ import { DEFAULT_OWNER, ownerPatterns, type OwnerInfo } from "../tenancy/owner.j
 import { decideChoices } from "./decideChoices.js";
 import { advisories, snoozedNow, citedAskCodes, isJordis, missingFields, rowMatches, stripJordi, type AskKind, type LocatedAsk, type SecretTarget } from "./asks.js";
 
-/** an urgent ask's answer card (desk/urgentAsk.ts answerQuestion, keptQuestion). */
-export const URGENT_ANSWER_RE = /^\s*Urgent\.\s+(?:TEST\.\s+)?The answer to your urgent ask\b/;
+export { URGENT_ANSWER_RE };
 
 /** an epic Status that is past the owner's ready stamp: its first word, EpicSpine vocabulary. */
 const STAMPED = new Set(["ready", "active", "blocked", "deferred", "review", "done", "superseded"]);

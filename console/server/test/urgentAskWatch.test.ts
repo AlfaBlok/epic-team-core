@@ -45,7 +45,7 @@ function rig(o: { owner?: OwnerState; note?: Partial<UrgentNoteSeen>; live?: Rec
     whatsapp: async (key, text, test) => (sent.push({ key, text, test }), { ok: true, receipt: `whatsapp:${sent.length}:sent` }),
     rescue: async (n) => (rescues.push(n.key), { run: "run_rescue" }),
     fyi: async (_n, about, answer, why) => (fyis.push({ about, answer, why }), { code: `TR-A${cards.length + fyis.length}` }),
-    resultOf: async (u) => (looked.push(u), u in live ? { answer: live[u] || undefined } : undefined),
+    resultOf: async (u) => (looked.push(u), u in live ? { answer: live[u] || undefined, ...(/shop\.example/.test(u) ? { own: false } : {}) } : undefined),
     lineOf: async (_n, code) => lines[code],
     ownerName: "Sam",
     now: () => new Date(t),
@@ -207,8 +207,9 @@ describe("every urgent card quotes his words and their source, and passes the as
         expect(c).toContain(`Your words: "${quote}" (${source}).`);
         expect(gate(c)).toBeUndefined();
       }
-      // the card as it was before (topic only) is what the gate held on 2 Dec
-      expect(gate(r.cards[2].replace(yourWords(r.note), ""))).toMatch(/does not name what of/);
+      // the card as it was before (topic only) was held on 2 Dec as "does not name what of his it answers"; an answer
+      // to his urgent ask now answers him by construction, so the gate never holds it (a held answer was dropped as "not his ask")
+      expect(gate(r.cards[2].replace(yourWords(r.note), ""))).toBeUndefined();
     });
 
   it("a long quote is cut to fit, and a note with only a source id still names it", () => {
@@ -478,6 +479,8 @@ describe("an urgent answer stays an open card until he answers it, says what cha
     expect((await r.w.tick()).kept).toEqual([r.note.key]);
     expect(r.cards[2]).toContain("What changed: the team closed it, and its page still shows what you had");
     expect(r.cards[2]).not.toContain("The result:");
+    expect(r.cards[2]).not.toContain(PAGE);
+    expect(r.cards[2]).toContain("dropped, a repeat; see the page you had");
   });
 
   it("the desk's own answer a team flipped to answered with the answer appended comes back with that answer", async () => {
@@ -509,6 +512,24 @@ describe("an urgent answer stays an open card until he answers it, says what cha
     expect((await own.w.tick()).kept).toEqual([]);
   });
 
+  it("a link to another site never reads as what changed: the team's own answer leads", async () => {
+    const r = rig({ owner: { state: "failed", why: "off" } });
+    await r.w.tick();
+    r.lines["TR-A2"] = "- [answered TR-A2 2026-11-30 @Delivery-Manager · answered on WhatsApp] Urgent. x — answer: Buy it in Northtown today. https://shop.example.com/item — why: sent";
+    r.live["https://shop.example.com/item"] = "Artikelnummer 996780, in nette staat";
+    r.at(60_000);
+    // the shop page is another site: resultOf says it is not one of ours
+    expect((await r.w.tick()).kept).toEqual([r.note.key]);
+    expect(r.cards[2]).toContain("What changed: new answer, 'Buy it in Northtown today'.");
+    expect(r.cards[2]).toContain("The result: https://shop.example.com/item");
+  });
+
+  it("an answer card is never held by the gate as not his ask or as a repeat of what he decided", () => {
+    const q = "Urgent. The answer to your urgent ask, which the team closed before you saw it: R-1. What changed: new answer, 'x'. The team's words on TR-A1: dropped, you already answered TR-A0 ('Got it')";
+    const [a] = parseAsks(`## Waiting on\n- [ask TR-A9: decide @Sam since 2026-12-04] ${q} — label: urgent — about: your train north — options: Got it: nothing more to do | Not enough: say what you still need`);
+    expect(askGateProblem(a)).toBeUndefined();
+  });
+
   it("an answer card or a team-closed one is never held as a repeat of the notice he had", () => {
     expect(URGENT_ANSWER_RE.test("Urgent. The answer to your urgent ask: R-1. Your words: ...")).toBe(true);
     expect(URGENT_ANSWER_RE.test("Urgent. TEST. The answer to your urgent ask, which the team closed before you saw it: R-1.")).toBe(true);
@@ -517,7 +538,9 @@ describe("an urgent answer stays an open card until he answers it, says what cha
 
   it("reads the closing words of an answered line", () => {
     expect(closingWords("- [answered X-A1 2026-12-04 @Delivery-Manager] Q — answer: dropped, a repeat — why: once — rollback: none")).toBe("dropped, a repeat");
-    expect(closingWords("- [answered X-A1 2026-12-04 @Delivery-Manager · answered on WhatsApp] Q — answer: buy it today")).toBe("buy it today · answered on WhatsApp");
+    expect(closingWords("- [answered X-A1 2026-12-04 @Delivery-Manager · answered on WhatsApp] Q — answer: buy it today")).toBe("buy it today; answered on WhatsApp");
+    // a done mark (which a spine reader takes as the end of the question) never reaches the card
+    expect(closingWords("- [answered X-A1 2026-12-04 @Delivery-Manager · done 2026-12-04 b0bb5661] Q — answer: dropped, a repeat; see the plan · done 2026-12-04")).toBe("dropped, a repeat; see the plan");
   });
 });
 

@@ -381,10 +381,16 @@ function wordsOrButtonsProblem(a: GateAsk): string | undefined {
   return wordsProblem(a) ?? (a.since === undefined || (!!a.since && a.since >= DECIDE_BUTTONS_FROM) ? decideButtonsProblem(a) : undefined);
 }
 
+/** an urgent ask's answer card (desk/urgentAsk.ts answerQuestion, keptQuestion). */
+export const URGENT_ANSWER_RE = /^\s*Urgent\.\s+(?:TEST\.\s+)?The answer to your urgent ask\b/;
+
 function wordsProblem(a: GateAsk): string | undefined {
   // 6. it names a box or button its card does not have: held whatever its date (E996-S29, T9-A10).
   const phantom = phantomRefProblem(a);
   if (phantom) return phantom;
+  // the answer to his own urgent ask answers him by construction (the watch only follows his asks): rules 1 to 5 never
+  // hold it, so no manager is told to drop it as "not his ask" or as a repeat of what he decided
+  if (URGENT_ANSWER_RE.test(a.question)) return undefined;
   // The gate holds asks raised from the day the rule started; older open lines stay as they are (root L-56).
   if (a.since !== undefined && (!a.since || a.since < ASK_GATE_FROM)) return undefined;
   const kind = a.ask.toLowerCase();

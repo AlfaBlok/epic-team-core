@@ -6154,7 +6154,9 @@ export function createApp(
           await res.body?.cancel().catch(() => undefined);
           return undefined;
         }
-        return { answer: pageAnswer((await res.text()).slice(0, 2_000_000)) };
+        const html = (await res.text()).slice(0, 2_000_000);
+        // one of our own pages (the page shell's punchline): only its answer is read as "what changed"
+        return { answer: pageAnswer(html), own: /class="[^"]*\bps-punch\b/i.test(html) };
       } catch {
         return undefined;
       }

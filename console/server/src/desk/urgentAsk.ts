@@ -84,7 +84,7 @@ export interface UrgentAskDeps {
    * description or first paragraph). Undefined while it is not live. The answer card waits for it when the note only
    * placed the work, and carries that answer, not only the link.
    */
-  resultOf?(url: string): Promise<{ answer?: string } | undefined>;
+  resultOf?(url: string): Promise<{ answer?: string; own?: boolean } | undefined>;
   /** the ask line of `code` in the note's home spine as it reads now (open or closed), or undefined when it is gone. */
   lineOf?(n: UrgentNoteSeen, code: string): Promise<string | undefined>;
   /** the owner's name on his own `[answered … @<name>]` lines (default: the console's owner name). */
@@ -324,8 +324,19 @@ export const KEPT_RE = (code: string) => new RegExp(`\\[answered\\s+${code.repla
 /** the closing words of an `[answered …]` line: its `— answer:` field (to the next field), else the text after the tag. */
 export function closingWords(line: string): string {
   const a = /\s[—–]\s+answer:\s*([\s\S]*?)(?=\s[—–]\s+(?:why|rollback|context|label|about|options):|$)/i.exec(line)?.[1];
-  const tagged = /\[answered[^\]]*·\s*([^\]]+)\]/i.exec(line)?.[1];
-  return plain([a, tagged].filter(Boolean).join(" · ") || line.replace(/^\s*[-*]\s+\[[^\]]*\]\s*/, ""), 900);
+  // the tag's own note (`· answered by … on WhatsApp`), without its done marks (`· done <date> <sha>`), which a spine
+  // reader takes as the end of the question; no `·` is kept, for the same reason
+  const tagged = /\[answered[^\]]*?·\s*([^\]]+)\]/i
+    .exec(line)?.[1]
+    ?.split("·")
+    .map((x) => x.trim())
+    .filter((x) => x && !/^done\b/i.test(x))
+    .join("; ");
+  return plain([a, tagged].filter(Boolean).join("; ") || line.replace(/^\s*[-*]\s+\[[^\]]*\]\s*/, ""), 900)
+    .replace(/\s*·\s*/g, "; ")
+    .replace(/\bdone\s+\d{4}-\d{2}-\d{2}(?:\s+[0-9a-f]{7,40})?/gi, "")
+    .replace(/(?:;\s*)+$/, "")
+    .trim();
 }
 /** the watch's own retire of a received or desk-answer card: not a team closing it. */
 const OWN_RETIRE = /^(?:answered|the desk answered itself) in [A-Za-z0-9-]+-A\d+\.?$/i;
@@ -381,7 +392,7 @@ export function createUrgentAskWatch(d: UrgentAskDeps) {
   async function verdictOf(n: UrgentNoteSeen, row?: Row): Promise<AnswerVerdict & { changed?: string }> {
     const text = replyOf(n);
     const links = text && PLACED_RE.test(text) && !SENT_RE.test(text) ? linksIn(text) : [];
-    const live: Array<{ url: string; answer?: string; same?: boolean }> = [];
+    const live: Array<{ url: string; answer?: string; own?: boolean; same?: boolean }> = [];
     const base = { ...(json<Record<string, string>>(row?.answer_base) ?? {}) };
     const had = row ? hadOf(row) : {};
     let based = false;
@@ -402,7 +413,7 @@ export function createUrgentAskWatch(d: UrgentAskDeps) {
     const v = judgeAnswer(text, live);
     if (v.kind !== "answer" || !row) return v;
     // what changed against what he had: the page's answer then and now, else the notice he had
-    const pages = v.links.map((u) => pageChange(had[u] ?? base[u], live.find((l) => l.url === u)?.answer)).filter(Boolean);
+    const pages = v.links.map((u) => pageChange(had[u] ?? base[u], live.find((l) => l.url === u && l.own !== false)?.answer)).filter(Boolean);
     const changed = pages.length ? pages.join("; ") : row.fallback_at ? "you had the desk's holding answer; this is the team's answer" : "you had the notice that it arrived; this is the answer";
     return { ...v, changed };
   }
@@ -411,7 +422,7 @@ export function createUrgentAskWatch(d: UrgentAskDeps) {
     const out: Record<string, string> = {};
     for (const url of links) {
       const r = await d.resultOf?.(url).catch(() => undefined);
-      if (r?.answer?.trim()) out[url] = r.answer;
+      if (r?.answer?.trim() && r.own !== false) out[url] = r.answer;
     }
     return out;
   }
@@ -652,12 +663,17 @@ export function createUrgentAskWatch(d: UrgentAskDeps) {
             // never the old page: a link whose page still shows what he had is left off the card
             const fresh = links.filter((u) => !(u in had && u in now && plain(had[u], 400) === plain(now[u], 400)));
             const pages = fresh.map((u) => pageChange(had[u], now[u])).filter(Boolean);
+            const lead = /^(?:dropped|folded|closed|moot|a repeat)\b/i.test(words) ? undefined : plain(words.split(/(?<=[.!?])\s/)[0], 200).replace(/[.\s]+$/, "");
             const changed = pages.length
               ? pages.join("; ")
               : fresh.length < links.length
                 ? "the team closed it, and its page still shows what you had; the team's words are below"
-                : "the team closed it before you saw it; its answer is below";
-            const c = await d.card(n, keptQuestion(n, code, words, fresh, changed)).catch(
+                : lead
+                  ? `new answer, '${lead.replace(/'/g, "")}'`
+                  : "the team closed it before you saw it; its answer is below";
+            // the old page's address is taken out of the team's words too
+            const said = links.filter((u) => !fresh.includes(u)).reduce((w, u) => w.split(u).join("the page you had"), words);
+            const c = await d.card(n, keptQuestion(n, code, said, fresh, changed)).catch(
               (e) =>
                 ({ error: (e as Error).message }) as {
                   code?: string;
