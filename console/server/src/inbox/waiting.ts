@@ -21,6 +21,9 @@ import { DEFAULT_OWNER, ownerPatterns, type OwnerInfo } from "../tenancy/owner.j
 import { decideChoices } from "./decideChoices.js";
 import { advisories, snoozedNow, citedAskCodes, isJordis, missingFields, rowMatches, stripJordi, type AskKind, type LocatedAsk, type SecretTarget } from "./asks.js";
 
+/** an urgent ask's answer card (desk/urgentAsk.ts answerQuestion, keptQuestion). */
+export const URGENT_ANSWER_RE = /^\s*Urgent\.\s+(?:TEST\.\s+)?The answer to your urgent ask\b/;
+
 /** an epic Status that is past the owner's ready stamp: its first word, EpicSpine vocabulary. */
 const STAMPED = new Set(["ready", "active", "blocked", "deferred", "review", "done", "superseded"]);
 
@@ -784,10 +787,14 @@ export async function waitingAndHeld(d: WaitingDeps, m: Milestone): Promise<{ it
           // an ask that fails the gate never reaches the owner; the Delivery Manager's wake lists it.
           // E996-S43: and one a fresh agent could not do from the card alone (or a new one not yet dry-run) waits too.
           const gated = !fyi && a.state === "open" && a.doneAt === undefined;
+          // an urgent ask's answer is new by nature (it shares his words and topic with the notice he had): never
+          // held as a repeat, so no manager drops it as one
+          const urgentAnswer = URGENT_ANSWER_RE.test(a.question);
           let gate = gated
             ? (askGateProblem(a) ??
-              repeatProblem({ ...a, repo: repo.name, at: `${repo.name}:${rel}:${a.line ?? ""}` }, answered) ??
+              (urgentAnswer ? undefined : repeatProblem({ ...a, repo: repo.name, at: `${repo.name}:${rel}:${a.line ?? ""}` }, answered)) ??
               (() => {
+                if (urgentAnswer) return undefined;
                 const o = olderSame(a, rel);
                 if (o) return sameOpenProblem(o.code!, o.since);
                 const m = olderSameMeaning(a, rel);

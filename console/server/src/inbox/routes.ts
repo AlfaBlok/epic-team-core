@@ -13,7 +13,7 @@ import { withRubric } from "../cycle/rubric.js";
 import type { Store } from "../store.js";
 import { CycleError, type Cycle } from "../cycle/service.js";
 import type { Run } from "../store.js";
-import { answerWakeMessage, askerFor, epicRunState, requestReads, type Asker } from "./asker.js";
+import { answerIsWork, answerWakeMessage, askerFor, epicRunState, requestReads, type Asker } from "./asker.js";
 import type { HeldAsk } from "./askGate.js";
 import { heldToRoute, type HeldOfGoal } from "./heldRoute.js";
 import { managerState } from "./asks.js";
@@ -865,7 +865,9 @@ export function mountInbox(
     // his feedback reopened the work: it is a start order (L-37), whatever the epic's status read before.
     // so is his Approve on an approve ask: a proposer persona's draft epic asks "start this?", and his yes is the
     // ready stamp the asker writes in (else the approval would wait forever on an epic no wake may work).
-    if (rel && r.kind !== "feedback" && !(r.kind === "approve" && item.ask === "approve")) {
+    // so are his own words on any card (an answer that is not only a button): they wake its owner whatever the epic's status
+    const work = answerIsWork(r.kind, r.text, item.options);
+    if (rel && r.kind !== "feedback" && !work && !(r.kind === "approve" && item.ask === "approve")) {
       const tree = await o.deps.treeFor(m).catch(() => undefined);
       const st = tree ? epicRunState(tree, rel) : undefined;
       if (st && !st.runnable) return skip(`its epic is ${st.status}, not runnable`);
@@ -881,6 +883,7 @@ export function mountInbox(
         steer,
         ...(unwritten !== undefined ? { unwritten } : {}),
         ...(r.kind === "feedback" ? { feedback: true } : {}),
+        ...(work ? { work: true } : {}),
         ...(opt.settled && (opt.settled.closed.length || opt.settled.maybe.length)
           ? { settled: { closed: opt.settled.closed.map((m) => m.code), maybe: opt.settled.maybe.map((m) => m.code), label: opt.settled.label } }
           : {}),

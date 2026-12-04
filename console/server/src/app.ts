@@ -6163,6 +6163,19 @@ export function createApp(
       const m = store.getMilestone(n.milestoneId);
       return m?.path ? retireAsk(raiseDeps(), m, m.path, code, why, true) : undefined;
     },
+    // the card's line as its home spine reads now, so a card a team closed itself comes back open
+    lineOf: async (n, code) => {
+      const m = store.getMilestone(n.milestoneId);
+      const dir = m ? resolveRepo(read.reposRoot, m.repo)?.path : undefined;
+      if (!m?.path || !dir) return undefined;
+      try {
+        const re = new RegExp(`^\\s*[-*]\\s+\\[(?:ask|answered|superseded)\\s+${code.replace(/[-]/g, "\\-")}\\b`, "i");
+        return fs.readFileSync(path.join(dir, m.path), "utf8").split("\n").find((l) => re.test(l));
+      } catch {
+        return undefined;
+      }
+    },
+    ownerName: ownerName(),
     whatsapp: async (key, text, test) => (whatsapp.urgentAsk ? whatsapp.urgentAsk(key, text, test) : { ok: false, error: "not_configured" }),
     rescue: async (n, text) => {
       const home = deskHomes().find(([, h]) => resolveRepo(read.reposRoot, h.repo)?.name === homeRepo() && (store.worldOfMilestone?.(h.id) ?? DEFAULT_TENANT) === homeWorld())?.[1];

@@ -1,17 +1,19 @@
 import Database from "better-sqlite3";
 import { describe, expect, it } from "vitest";
 import { parseNote } from "../src/desk/inbox.js";
-import { createUrgentAskWatch, hisWordsOf, judgeAnswer, pageAnswer, plain, topicOf, URGENT_ANSWER_MS, URGENT_WAIT_CHECK_MS, URGENT_QUOTE_MAX, yourWords, type OwnerState, type UrgentNoteSeen } from "../src/desk/urgentAsk.js";
+import { closingWords, createUrgentAskWatch, hisWordsOf, judgeAnswer, pageAnswer, plain, topicOf, URGENT_ANSWER_MS, URGENT_WAIT_CHECK_MS, URGENT_QUOTE_MAX, yourWords, type OwnerState, type UrgentNoteSeen } from "../src/desk/urgentAsk.js";
 import { askGateProblem } from "../src/inbox/askGate.js";
 import { parseAsks } from "../src/inbox/asks.js";
 import { askLine } from "../src/inbox/raise.js";
+import { answerIsWork, answerWakeMessage } from "../src/inbox/asker.js";
+import { URGENT_ANSWER_RE } from "../src/inbox/waiting.js";
 import { sizeProblem } from "../src/inbox/askRepeat.js";
 
 // the owner: "I didn't get anything urgent in my inbox, and I didn't get anything on my WhatsApp". His urgent ask is
 // told at once by card and WhatsApp; the desk answers itself when the owner fails or is silent 10 min.
 
 const T0 = Date.parse("2026-11-30T12:00:00Z");
-function rig(o: { owner?: OwnerState; note?: Partial<UrgentNoteSeen>; live?: Record<string, string> } = {}) {
+function rig(o: { owner?: OwnerState; note?: Partial<UrgentNoteSeen>; live?: Record<string, string>; lines?: Record<string, string> } = {}) {
   const db = new Database(":memory:");
   let t = T0;
   const note: UrgentNoteSeen = {
@@ -33,6 +35,7 @@ function rig(o: { owner?: OwnerState; note?: Partial<UrgentNoteSeen>; live?: Rec
   const looked: string[] = [];
   const live: Record<string, string> = o.live ?? {};
   let owner: OwnerState = o.owner ?? { state: "working" };
+  const lines: Record<string, string> = o.lines ?? {};
   const w = createUrgentAskWatch({
     db,
     notes: async () => [note],
@@ -43,9 +46,11 @@ function rig(o: { owner?: OwnerState; note?: Partial<UrgentNoteSeen>; live?: Rec
     rescue: async (n) => (rescues.push(n.key), { run: "run_rescue" }),
     fyi: async (_n, about, answer, why) => (fyis.push({ about, answer, why }), { code: `TR-A${cards.length + fyis.length}` }),
     resultOf: async (u) => (looked.push(u), u in live ? { answer: live[u] || undefined } : undefined),
+    lineOf: async (_n, code) => lines[code],
+    ownerName: "Sam",
     now: () => new Date(t),
   });
-  return { w, db, note, cards, retired, sent, rescues, fyis, looked, live, at: (ms: number) => (t = T0 + ms), setOwner: (s: OwnerState) => (owner = s), row: () => db.prepare("SELECT * FROM urgent_asks").get() as Record<string, string | number | null> };
+  return { w, db, note, cards, retired, sent, rescues, fyis, looked, live, lines, at: (ms: number) => (t = T0 + ms), setOwner: (s: OwnerState) => (owner = s), row: () => db.prepare("SELECT * FROM urgent_asks").get() as Record<string, string | number | null> };
 }
 
 describe("his urgent ask reaches him at once, and the desk answers when its owner cannot", () => {
@@ -99,7 +104,7 @@ describe("his urgent ask reaches him at once, and the desk answers when its owne
     r.note.answered = "Mailed 12:10Z: take RE13 14:25 to Northtown";
     const out = await r.w.tick();
     expect(out.answered).toEqual([r.note.key]);
-    expect(r.cards[2]).toMatch(/^Urgent\. The answer to your urgent ask: R-1: which train do I take to Northtown\. Your ask: vn_0a1b2c3d\. Mailed 12:10Z/);
+    expect(r.cards[2]).toMatch(/^Urgent\. The answer to your urgent ask: R-1: which train do I take to Northtown\. What changed: you had the desk's holding answer; this is the team's answer\. Your ask: vn_0a1b2c3d\. Mailed 12:10Z/);
     expect(r.sent.map((s) => s.key.split(":").pop())).toEqual(["received", "desk-answer", "answer"]);
     expect(r.retired).toEqual(["TR-A1", "TR-A2"]);
   });
@@ -373,23 +378,23 @@ describe("an urgent-ask card reaches him only with the answer in it", () => {
     expect(out.answered).toEqual([r.note.key]);
     expect(r.cards[0]).toContain(`The result: ${PAGE}#move`);
     expect(r.cards[0]).toContain("the first country EUR 9.5k");
-    expect(r.looked).toEqual([]); // an answer is not held on its page
+    // an answer is not held on its page; the page is read once after, to remember what it showed him
+    expect(r.row().answer_at).toBeTruthy();
   });
 
-  it("an answer already sent to him on WhatsApp and email becomes an FYI line, never a decide card, and no second WhatsApp", async () => {
+  it("an answer already sent to him on WhatsApp or email is still an open card in his inbox with no second WhatsApp", async () => {
     const r = rig();
     await r.w.tick();
     r.note.status = "answered";
     r.note.answered = "Northtown walk now: Google Maps links, already sent to him on WhatsApp and email.";
     const out = await r.w.tick();
     expect(out.answered).toEqual([r.note.key]);
-    expect(r.cards).toHaveLength(1); // the received card only
-    expect(r.fyis).toHaveLength(1);
-    expect(r.fyis[0].about).toBe("The answer to your urgent ask: R-1: which train do I take to Northtown");
-    expect(r.fyis[0].answer).toContain("Northtown walk now");
-    expect(r.fyis[0].why).toMatch(/nothing to decide/);
+    expect(r.cards).toHaveLength(2);
+    expect(r.cards[1]).toMatch(/^Urgent\. The answer to your urgent ask: R-1: which train do I take to Northtown\. What changed: it went to you on WhatsApp or by email; here it is in your inbox too\./);
+    expect(r.cards[1]).toContain("Northtown walk now");
+    expect(r.fyis).toEqual([]); // never an FYI line, written answered at once
     expect(r.sent.map((s) => s.key.split(":").pop())).toEqual(["received"]);
-    expect(r.row().answer_card).toBe("fyi TR-A2");
+    expect(r.row().answer_card).toBe("TR-A2");
     expect(r.retired).toEqual(["TR-A1"]);
   });
 
@@ -409,5 +414,128 @@ describe("an urgent-ask card reaches him only with the answer in it", () => {
     expect(judgeAnswer("dropped, already sent to him on WhatsApp and email").kind).toBe("sent");
     expect(judgeAnswer("Take the 14:25 from platform 5.").kind).toBe("answer");
     expect(judgeAnswer(undefined).kind).toBe("wait");
+  });
+});
+
+// the owner: "why did I have to ask for it specifically". An urgent answer was closed by its team minutes after it was
+// raised and linked a plan page before its new round landed; another was flipped to answered with the answer appended.
+// Neither ever showed as open.
+describe("an urgent answer stays an open card until he answers it, says what changed, and links its own place", () => {
+  const PAGE = "https://pages.example.com/take/#answer";
+  const PLACED = `Already running as the third round of his plan card, worker running; the answer lands atop ${PAGE} with our one-line plan first.`;
+
+  it("a placement whose page still shows the answer he had waits; once the page changes the card says before and now", async () => {
+    const r = rig({ live: { [PAGE]: "Utility A pays you most, EUR 17,947 a year after tax." } });
+    await r.w.tick(); // received
+    r.note.status = "answered";
+    r.note.answered = PLACED;
+    expect((await r.w.tick()).answered).toEqual([]);
+    expect(r.cards.some((c) => /The answer to your urgent ask/.test(c))).toBe(false);
+    expect(r.row().answer_wait).toMatch(/still shows the answer he had/);
+    // still the same page five minutes on: still nothing
+    r.at(URGENT_WAIT_CHECK_MS);
+    expect((await r.w.tick()).answered).toEqual([]);
+    // the new round lands on the page
+    r.live[PAGE] = "Stay Spanish: a 300k Northtown home, 1.05m in twelve payers, EUR 39,515 a year after tax.";
+    r.at(2 * URGENT_WAIT_CHECK_MS);
+    expect((await r.w.tick()).answered).toEqual([r.note.key]);
+    const card = r.cards[1];
+    expect(card).toContain("What changed: before, 'Utility A pays you most, EUR 17,947 a year after tax'; now, 'Stay Spanish: a 300k Northtown home");
+    expect(card).toContain(`The result: ${PAGE}`);
+    expect(card).toContain("The answer: Stay Spanish");
+  });
+
+  it("an answer card a team closed itself comes back as an open card, with what changed and the answer's own link, and no WhatsApp", async () => {
+    const r = rig({ note: { status: "answered", answered: "Take RE13 at 14:25 from platform 5." } });
+    await r.w.tick();
+    expect(r.cards).toHaveLength(1);
+    const code = "TR-A1";
+    // the team closes it minutes later, as a repeat
+    r.lines[code] = `- [answered ${code} 2026-11-30 @Delivery-Manager] Urgent. The answer to your urgent ask: R-1 — label: urgent — answer: dropped, not his ask: it repeats TR-A0; the plan reaches you on your card with ${PAGE} — why: one question reaches you once — rollback: none needed`;
+    r.live["https://pages.example.com/take/#answer"] = "Stay Spanish: a 300k Northtown home.";
+    r.at(60_000);
+    const out = await r.w.tick();
+    expect(out.kept).toEqual([r.note.key]);
+    expect(r.cards[1]).toMatch(/^Urgent\. The answer to your urgent ask, which the team closed before you saw it: R-1: which train do I take to Northtown\. What changed: new answer, 'Stay Spanish: a 300k Northtown home'\./);
+    expect(r.cards[1]).toContain(`The result: ${PAGE}`);
+    expect(r.cards[1]).toContain("The team's words on TR-A1: dropped, not his ask");
+    expect(r.cards[1]).toContain("— label: urgent —");
+    expect(r.sent.map((s) => s.key.split(":").pop())).toEqual(["answer"]); // the first answer's only; none for the kept card
+    // once
+    r.at(120_000);
+    expect((await r.w.tick()).kept).toEqual([]);
+    expect(r.cards).toHaveLength(2);
+  });
+
+  it("a closed card whose page still shows what he had: the old link is left off, the team's words are kept", async () => {
+    const r = rig({ live: { [PAGE]: "Utility A pays you most." } });
+    await r.w.tick();
+    r.note.status = "answered";
+    r.note.answered = `The answer: Utility A pays you most. Page: ${PAGE}`;
+    await r.w.tick(); // the answer card TR-A2, showing the page as it reads now
+    r.lines["TR-A2"] = `- [answered TR-A2 2026-11-30 @Delivery-Manager] Urgent. The answer to your urgent ask: R-1 — answer: dropped, a repeat; see ${PAGE} — why: one question reaches you once`;
+    r.at(60_000);
+    expect((await r.w.tick()).kept).toEqual([r.note.key]);
+    expect(r.cards[2]).toContain("What changed: the team closed it, and its page still shows what you had");
+    expect(r.cards[2]).not.toContain("The result:");
+  });
+
+  it("the desk's own answer a team flipped to answered with the answer appended comes back with that answer", async () => {
+    const r = rig({ owner: { state: "failed", why: "its Delivery Manager is switched off" } });
+    await r.w.tick(); // received and the desk's own answer at once
+    expect(r.cards).toHaveLength(2);
+    r.lines["TR-A2"] =
+      "- [answered TR-A2 2026-11-30 @Delivery-Manager · answered by the home Delivery Manager on WhatsApp, its own manager being switched off] Urgent. the Trips team could not answer your urgent ask in time — label: urgent — answer: Take RE13 at 14:25 from platform 5, then the Intercity. https://maps.example.com/route — why: answered on WhatsApp";
+    r.at(60_000);
+    const out = await r.w.tick();
+    expect(out.kept).toEqual([r.note.key]);
+    expect(r.cards[2]).toContain("which the team closed before you saw it");
+    expect(r.cards[2]).toContain("Take RE13 at 14:25 from platform 5");
+    expect(r.cards[2]).toContain("The result: https://maps.example.com/route");
+    expect(r.sent.map((s) => s.key.split(":").pop())).toEqual(["received", "desk-answer"]);
+  });
+
+  it("his own press closes it for good; the watch's own retire of a received card is not a team closing it", async () => {
+    const mine = rig({ note: { status: "answered", answered: "Take RE13 at 14:25." } });
+    await mine.w.tick();
+    mine.lines["TR-A1"] = "- [answered TR-A1 2026-11-30 @Sam · done 2026-11-30] Urgent. The answer to your urgent ask: R-1 — answer: Got it";
+    mine.at(60_000);
+    expect((await mine.w.tick()).kept).toEqual([]);
+    expect(mine.row().kept_card).toBe("his: TR-A1");
+    const own = rig({ owner: { state: "failed", why: "off" } });
+    await own.w.tick();
+    own.lines["TR-A2"] = "- [answered TR-A2 2026-11-30 @Delivery-Manager] Urgent. the Trips team could not answer — answer: answered in TR-A3 — why: answered in TR-A3";
+    own.at(60_000);
+    expect((await own.w.tick()).kept).toEqual([]);
+  });
+
+  it("an answer card or a team-closed one is never held as a repeat of the notice he had", () => {
+    expect(URGENT_ANSWER_RE.test("Urgent. The answer to your urgent ask: R-1. Your words: ...")).toBe(true);
+    expect(URGENT_ANSWER_RE.test("Urgent. TEST. The answer to your urgent ask, which the team closed before you saw it: R-1.")).toBe(true);
+    expect(URGENT_ANSWER_RE.test("Urgent. Your urgent ask reached the Trips team at 12:00 UTC")).toBe(false);
+  });
+
+  it("reads the closing words of an answered line", () => {
+    expect(closingWords("- [answered X-A1 2026-12-04 @Delivery-Manager] Q — answer: dropped, a repeat — why: once — rollback: none")).toBe("dropped, a repeat");
+    expect(closingWords("- [answered X-A1 2026-12-04 @Delivery-Manager · answered on WhatsApp] Q — answer: buy it today")).toBe("buy it today · answered on WhatsApp");
+  });
+});
+
+describe("his own words on any card are work: its owner wakes and reopens or files a ready row", () => {
+  it("an answer with his words is work; a bare button or got it is not", () => {
+    const opts = ["Got it: nothing more to do", "Not enough: say what you still need"];
+    expect(answerIsWork("answer", "Got it: nothing more to do", opts)).toBe(false);
+    expect(answerIsWork("answer", "Got it", opts)).toBe(false);
+    expect(answerIsWork("answer", "Not enough", opts)).toBe(false);
+    expect(answerIsWork("answer", "ok", [])).toBe(false);
+    expect(answerIsWork("answer", "I was expecting a URL I can click with the answer in it.", opts)).toBe(true);
+    expect(answerIsWork("approve", "yes do it", [])).toBe(false);
+  });
+  it("the wake tells its owner to set the row back to ready or file one, never close or fold it", () => {
+    const m = answerWakeMessage({ item: { code: "E907-A3", row: "E907-S3", path: "EPIC.md" }, answer: "I was expecting a URL", repo: "example", work: true });
+    expect(m).toContain("set the ask's row E907-S3 back to ready with his words in it");
+    expect(m).toContain("never close it done or fold it into a row already in review");
+    expect(answerWakeMessage({ item: { code: "E907-A3", path: "EPIC.md" }, answer: "x", work: true })).toContain("file a ready row in this spine quoting his words");
+    expect(answerWakeMessage({ item: { code: "E907-A3", row: "E907-S3" }, answer: "Got it" })).toContain("Then act on the answer per the ask's row E907-S3.");
   });
 });

@@ -139,6 +139,8 @@ export function answerWakeMessage(o: {
   feedback?: boolean;
   /** what the same answer also closed and may also settle (settles.ts), for this wake to judge the maybes. */
   settled?: { closed: string[]; maybe: string[]; label: string };
+  /** his answer carries his own words (not only a button that closes it): it is work to act on. */
+  work?: boolean;
 }): string {
   const { item } = o;
   if (o.feedback) return feedbackWakeMessage({ ...o, item });
@@ -160,8 +162,28 @@ export function answerWakeMessage(o: {
   }
   const act = item.decidedBy
     ? "Then undo it per the rollback on its `[answered …]` line and the reversal message in your thread."
-    : `Then act on the answer${item.row ? ` per the ask's row ${item.row}` : ""}.`;
+    : o.work
+      ? `${WORK_ACT(item.row)}`
+      : `Then act on the answer${item.row ? ` per the ask's row ${item.row}` : ""}.`;
   return `${o.steer ? "New answer while you are running — " : ""}${head} ${pull} ${act}${settledNote(o.settled)}`;
+}
+
+/**
+ * The owner: "a card came to me, I gave an answer, but the answer was not like, it's done. An answer is
+ * an answer. Something needs to wake up and process it." His words on a card are work: the row is set back to ready (or a
+ * ready row is filed), never closed done or folded into a row already in review.
+ */
+export const WORK_ACT = (row?: string) =>
+  `His answer is work, not a close: ${row ? `set the ask's row ${row} back to ready with his words in it` : "file a ready row in this spine quoting his words"} and act on it in this wake; ` +
+  "never close it done or fold it into a row already in review. When the result is ready, it reaches him as a new open card that says what changed and links the result's own page, never an old one.";
+
+/** his answer carries his own words: not empty and not only one of the card's buttons (or a plain got it, yes, done). */
+export function answerIsWork(kind: string, text: string, options: string[] = []): boolean {
+  const t = text.replace(/\s+/g, " ").trim();
+  if (kind !== "answer" || !t) return false;
+  const bare = (x: string) => x.toLowerCase().replace(/[^a-z0-9 ]+/g, " ").replace(/\s+/g, " ").trim();
+  if (options.some((o) => bare(o) === bare(t) || bare(o.split(":")[0]) === bare(t))) return false;
+  return !/^(?:got it|ok(?:ay)?|yes|no|done|thanks?|thank you|seen|fine)\b[\s.!:]*(?:nothing more to do)?[.!]*$/i.test(t);
 }
 
 /** one answer closes many: what the console closed with the same answer, and the maybes this wake judges. */

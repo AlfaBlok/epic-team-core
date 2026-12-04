@@ -450,7 +450,8 @@ export function heldAsksSection(held: HeldAsk[]): string | undefined {
     `## Asks held back from ${ownerName()} (ask gate, root L-56)`,
     `These open ask lines in your tree never reach ${ownerName()}: each fails the ask gate for the reason named. For each one, this wake: decide it yourself ` +
       "(do it, or record it as a Decisions row and turn the line into `[answered <CODE> <date> @<persona>] … — answer: …`) or drop it " +
-      "(`[answered <CODE> <date> @<persona>] … — answer: dropped, not his ask`). Never rewrite it to slip past the gate.",
+      "(`[answered <CODE> <date> @<persona>] … — answer: dropped, not his ask`). Never rewrite it to slip past the gate. " +
+      "An urgent card's answer (`label: urgent`) is never dropped or closed as a repeat: it is his answer, and the console brings a team-closed one back to him as an open card.",
     ...held.slice(0, 20).map((h) => `- ${h.code ?? "(no code)"} ${h.repo}/${h.path}${h.line !== undefined ? `:${h.line + 1}` : ""}: ${h.question.slice(0, 160)} — held: ${h.reason}`),
     ...(held.length > 20 ? [`- … ${held.length - 20} more`] : []),
   ].join("\n");
