@@ -220,6 +220,8 @@ export interface DeskDeps {
   startGate?: StartGate;
   /** his live objectives (the objectives screen's nodes): the objectives block's lines, their lights and next steps. */
   objectives?: () => Promise<ObjectivesInput | undefined>;
+  /** today's goal as the wake shows it ("" = none): the desk reads his message against it too. */
+  dayGoal?: () => string;
 }
 
 /** Remit used when docs/personas/team-desk.md is not in the checkout yet. */
@@ -567,7 +569,7 @@ export function createDesk(d: DeskDeps) {
     /** his message, with his objectives block before it: the desk reads every message against his pursuits first. */
     send: async (text: string, page?: string, clientRequestId?: string) =>
       // built after the reply (session.ts send): the objectives build took up to 34 s on a busy host and held his message
-      chat.send(text, page, clientRequestId, async () => objectivesContext(readHisWords(d.reposRoot, repo), await d.objectives?.().catch(() => undefined), now(), text) || undefined),
+      chat.send(text, page, clientRequestId, async () => objectivesContext(readHisWords(d.reposRoot, repo), await d.objectives?.().catch(() => undefined), now(), text, (() => { try { return d.dayGoal?.() ?? ""; } catch { return ""; } })()) || undefined),
     placements,
     links,
 

@@ -16,6 +16,7 @@ import { knownDoor, knownWorld, worldId } from "@/lib/useSocial";
 import { Loading } from "@/components/common";
 import { useOnboardingLeads } from "@/lib/onboardingLeads";
 import { DeskCall } from "@/voice/DeskCall";
+import { DayGoalCard } from "@/components/dayGoal";
 import { useWorkspaceClinic } from "@/components/clinicReceptionist";
 import { DeskHome } from "@/components/deskHome";
 
@@ -71,6 +72,8 @@ export function HomePage() {
       {/* call first (his note e-c1791e): Home, in either app, opens on one tap to the Team desk manager (the inbox's own
           Call). A customer workspace's EpicTeam Home keeps its own desk chat and its Call, so none is added there. */}
       {(campaigns || !w) && <DeskCall home />}
+      {/* today's goal, his daily standup (note e-b6bad4): his own Home only, right under the Call */}
+      {!campaigns && !w && !leads && <DayGoalCard />}
       <HomeBuyLine />
       {!leads && <HomeRepoLine />}
       {/* the same page in both skins (L-62): the console skin's All objectives with its objectives, the social skin's with his

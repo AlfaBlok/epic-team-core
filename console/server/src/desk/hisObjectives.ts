@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { ownerName } from "../identity.js";
+import { homeRepo, ownerName } from "../identity.js";
 import { objectiveLines, type ObjectivesInput } from "../objectives.js";
 import { priorityAskRule } from "../inbox/priorityAsk.js";
 
@@ -199,7 +199,7 @@ function nextOf(krs: { label?: string; state?: string; value?: string }[] | unde
  * The block put before the owner's words: every live objective (his order) and other world, the ones `message` names
  * first with his words, the rest one short line each; and the rule that goes with it. Empty when nothing is known.
  */
-export function objectivesContext(f: HisWordsFile | undefined, input: ObjectivesInput | undefined, now = Date.now(), message = ""): string {
+export function objectivesContext(f: HisWordsFile | undefined, input: ObjectivesInput | undefined, now = Date.now(), message = "", today = ""): string {
   const entries = new Map((f?.objectives ?? []).map((e) => [e.id, e]));
   const lines = objectiveLines(input, f);
   const nodes = new Map((input?.nodes ?? []).map((n) => [n.id, n]));
@@ -213,6 +213,8 @@ export function objectivesContext(f: HisWordsFile | undefined, input: Objectives
     "Read his message against his objectives first, keep to them not the details; unsure which pursuit or what it changes: ask him one open question.",
     NEWEST_WORD_RULE,
     priorityAskRule(ownerName()),
+    // his goal for today, above the objectives; he sets, ticks or closes it by telling the desk
+    ...(today.trim() ? [...today.trim().replace(/^## /, "").split("\n").filter((l) => !l.startsWith("This is what the whole team")), `He sets today's goal, ticks an item done or closes it by telling you: write it with \`python3 scripts/day_goal.py set "<item>" ... [--day <n>] --words "<his words>"\`, \`tick <n>\` or \`close\` in ${homeRepo()}, then say it back in one line.`] : []),
   ];
   // 2 = the message fully names it, 1 = it names its subject only, 0 = not named
   type Row = { touched: number; order: number; full: string; short: string };

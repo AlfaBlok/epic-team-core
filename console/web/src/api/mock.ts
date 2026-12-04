@@ -1,4 +1,4 @@
-import type { ApiClient } from "./client";
+import type { ApiClient, DayGoalBody } from "./client";
 import type { ReviewItem } from "./review-types";
 import { seed, type MockDb } from "./seed";
 import type { AddTeamServiceInput, CountsView, TeamServiceSecret, TeamService, TeamSkill, TicketSession, ChatRead, ChatAttachment, DeskChat, DeskMessage, RepoFreshness, ApprovalGrant, ApprovalsView, GrantInput, Assignment, AuthSite, HostsView, HostWake, AuthSync, Milestone, MilestoneStatus, MilestoneStatusView, MilestoneTree, PendingItem, StatusBatch, Run, Ticket, TreeColor, TreeNode, SocialWriteAction, SocialAssetUpload, TesterPayment, TesterWorldResult, FeedbackLink, FeedbackView } from "./types";
@@ -59,6 +59,11 @@ const clone = <T>(v: T): T => structuredClone(v);
 
 /** In-memory ApiClient seeded with example data. Mutations persist for the session. */
 export function createMockClient(opts: MockOptions = {}): ApiClient {
+  let mockDay: DayGoalBody = {
+    today: "2026-12-04",
+    current: { date: "2026-12-04", day: 22, items: [{ text: "Set up Acme Clinic" }, { text: "My onboarding", done: true }, { text: "The UX crank" }, { text: "The landing crank" }], setAt: "2026-12-04T11:06:51Z", setBy: "Sam", source: "voice note e-b6bad4" },
+    history: [],
+  };
   const now = opts.now ?? (() => new Date());
   const db = opts.db ?? seed(now());
   const simulateRunMs = opts.simulateRunMs ?? 4000;
@@ -912,6 +917,27 @@ const mockMail = () => ({
     },
     async pinPage() {
       return ok({ ok: true as const });
+    },
+    // today's goal, a sample day (in memory).
+    async getDayGoal() {
+      return ok(mockDay);
+    },
+    async setDayGoal(b: { items: string[]; day?: number; words?: string }) {
+      mockDay = { ...mockDay, current: { date: mockDay.today, day: b.day, items: b.items.map((text) => ({ text })), setAt: new Date().toISOString(), setBy: "Sam", words: b.words } };
+      return ok(mockDay);
+    },
+    async tickDayGoal(index: number, done: boolean) {
+      const c = mockDay.current;
+      if (c) mockDay = { ...mockDay, current: { ...c, items: c.items.map((it, i) => (i === index ? { text: it.text, ...(done ? { done } : {}) } : it)) } };
+      return ok(mockDay);
+    },
+    async closeDayGoal() {
+      mockDay = { ...mockDay, current: null };
+      return ok(mockDay);
+    },
+    async dayGoalAtDayEnd(value: "carry" | "close") {
+      if (mockDay.current) mockDay = { ...mockDay, current: { ...mockDay.current, atDayEnd: value } };
+      return ok(mockDay);
     },
     // the asks log: a sample count, two weeks.
     async askLogSummary() {

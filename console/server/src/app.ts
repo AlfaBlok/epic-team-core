@@ -125,6 +125,7 @@ import { setOutcomeDefsDir } from "./outcomeDefs.js";
 import { createAskLog, mountAskLog, type WaitingLike } from "./asks/askLog.js";
 import { createPagesReader, mountPinnedAddresses, pinnedStatus } from "./pagesIndex.js";
 import { mountPagePins } from "./pagePins.js";
+import { createDayGoal } from "./dayGoal.js";
 import { mountAudioStore } from "./voice/audioStore.js";
 import { createVoiceNotesReader } from "./voiceNotesIndex.js";
 import { createXStatsReader } from "./xStats.js";
@@ -1196,6 +1197,9 @@ export function createApp(
   const totemHome = () => resolveRepo(read.reposRoot, homeRepo())?.path;
   // every wake prompt and voice build reads its agent's Learnings chapter from this same checkout
   useLearningsHome(totemHome);
+  // today's goal, the daily standup (docs/day-goal.json of the workspace data): every wake opens on it.
+  let dayGoalWriter: SpineWriter | undefined;
+  const dayGoal = createDayGoal({ home: totemHome, writer: () => dayGoalWriter, who: () => ownerName(), log: (m) => console.warn(m) });
   const totemMaps = () => readMaps(totemHome());
   /** the objective whose epics list this milestone's spine (docs/pursuits.json), for picking its product. */
   // a campaign whose spine no objective's epics or plan hold serves the objective that watches it or names its repo as its campaign.
@@ -1420,6 +1424,7 @@ export function createApp(
       return ours && personaRows(pursuits.homeDir()).size ? standingRowSection(p.name, standingRow(pursuits.homeDir(), p.name), m.path) : undefined;
     },
     wakeFirst: (m) => wakeFirst(m), // the product's map: read its totems first, write back last (root L-77)
+    dayGoal: (m) => (worldOf(m.id) === DEFAULT_TENANT ? dayGoal.block() : ""), // his goal for today, first of all
     ownerObjectives: async (m) => (ownerObjectivesNow && worldOf(m.id) === DEFAULT_TENANT ? ownerObjectivesNow() : undefined), // his objectives open every wake and brief
     // a persona that names an objective works its epics only
     objectiveOf: async (id) => {
@@ -1613,6 +1618,7 @@ export function createApp(
     // The milestone page that shows a spine (its own, or the one whose tree holds it): where the owner marks a draft epic ready.
     milestoneFor: spineMilestone,
     objectives: async () => ownerObjectivesInput?.(),
+    dayGoal: () => dayGoal.block(), // he sets it by telling the desk
   });
   // one repo-desk thread per milestone (same engine, key milestone:<id>), in the milestone repo's T3 project.
   const milestoneChats = createMilestoneChats({
@@ -1890,6 +1896,7 @@ export function createApp(
   pressPushes = sharedWriter.pushes;
   // press writes landing close together share one commit and push (inbox/groupWrite.ts)
   const spine: SpineWriter = groupEdits(clones ?? sharedWriter, { log: (m) => console.log(m) });
+  dayGoalWriter = spine;
   // many humans: the People roster from the root spine, an inbox per human, the owner's board,
   // two-step approval, Not sure and the time limit (people/).
   mountPeople(api, app, {
@@ -2518,6 +2525,7 @@ export function createApp(
     return c.json(s, s.error ? 502 : 202);
   });
   // pin, rename or unpin a page with a plain name, one commit to docs/pages/registry.json (pagePins.ts).
+  dayGoal.mount(api); // set, tick, close or carry today's goal from Home
   mountPagePins(api, { writer: spine, repo: () => resolveRepo(read.reposRoot, homeRepo())?.path, who: () => ownerName() });
   // a pinned page's short address (the console/scorecard) opens the page; anything else falls through to the app.
   mountPinnedAddresses(app, (slug) => pagesList.pinned({ slug }), secureDeep);

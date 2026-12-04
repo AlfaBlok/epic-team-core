@@ -199,6 +199,8 @@ export interface CycleOptions {
   commitRow?: (p: Persona, m: Milestone) => string | undefined;
   /** a few lines for the wake message itself: where the objective stands and the owner's newest word on it. */
   wakeFirst?: (m: Milestone) => string;
+  /** the owner's goal for today (dayGoal.ts), the first lines of every wake message and prompt; "" = none. */
+  dayGoal?: (m: Milestone) => string;
   /** the repo's open desk-to-desk notes from other worlds (desk/inbox.ts; undefined = none, or not the repo's home milestone). */
   deskInbox?: (m: Milestone) => Promise<string | undefined>;
   /**
@@ -2007,9 +2009,18 @@ export function createCycle(db: DB, store: Store, o: CycleOptions) {
    * token for the agent gateway; the job's agent claims this run through the gateway (/wake) and reports on it there.
    * When the job ends with the run still open, the run fails with the job's reason (never left running).
    */
+  function dayFor(m: Milestone): string {
+    try {
+      return o.dayGoal?.(m) ?? "";
+    } catch {
+      return "";
+    }
+  }
+
   function firstFor(m: Milestone): string | undefined {
     try {
-      return o.wakeFirst?.(m);
+      // today's goal first, then the Read first lines
+      return [dayFor(m), o.wakeFirst?.(m)].filter((x) => !!x?.trim()).join("\n\n") || undefined;
     } catch {
       return undefined;
     }
@@ -2451,7 +2462,9 @@ export function createCycle(db: DB, store: Store, o: CycleOptions) {
     const mine = a.objective && o.objectiveOf ? await o.objectiveOf(a.objective).catch(() => undefined) : undefined;
     // another switched-on Delivery Manager on the same objective from another milestone: then the one on the objective's first epic is its manager
     const otherManagerOn = (x: typeof a) => store.listAssignments().some((y) => y.id !== x.id && y.enabled && y.objective === x.objective && y.milestoneId !== x.milestoneId && isDeliveryManager(store.getPersona(y.personaId)?.name));
+    const today = dayFor(m);
     let prompt =
+      (today ? today + "\n\n" : "") +
       buildWakePrompt({ ...p, learnings: readLearnings(personaAgent(p.name, milestoneWorld(db, m.id), DEFAULT_TENANT)) }, m, a, run.instructions, run.instructionsBy, maxWorkers, children, skills.use, brief, deckUrl, !!jobBase, (() => { try { return o.urgentAnswer?.(p, run!.id); } catch { return undefined; } })()) +
       (part ? "\n\n" + part : "") +
       (a.objective ? "\n\n" + objectiveSection(a.objective, mine, isDeliveryManager(p.name), m.repo && otherManagerOn(a) ? `${m.repo}: ${m.path}` : undefined) : "") +

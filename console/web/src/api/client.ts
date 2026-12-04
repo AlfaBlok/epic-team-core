@@ -308,6 +308,12 @@ export interface ApiClient {
   refreshPinnedPage(port: number): Promise<PinnedStatus>;
   /** pin, rename or unpin a page by a plain name (one commit to docs/pages/registry.json). */
   pinPage(b: { port?: number; url?: string; pinned: boolean; name?: string }): Promise<{ ok: true; sha?: string }>;
+  /** today's goal, his daily standup (docs/day-goal.json), and the last two weeks of it. */
+  getDayGoal(): Promise<DayGoalBody>;
+  setDayGoal(b: { items: string[]; day?: number; words?: string }): Promise<DayGoalBody>;
+  tickDayGoal(index: number, done: boolean): Promise<DayGoalBody>;
+  closeDayGoal(): Promise<DayGoalBody>;
+  dayGoalAtDayEnd(value: "carry" | "close"): Promise<DayGoalBody>;
   /** the asks log: asks to the owner this week and by week (docs/asks/log.jsonl). */
   askLogSummary(): Promise<AskLogSummary>;
   /** his one tap on a closed ask: was it clear or confusing. */
@@ -767,3 +773,9 @@ export interface CompactNowRun {
   finishedAt?: string;
   result?: string;
 }
+
+/** one item of today's goal. */
+export type DayGoalItem = { text: string; done?: boolean; doneAt?: string };
+export type DayGoal = { date: string; day?: number; items: DayGoalItem[]; setAt: string; setBy: string; source?: string; words?: string; atDayEnd?: "carry" | "close"; carriedFrom?: string };
+export type DayGoalEnded = DayGoal & { endedAt: string; end: "closed" | "carried" | "replaced"; endedBy: string };
+export type DayGoalBody = { today: string; current: DayGoal | null; history: DayGoalEnded[]; ok?: boolean };
