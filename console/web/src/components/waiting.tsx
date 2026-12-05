@@ -2355,6 +2355,11 @@ function StatusItemBody({ item, milestone }: { item: PendingItem; milestone?: st
       <div className={CARD_TITLE} data-testid="status-item-question">
         {asked.question}
       </div>
+      {asked.answer && (
+        <p className="mt-1 text-sm leading-relaxed text-foreground/85" data-testid="status-item-answer">
+          Answer: {asked.answer}
+        </p>
+      )}
       {asked.why && (
         <p className="mt-1 text-sm leading-relaxed text-muted-foreground" data-testid="status-item-why">
           Why: {asked.why}

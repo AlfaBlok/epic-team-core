@@ -163,7 +163,7 @@ import { createFollowUp, repoFileWriter } from "./clinicFollowUp.js";
 import { createLeads } from "./clinicLeads.js";
 import { anthropicStructurer, createFeedback, mountFeedback, openAiStructurer, STRUCTURE_MODEL, type Structurer } from "./voiceFeedback.js";
 import { anthropicJudge, openAiJudge, type Judge } from "./inbox/settles.js";
-import { anthropicPairJudge, borderlinePairs, callOf, EPIC_JUDGE_SYSTEM, EPIC_SURE, epicMerged, judgePairs, MEANING_BORDER, MEANING_SURE, mergedPairs, startSameMeaningJudge, type PairJudge } from "./inbox/sameMeaning.js";
+import { anthropicPairJudge, borderlinePairs, callOf, EPIC_JUDGE_SYSTEM, EPIC_SURE, epicCall, epicMerged, judgePairs, MEANING_BORDER, MEANING_SURE, mergedPairs, startSameMeaningJudge, type PairJudge } from "./inbox/sameMeaning.js";
 import { anthropicSpokenJudge, mountSpokenAnswers } from "./inbox/spokenAnswers.js";
 import type { WaitingItem } from "./inbox/waiting.js";
 import { anthropicStoreFile, ANTHROPIC_TEXT_MODEL, textModelProvider } from "./textModel.js";
@@ -6177,6 +6177,8 @@ export function createApp(
         return undefined;
       }
     },
+    // the same subject in other words, judged by the console's meaning judge (one epic's overlap question)
+    sameSubject: (a, b, refs) => epicCall(a, b, refs),
     ownerName: ownerName(),
     whatsapp: async (key, text, test) => (whatsapp.urgentAsk ? whatsapp.urgentAsk(key, text, test) : { ok: false, error: "not_configured" }),
     rescue: async (n, text) => {

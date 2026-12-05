@@ -1,6 +1,6 @@
 import type { PendingItem, PendingKind } from "@/api";
 import { aboutFrom } from "@/lib/about";
-import { askLead, plainMarkdown, type LeadKind } from "@/lib/askLead";
+import { askLead, plainMarkdown, urgentAnswerOf, urgentHeading, type LeadKind } from "@/lib/askLead";
 
 /**
  * the Pending selector is the one inbox. Every count of "waiting on you" (Team badge, the selector, a
@@ -56,8 +56,12 @@ export function pendingAction(i: PendingItem): PendingAction {
  * card is not in the list, a held ask, a stalled team) leads with ONE plain question ending in "?", built from the ask's
  * own words, never the row's internal line (`E907-S32 Acme testers can … Core: changes app: His voice note …`).
  */
-export function statusQuestion(item: Pick<PendingItem, "kind" | "title" | "ask" | "question">): { question: string; why?: string } {
+export function statusQuestion(item: Pick<PendingItem, "kind" | "title" | "ask" | "question">): { question: string; why?: string; answer?: string } {
   if ((item.kind === "ask" || item.kind === "needs_jordi") && item.question?.trim()) {
+    // (the owner 5 Dec: "duplicate cards ... with no text at all"): an urgent-ask card leads with its subject in his
+    // words and its answer, never "What do you decide on Urgent?"
+    const u = urgentAnswerOf(plainMarkdown(item.question));
+    if (u) return { question: urgentHeading(u), ...(u.answer ? { answer: u.answer } : {}) };
     const lead = askLead({ ask: item.ask ?? "unknown", question: item.question });
     return { question: asQuestion(lead.kind, plainMarkdown(lead.what)), ...(lead.why ? { why: plainMarkdown(lead.why) } : {}) };
   }

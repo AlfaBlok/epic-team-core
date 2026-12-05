@@ -80,7 +80,11 @@ export function askLead(item: {
 }): Lead {
   const full = (item.question || item.title || "").replace(/\s+/g, " ").trim();
   // E948-S129: the page link an ask opens with is the card's own link (askLeadUrl), never the start of its line
-  const text = full.replace(LEAD_MD, "").replace(LEAD_URL, "").trim() || full;
+  // a leading "Urgent." is the card's label (E948-S168), never its one thing ("What do you decide on Urgent?")
+  const text = full.replace(LEAD_MD, "").replace(LEAD_URL, "").replace(URGENT_LEAD, "").trim() || full;
+  // an urgent-ask card leads with its subject, his ask in his words (its answer follows in the body)
+  const urgent = urgentAnswerOf(text);
+  if (urgent) return { kind: "check", verb: LEAD_VERB.check, what: urgentHeading(urgent), own: false };
   const own = OWN.exec(text);
   if (own) {
     const raw = own[1].toLowerCase();
@@ -141,6 +145,9 @@ function askText(item: { question?: string; title?: string }): string {
   let text = (item.question || item.title || "").replace(/\s+/g, " ").trim();
   // E948-S168: a leading "Urgent." is the card's label (its Urgent section says it), never its heading
   for (let i = 0; i < 2; i++) text = text.replace(LEAD_MD, "").replace(LEAD_URL, "").replace(URGENT_LEAD, "").replace(OWN, "");
+  // an urgent-ask card reads from its subject on ("The answer to your urgent ask: " is only its kind)
+  const u = urgentAnswerOf(text);
+  if (u) return `${urgentHeading(u)}. ${u.rest}`.trim();
   return strip(splitWhy(text).head);
 }
 
@@ -149,6 +156,41 @@ function askText(item: { question?: string; title?: string }): string {
  * properly?"): `Urgent.`, `URGENT:` or `**Urgent** -` at the start is a label, not words of the card.
  */
 export const URGENT_LEAD = /^\s*(?:\*\*|__)?\s*urgent\s*(?:\*\*|__)?\s*(?:[.:!]+|\s[—–-])\s*(?:\*\*|__)?\s*/i;
+
+/**
+ * (the owner 5 Dec, his phone screenshot: "duplicate cards waiting on decision from me with no text at
+ * all. Many like these"): the urgent-ask watch's cards (server desk/urgentAsk.ts) open "Urgent. The answer to your
+ * urgent ask, which the team closed before you saw it: <subject>. What changed: …", and the card read "What do you
+ * decide on Urgent?". Its words before the colon only say what kind of card it is: the card leads with the subject
+ * (his ask in his words), and the answer when the card carries one in a line (`What changed: new answer, '…'`).
+ */
+const URGENT_PREAMBLE =
+  /^(TEST\.\s+)?(?:the answer to your urgent ask(?:,\s*which the team closed before you saw it)?|.{1,120}? could not answer your urgent ask in time,\s*so the desk answers itself|your urgent ask reached .{1,120}? at \d{2}:\d{2} UTC)\s*:\s*/i;
+/** where the subject ends: the next part of the card (what changed, his words, the result, the team's words). */
+const URGENT_PART = /\.\s+(?=(?:What changed|Your words|Your ask|Why|The result|The team's words|What the desk has|Its manager)\b)|\s+[—–]\s+/;
+export interface UrgentAnswer {
+  /** his ask in his words, the card's heading. */
+  subject: string;
+  /** the answer in one line, when the card carries one. */
+  answer?: string;
+  /** the rest of the card's words after the subject. */
+  rest: string;
+  test: boolean;
+}
+export function urgentAnswerOf(text: string | undefined): UrgentAnswer | undefined {
+  const t = (text ?? "").replace(/\s+/g, " ").replace(URGENT_LEAD, "").trim();
+  const m = URGENT_PREAMBLE.exec(t);
+  if (!m) return undefined;
+  const after = t.slice(m[0].length);
+  const cut = URGENT_PART.exec(after);
+  const subject = (cut ? after.slice(0, cut.index) : after).replace(/[\s.]+$/, "").trim();
+  if (!subject) return undefined;
+  const rest = cut ? after.slice(cut.index + cut[0].length).trim() : "";
+  const changed = /What changed:\s*(?:new answer|.*?;\s*now),\s*'([^']{3,})'/i.exec(rest)?.[1]?.trim();
+  return { subject: cap(subject), ...(changed ? { answer: cap(changed.replace(/[\s.]+$/, "")) } : {}), rest, test: !!m[1] };
+}
+/** the urgent card's heading: the subject, marked when it is a TEST. */
+export const urgentHeading = (u: UrgentAnswer) => `${u.test ? "TEST: " : ""}${u.subject}`;
 
 /** the page link an ask opens with, for the card's one green link. */
 export function askLeadUrl(item: { question?: string; title?: string }): string | undefined {

@@ -87,6 +87,11 @@ export interface UrgentAskDeps {
   resultOf?(url: string): Promise<{ answer?: string; own?: boolean } | undefined>;
   /** the ask line of `code` in the note's home spine as it reads now (open or closed), or undefined when it is gone. */
   lineOf?(n: UrgentNoteSeen, code: string): Promise<string | undefined>;
+  /**
+   * Are two urgent asks' subjects (topicOf each note's about) the same subject in other words? The console's
+   * meaning judge (inbox/sameMeaning.ts epicCall); undefined while a pair waits to be judged.
+   */
+  sameSubject?(a: string, b: string, refs: { a: string; b: string }): "same" | "border" | "different" | undefined;
   /** the owner's name on his own `[answered … @<name>]` lines (default: the console's owner name). */
   ownerName?: string;
   now?: () => Date;
@@ -120,6 +125,7 @@ interface Row {
   answer_base: string | null;
   kept_card: string | null;
   kept_at: string | null;
+  superseded: string | null;
 }
 
 export function ensureUrgentAskTable(db: DB): void {
@@ -139,7 +145,7 @@ export function ensureUrgentAskTable(db: DB): void {
   // the pages an answer card showed him (url → that page's answer), each result page's answer when first
   // looked at (so a page that still shows the old answer is never sent as the new one), and the card that brought back
   // an urgent card a team closed itself
-  for (const c of ["answer_links", "answer_base", "kept_card", "kept_at"]) if (!cols.has(c)) db.exec(`ALTER TABLE urgent_asks ADD COLUMN ${c} TEXT`);
+  for (const c of ["answer_links", "answer_base", "kept_card", "kept_at", "superseded"]) if (!cols.has(c)) db.exec(`ALTER TABLE urgent_asks ADD COLUMN ${c} TEXT`);
 }
 
 /** a field of an ask line never splits on the note's own dashes; one line, no code spans or command lines. */
@@ -350,6 +356,34 @@ export function keptQuestion(n: UrgentNoteSeen, code: string, words: string, lin
   );
 }
 
+/**
+ * (the owner 5 Dec: "duplicate cards waiting on decision from me with no text at all. Many like these"):
+ * his trip plan changed several times in one day, and every change of tonight's bed raised its own urgent answer card
+ * , each still open. One card per subject: a newer answer card on the same subject (the same desk
+ * note, the same ticket, or the same subject in other words) closes the older one as superseded by it, which leaves
+ * every count (`[superseded <code> <date> by <newer>]`, so a press on the old card lands on the new one).
+ */
+const TICKET_RE = /\b[A-Z][A-Z0-9]{0,6}-S\d+\b/g;
+/** the tickets a subject names (`TR-S170`). */
+export const ticketsIn = (s: string) => new Set(s.match(TICKET_RE) ?? []);
+/** the same desk note, or a ticket both subjects name: the same subject without asking the judge. */
+export function sameSubjectByRule(a: { file: string; about: string }, b: { file: string; about: string }): boolean {
+  if (a.file === b.file) return true;
+  const ta = ticketsIn(a.about);
+  for (const t of ticketsIn(b.about)) if (ta.has(t)) return true;
+  return false;
+}
+/** a note's open answer card (the kept card, else the answer, else the desk's own answer) and when it was raised. */
+function answerCardOf(row: Row): { code: string; at: string } | undefined {
+  const ok = (c: string | null) => !!c && !/^(failed|retired|his:|superseded)\b/.test(c);
+  if (ok(row.kept_card) && row.kept_at) return { code: row.kept_card!, at: row.kept_at };
+  if (ok(row.answer_card) && row.answer_at) return { code: row.answer_card!.replace(/^fyi\s+/, ""), at: row.answer_at };
+  if (!row.answer_at && ok(row.fallback_card) && row.fallback_at) return { code: row.fallback_card!, at: row.fallback_at };
+  return undefined;
+}
+/** the why on the older card: `replaced by <code>` turns its line into `[superseded … by <code>]` (inbox/raise.ts retireAsk). */
+export const supersededWhy = (code: string) => `replaced by ${code}: a newer answer to your urgent ask on the same subject`;
+
 /** a card of this watch still open (not failed to write, not taken out already). */
 const live = (code: string | null) => !!code && !/^(failed|retired)\b/.test(code);
 /** the receipt or the error, as the log keeps it. */
@@ -434,6 +468,7 @@ export function createUrgentAskWatch(d: UrgentAskDeps) {
     seeded: string[];
     retried: string[];
     kept: string[];
+    superseded: string[];
   }> {
     const out = {
       acked: [] as string[],
@@ -442,6 +477,7 @@ export function createUrgentAskWatch(d: UrgentAskDeps) {
       seeded: [] as string[],
       retried: [] as string[],
       kept: [] as string[],
+      superseded: [] as string[],
     };
     if (busy) return out;
     busy = true;
@@ -699,10 +735,51 @@ export function createUrgentAskWatch(d: UrgentAskDeps) {
           }
         }
       }
+      // 5. one card per subject : a newer answer card on the same subject supersedes the older open one
+      await supersede(out.superseded);
     } finally {
       busy = false;
     }
     return out;
+  }
+
+  /** a note as the spine calls need it (its home milestone), from its log row. */
+  const noteOf = (r: Row): UrgentNoteSeen => ({ key: r.key, milestoneId: r.milestone_id, team: "", file: r.file, about: r.about, body: "", status: "", at: r.arrived_at, ...(r.test ? { test: true } : {}) });
+  async function supersede(done: string[]): Promise<void> {
+    if (!d.lineOf) return;
+    const since = new Date(now().getTime() - URGENT_KEEP_MS).toISOString();
+    const rows = d.db.prepare("SELECT * FROM urgent_asks WHERE seeded = 0 AND superseded IS NULL AND arrived_at >= ?").all(since) as Row[];
+    // the open answer cards, newest first, per team (a TEST card only ever meets TEST cards)
+    const open: Array<{ row: Row; code: string; at: string; topic: string }> = [];
+    for (const row of rows) {
+      const c = answerCardOf(row);
+      if (!c) continue;
+      const line = await d.lineOf(noteOf(row), c.code).catch(() => undefined);
+      if (!line || !/^\s*[-*]\s+\[ask\b/i.test(line)) continue;
+      open.push({ row, ...c, topic: topicOf(row.about) });
+    }
+    open.sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
+    const gone = new Set<string>();
+    for (const newer of open) {
+      if (gone.has(newer.row.key)) continue;
+      for (const older of open) {
+        if (older === newer || gone.has(older.row.key) || older.at > newer.at || (older.at === newer.at && older.code >= newer.code)) continue;
+        if (older.row.milestone_id !== newer.row.milestone_id || older.row.test !== newer.row.test || older.code === newer.code) continue;
+        const same =
+          sameSubjectByRule({ file: older.row.file, about: older.topic }, { file: newer.row.file, about: newer.topic }) ||
+          d.sameSubject?.(older.topic, newer.topic, { a: older.code, b: newer.code }) === "same";
+        if (!same) continue;
+        const r = (await d.retire(noteOf(older.row), older.code, supersededWhy(newer.code)).catch((e) => ({ status: "failed", reason: (e as Error).message }))) as { status?: string; reason?: string } | undefined;
+        if (r && r.status && r.status !== "written") {
+          console.log(`urgent ask ${older.row.key}: ${older.code} not superseded by ${newer.code} (${r.reason ?? r.status})`);
+          continue;
+        }
+        set(older.row.key, { superseded: `${older.code} by ${newer.code} at ${now().toISOString()}` });
+        gone.add(older.row.key);
+        done.push(older.row.key);
+        console.log(`urgent ask ${older.row.key}: ${older.code} superseded by ${newer.code} (same subject: ${older.topic.slice(0, 60)} / ${newer.topic.slice(0, 60)})`);
+      }
+    }
   }
 
   /** the log, newest first (GET /api/desk/urgent-asks): each step's time, card and WhatsApp receipt. */
