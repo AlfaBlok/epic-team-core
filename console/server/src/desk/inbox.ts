@@ -61,7 +61,7 @@ export interface DeskNote {
   urgent?: boolean;
   /**
    * an urgent note that carries one of the owner's own asks (`his-ask: yes`, desk_note.py --his-ask, or an
-   * urgent original note that cites his words by id): he hears at once that it arrived, and the desk answers itself
+   * original note marked `urgent: yes` that cites his words by id; never a `daily:` note): he hears at once that it arrived, and the desk answers itself
    * when its owner cannot (desk/urgentAsk.ts).
    */
   hisAsk?: boolean;
@@ -89,9 +89,14 @@ const urgentOf = (f: Record<string, string>) =>
 const yes = (v: string | undefined) => !!v && /^(yes|true|1)$/i.test(v.trim());
 /** his own words cited by id in a note's body: a voice note (vn_…) or a memory entry (#^e-…). */
 export const HIS_WORDS_ID = /\bvn_[0-9a-f]{6,}\b|#\^e-[0-9a-f]{6}\b/i;
-/** `his-ask: yes`, or an urgent original note citing his words by id (how the desk hands his asks). */
+/**
+ * his urgent ask: `his-ask: yes` (desk_note.py --his-ask), or an original note marked `urgent: yes` in its frontmatter
+ * that cites his words by id. Never a note whose "Urgent" is only in its about line, and never a world's daily note
+ * (`daily: checks`): a daily checks note ("Urgent: 2 of your checks need you today") that quoted a held ask line with
+ * his voice-note id was sent to its manager as his urgent ask, then to him.
+ */
 const hisAskOf = (f: Record<string, string>, body: string) =>
-  urgentOf(f) && (f["his-ask"] ? yes(f["his-ask"]) : !f["in-reply-to"] && HIS_WORDS_ID.test(body));
+  urgentOf(f) && !f.daily && (f["his-ask"] ? yes(f["his-ask"]) : yes(f.urgent) && !f["in-reply-to"] && HIS_WORDS_ID.test(body));
 const kindOf = (f: Record<string, string>) => (f.kind ? f.kind.toLowerCase() : IMPROVEMENT_ABOUT.test(f.about) ? IMPROVEMENT_KIND : undefined);
 /** A hand-made request names its ask in brackets, "(…)": read as `a social world repo/`. */
 export function askFromAbout(about: string): string | undefined {

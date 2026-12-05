@@ -143,10 +143,18 @@ describe("his urgent ask reaches him at once, and the desk answers when its owne
 
 describe("which desk notes are his urgent asks", () => {
   const note = (fm: string, body = "the request") => parseNote("desk/inbox/x.md", `---\nfrom: example\nreply-to: Acme/example\nstatus: open\n${fm}\n---\n${body}`);
-  it("`his-ask: yes` on an urgent note, or an urgent note citing his words by id (how the desk handed his train ask)", () => {
+  it("`his-ask: yes` on an urgent note, or a note marked `urgent: yes` citing his words by id", () => {
     expect(note("about: train now\nurgent: yes\nhis-ask: yes")?.hisAsk).toBe(true);
-    expect(note("about: URGENT R-1: please WhatsApp Sam the train answer", "Sam asked (Log/day.md#^e-0a1b2c) …")?.hisAsk).toBe(true);
     expect(note("about: train now\nurgent: yes", "He asked in vn_0a1b2c3d")?.hisAsk).toBe(true);
+  });
+  it("a note whose Urgent is only in its about line is not, even citing his words", () => {
+    expect(note("about: URGENT R-1: please WhatsApp Sam the train answer", "Sam asked (Log/day.md#^e-0a1b2c) …")?.hisAsk).toBeUndefined();
+  });
+  it("a world's daily checks note is not his ask, though it quotes a held ask line citing his words", () => {
+    const daily = note("about: Urgent: 2 of your checks need you today\ndaily: checks", "- held ask TR-A2: Why: you asked for it, voice note vn_0a1b2c3d …");
+    expect(daily?.urgent).toBe(true); // it still wakes its manager as an urgent note
+    expect(daily?.hisAsk).toBeUndefined();
+    expect(note("about: Urgent: 2 of your checks\nurgent: yes\nhis-ask: yes\ndaily: checks", "vn_0a1b2c3d")?.hisAsk).toBeUndefined();
   });
   it("a fault note between teams, a plain note or an answer is not", () => {
     expect(note("about: URGENT: the relay is down")?.hisAsk).toBeUndefined();
