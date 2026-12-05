@@ -243,7 +243,8 @@ const app = createApp(db, {
     dir: process.env.CONSOLE_JOB_STATE_DIR || stateDir(),
   },
   // the review gate sweep, every 10 min (each new item wakes its Delivery manager once)
-  reviewGate: { everyMs: process.env.CONSOLE_SCHEDULER === "0" || process.env.CONSOLE_REVIEW_GATE === "0" ? 0 : 10 * 60_000 },
+  // E948-S253: a hold wakes the card's Delivery manager within a minute (was 10), as a held ask does (E948-S154); each item once
+  reviewGate: { everyMs: process.env.CONSOLE_SCHEDULER === "0" || process.env.CONSOLE_REVIEW_GATE === "0" ? 0 : 60_000 },
   // pull on open (> 5 min; was 60 s), ls-remote poll, Refresh; CONSOLE_FRESHNESS=0 turns the pulls off. The poll runs
   // every 5 min (was 20 s; CONSOLE_FRESHNESS_POLL_MS overrides) so a push from anywhere shows within ~5 min.
   freshness: { enabled: process.env.CONSOLE_FRESHNESS !== "0", ...(process.env.CONSOLE_FRESHNESS_POLL_MS ? { pollMs: Number(process.env.CONSOLE_FRESHNESS_POLL_MS) } : {}) },

@@ -108,7 +108,8 @@ export function createAgentWake(d: AgentWakeDeps) {
       if (timer) return;
       timer = setInterval(() => void sweep().catch((e) => d.log?.(`review gate sweep: ${e instanceof Error ? e.message : String(e)}`)), everyMs);
       timer.unref?.();
-      if (d.closeSelf && closeEveryMs) {
+      // the sweep closes those rows itself first; a second timer only when it runs less often than that
+      if (d.closeSelf && closeEveryMs && closeEveryMs < everyMs) {
         closer = setInterval(() => void d.closeSelf!().catch((e) => d.log?.(`review gate: closing rows failed: ${e instanceof Error ? e.message : String(e)}`)), closeEveryMs);
         closer.unref?.();
       }

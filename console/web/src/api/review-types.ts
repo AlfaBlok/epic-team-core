@@ -184,6 +184,21 @@ export interface ReviewItem {
   social?: import("./types").SocialWriteResult;
   /** his long voice note touched it: shown as a band until its owner moves the row. */
   noteMark?: NoteMark;
+  /** E948-S253: kept in his inbox while reworked or held by the gate (server review/kept.ts). */
+  kept?: KeptMark;
+}
+
+/**
+ * E948-S253: a card he was shown that is being updated (sent back to work) or checked again (held by the review gate):
+ * its last version with buttons off and one line; `shown: false` is one quiet line only (no face, never the held card).
+ */
+export interface KeptMark {
+  kind: "updating" | "checking";
+  since: string;
+  backBy: string;
+  late: boolean;
+  subject: string;
+  shown: boolean;
 }
 
 /** what a held post's card shows (server review/posts.ts). */

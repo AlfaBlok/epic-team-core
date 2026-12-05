@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { createUrgentAskWatch, sameSubjectByRule, supersededWhy, type UrgentNoteSeen } from "../src/desk/urgentAsk.js";
 import { replacementIn } from "../src/inbox/spineWrite.js";
 import { askGateProblem } from "../src/inbox/askGate.js";
+import { aboutOf } from "../src/inbox/about.js";
 
 /**
  * (the owner 5 Dec: "duplicate cards waiting on decision from me with no text at all. Many like these"):
@@ -105,5 +106,9 @@ describe("one urgent answer card per subject", () => {
     const q =
       "Urgent. The answer to your urgent ask: He booked a lodge in Mestre: tonight's route (TR-S170). What changed: you had the notice that it arrived; this is the answer. Ask: is someone there to let you in, or is there a self check-in or key box code; which door or bell.";
     expect(askGateProblem({ ask: "decide", question: q, about: "a lodge in Mestre: tonight's route", options: ["Got it: nothing more to do", "Not enough: say what you still need"], since: "2026-12-05" })).toBeUndefined();
+  });
+  it("its About line says it is about his urgent ask, never 'The answer to your urgent ask'", () => {
+    const q = "Urgent. The answer to your urgent ask, which the team closed before you saw it: Another listing he sent: a cliff-top estate on the coast of a long country. What changed: x.";
+    expect(aboutOf({ question: q, about: "Another listing he sent: a cliff-top estate on the coast of a long country" })?.about).toBe("your urgent ask");
   });
 });

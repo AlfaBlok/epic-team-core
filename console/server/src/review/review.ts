@@ -22,6 +22,8 @@ import type { ReadModelHost } from "../readModel/host.js";
 import { hooks } from "../plug/hooks.js";
 import { approveCell, CLOSED_BY_PRESS, computeReviewRows, denyCell, editRowStatus, heldAsRepeat, ledgerLines, movedInto, MOVED_ON, relaunchCell, snoozeCell, TEST_REPO, type DoneMeansLine, type ReviewCloses, type ClosedGoal, type ReviewGoal, type ReviewPayload, type ReviewRow, type ReviewStarted, type ReviewTag, type ReviewVerdict } from "./rows.js";
 import type { CardFace } from "./face.js";
+import { keep, type KeptMark } from "./kept.js";
+import { rowStatus } from "./followups.js";
 import type { NoteMark } from "./noteMarks.js";
 import { CARD_FIELDS_RULE, FEATURE_LIST_RULE } from "./cardRule.js";
 import { parsePostCardId, type PostCard, type PostCardInfo, type PostReview, type PostWriteResult } from "./postCards.js";
@@ -158,6 +160,13 @@ export interface ReviewItem {
   merged?: MergedInfo;
   /** E948-S245: after a press on a topic's one card, which member cards it reached and which refused. */
   fanned?: { done: string[]; failed: { ref: string; message: string }[] };
+  /**
+   * E948-S253: a card he was shown that is being updated or checked again (its last version, buttons off), or the one
+   * quiet line of a row he asked for that the review gate holds (no face). review/kept.ts.
+   */
+  kept?: KeptMark;
+  /** E948-S253: a TEST row's gate verdict (its `verdict` is `test` on production lists). */
+  testVerdict?: ReviewVerdict;
 }
 
 /** What a run PATCH may still carry (workers): only a hint that the row changed; nothing is stored. */
@@ -409,6 +418,8 @@ export interface ReviewOptions {
   inboxSinceBudgetMs?: number;
   /** list test goals' rows as cards (staging only, REVIEW_SHOW_TEST_CARDS=1); production never does. */
   showTest?: boolean;
+  /** E948-S253: false keeps no card in his inbox while reworked or held (review/kept.ts); default on. */
+  keep?: boolean;
   /** held posts as cards (late-bound: the social writer mounts after the review API). */
   posts?: () => PostReview | undefined;
   /** whether held posts are cards on the caller's world's inbox (a team world paired with a social world: no). */
@@ -554,6 +565,8 @@ export function createReview(db: DB, o: ReviewOptions) {
       ...(r.lineWith?.length ? { lineWith: r.lineWith } : {}),
       verdict: r.test && !o.showTest ? { kind: "test", reason: "a test row: on no production list" } : liveVerdict(r, ok, links, err),
       ...(r.test ? { test: true } : {}),
+      // E948-S253: what the gate would say of a TEST row, so the test list can show a TEST card kept or held as his would be
+      ...(r.test && !o.showTest ? { testVerdict: liveVerdict(r, ok, links, err) } : {}),
       ...(r.face ? { face: r.face } : {}),
       ...(r.cardPath ? { cardPath: r.cardPath } : {}),
       ...(r.github ? { github: r.github } : {}),
@@ -637,7 +650,12 @@ export function createReview(db: DB, o: ReviewOptions) {
     }
     const q = f.state ?? "review";
     if (q === "all") return [...items, ...(await postCards())];
-    if (q === "test") return items.filter((i) => i.test);
+    if (q === "test") {
+      // E948-S253: a TEST card kept or held shows here exactly as his would in his inbox (never on a production list)
+      const tests = items.filter((i) => i.test);
+      const asGate = tests.map((i) => ({ ...i, verdict: i.testVerdict ?? i.verdict }));
+      return [...tests, ...keptCards(asGate.filter((i) => i.verdict.kind === "card" && i.state === "review" && !i.snoozedUntil), asGate, true)];
+    }
     const shown = items.filter((i) => i.verdict.kind !== "test");
     // what the agents must fix (the owner never sees these): closes itself, needs evidence, card needs rewriting, and
     // cards whose evidence link is not checked yet
@@ -649,7 +667,38 @@ export function createReview(db: DB, o: ReviewOptions) {
     // every card waiting on him, its evidence link checked or not yet
     if (q === "feed") return [...cards.filter((i) => !i.snoozedUntil), ...(await postCards())];
     // one flat list; the badge, the sidebar and the header all count exactly these cards. Held posts too.
-    return [...cards.filter((i) => i.state === "review" && !i.snoozedUntil), ...(await postCards())];
+    const mine = cards.filter((i) => i.state === "review" && !i.snoozedUntil);
+    // E948-S253: a card he was shown never vanishes while it is reworked or held by the gate, and a row he asked for
+    // that the gate holds shows one quiet line (review/kept.ts); they count as his cards
+    return [...mine, ...keptCards(mine, shown), ...(await postCards())];
+  }
+
+  /** E948-S253: the cards kept in his inbox while reworked or held (none when `keep: false`, or for a TEST list). */
+  function keptCards(mine: ReviewItem[], all: ReviewItem[], test = false): ReviewItem[] {
+    if (o.keep === false) return [];
+    const texts = new Map<string, string | undefined>();
+    const statusOf = (repo: string, file: string, ref: string) => {
+      const dir = resolveRepo(o.reposRoot, repo)?.path;
+      if (!dir) return "open"; // a repo not checked out here: keep it (never guess it closed)
+      const k = `${dir}\0${file}`;
+      if (!texts.has(k)) {
+        try {
+          texts.set(k, fs.readFileSync(path.join(dir, file), "utf8"));
+        } catch {
+          texts.set(k, undefined);
+        }
+      }
+      const t = texts.get(k);
+      return t === undefined ? undefined : rowStatus(t, ref);
+    };
+    const pressedSince = (id: string, since: string) => {
+      try {
+        return !!db.prepare("SELECT 1 FROM presses WHERE target = ? AND at >= ? AND state != 'failed' LIMIT 1").get(id, since);
+      } catch {
+        return false;
+      }
+    };
+    return keep({ db, now, statusOf, pressedSince, test, world: o.world?.() ?? store.tenant ?? "" }, mine, test ? all : all.filter((i) => !i.test)) as ReviewItem[];
   }
 
   /** the caller's world's held posts the Writer is done with, as cards (never snoozed, never a gate verdict). */

@@ -94,8 +94,9 @@ describe("T62-S3 a decision whose spine write did not land is not counted as don
       .filter((f) => /\/review\//.test(f))
       // review_live is a cache of the link checks, review_inbox_since a cache of git's answer for each card's inbox
       // time and review_agent_wake the dedupe of the gate's wakes (ops, not a decision): their writes are
-      // the only ones allowed
-      .filter((f) => /\b(INSERT\s+(OR\s+\w+\s+)?INTO\s+(?!review_live\b|review_inbox_since\b|review_agent_wake\b)\w+|UPDATE\s+(?!review_live\b|review_inbox_since\b|review_agent_wake\b)\w+\s+SET|DELETE\s+FROM\s+(?!review_live\b|review_inbox_since\b|review_agent_wake\b)\w+)/i.test(fs.readFileSync(f, "utf8")));
+      // the only ones allowed; review_kept (E948-S253) is a cache of the last card version he was shown, so it stays
+      // in his inbox while its row is reworked or held (the row decides; losing it loses only that copy)
+      .filter((f) => /\b(INSERT\s+(OR\s+\w+\s+)?INTO\s+(?!review_live\b|review_inbox_since\b|review_agent_wake\b|review_kept\b)\w+|UPDATE\s+(?!review_live\b|review_inbox_since\b|review_agent_wake\b|review_kept\b)\w+\s+SET|DELETE\s+FROM\s+(?!review_live\b|review_inbox_since\b|review_agent_wake\b|review_kept\b)\w+)/i.test(fs.readFileSync(f, "utf8")));
     expect(bad.map((f) => srcRel(f))).toEqual([]);
   });
   // turned this on; the behaviour (each change on main first, a failed write changes nothing, a lost DB rebuilt from

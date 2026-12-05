@@ -1,0 +1,50 @@
+// @vitest-environment jsdom
+import { afterEach, describe, expect, it } from "vitest";
+import { cleanup, render } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
+import { ReviewCard, keptWords } from "@/components/review";
+import { sampleReview } from "@/components/cardInventory";
+
+// E948-S253 (the owner, chat 5 Dec ~17:10Z: "I asked for itinerary ideas, can't see anything ... Did we lose?"): a card he
+// was shown stays while reworked or held, its buttons off and one line on top; a held row he never saw is one quiet line.
+
+globalThis.ResizeObserver ??= class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+} as unknown as typeof ResizeObserver;
+
+afterEach(cleanup);
+
+const since = "2026-12-05T16:40:00Z";
+const backBy = "2026-12-05T17:40:00Z";
+
+describe("E948-S253 kept cards", () => {
+  it("a card being updated keeps its last version, every button off, with its new-version line", () => {
+    const item = { ...sampleReview(), kept: { kind: "updating" as const, since, backBy, late: false, subject: "Trip options", shown: true } };
+    const { container, getByTestId } = render(<MemoryRouter><ReviewCard item={item} /></MemoryRouter>);
+    expect(getByTestId("kept-line").textContent).toMatch(/^Being updated, new version at ~/);
+    expect(container.querySelector("[data-testid=review-title]")).toBeTruthy();
+    const buttons = [...container.querySelectorAll("button")];
+    expect(buttons.length).toBeGreaterThan(0);
+    // inside a disabled fieldset every button is off
+    expect(container.querySelector("fieldset[disabled]")?.contains(buttons[0])).toBe(true);
+  });
+
+  it("a held row he never saw is one quiet line, no card face", () => {
+    const item = { ...sampleReview(), face: undefined, kept: { kind: "checking" as const, since, backBy: "2026-12-05T17:10:00Z", late: false, subject: "Sunday trip options", shown: false } };
+    const { container, getByTestId } = render(<MemoryRouter><ReviewCard item={item} /></MemoryRouter>);
+    expect(getByTestId("kept-line").textContent).toMatch(/^Sunday trip options: ready, being checked, back in minutes\. Held /);
+    expect(container.querySelectorAll("button")).toHaveLength(0);
+    expect(container.querySelector("[data-testid=review-title]")).toBeNull();
+  });
+
+  it("turns red past its limit", () => {
+    const k = { kind: "checking" as const, since, backBy: "2026-12-05T17:10:00Z", late: false, subject: "Trip", shown: false };
+    expect(keptWords(k, new Date("2026-12-05T17:00:00Z").getTime()).late).toBe(false);
+    const w = keptWords(k, new Date("2026-12-05T17:11:00Z").getTime());
+    expect(w.late).toBe(true);
+    expect(w.text).toMatch(/still being checked since .*The team was told\./);
+    expect(keptWords({ ...k, kind: "updating", shown: true }, new Date("2026-12-05T17:11:00Z").getTime()).text).toMatch(/new version is late/);
+  });
+});

@@ -11,6 +11,8 @@ const TAIL = /^(?:and|or|but|the|a|an|to|of|for|with|in|on|by|from|at|his|her|yo
 export function aboutFrom(...texts: (string | null | undefined)[]): string | undefined {
   for (const t of texts) {
     if (!t?.trim()) continue;
+    // a card of the urgent-ask watch: its heading is the subject already (server inbox/about.ts URGENT_WATCH_CARD)
+    if (/^\s*Urgent\.\s+(?:TEST\.\s+)?(?:The answer to your urgent ask\b|.{1,120}? could not answer your urgent ask in time\b|Your urgent ask reached\b)/i.test(t)) return "your urgent ask";
     const p = t
       .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
       .replace(/\bhttps?:\/\/\S+/g, " ")

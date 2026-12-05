@@ -9,7 +9,7 @@ import { ACTION, PRESS, pressProps, type Pressing } from "@/components/cardActio
 import { Link } from "react-router-dom";
 import { Check, Loader2, X } from "lucide-react";
 import { api, type ReviewItem } from "@/api";
-import type { CardFace, CardPageNote, ClosedCardRef, ClosedGoal, PostCardInfo, TreeLine } from "@/api/review-types";
+import type { CardFace, CardPageNote, ClosedCardRef, ClosedGoal, KeptMark, PostCardInfo, TreeLine } from "@/api/review-types";
 import { mutate, useQuery } from "@/lib/data";
 import { milestoneBookHref } from "@/lib/book";
 import { deckHref } from "@/lib/deck";
@@ -971,13 +971,66 @@ export const PHONE_FIRST = 5;
  * one green Sent row with Add comment, never vanishing (the owner, vn_e00f1134: ); a press that fails brings the card back.
  */
 export function ReviewCard(props: CardProps & { closedRefs?: Set<string> }) {
+  if (props.item.kept) return <KeptReview {...props} />;
+  return <LiveReview {...props} />;
+}
+
+const hhmm = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+
+/** E948-S253: the one line a kept card shows, in his time zone; red past its limit. */
+export function keptWords(k: KeptMark, now = Date.now()): { text: string; late: boolean } {
+  const late = k.late || now > new Date(k.backBy).getTime();
+  if (k.kind === "checking") {
+    const who = k.shown ? "A new version" : k.subject;
+    return late
+      ? { text: `${who}: ready, still being checked since ${hhmm(k.since)}. The team was told.`, late }
+      : { text: `${who}: ready, being checked, back in minutes. Held ${hhmm(k.since)}.`, late };
+  }
+  if (!k.shown) return late ? { text: `${k.subject}: being reworked since ${hhmm(k.since)}, late. The team was told.`, late } : { text: `${k.subject}: being reworked, back at ~${hhmm(k.backBy)}.`, late };
+  return late ? { text: `Being updated since ${hhmm(k.since)}, the new version is late. The team was told.`, late } : { text: `Being updated, new version at ~${hhmm(k.backBy)}.`, late };
+}
+
+/**
+ * E948-S253 (the owner, 5 Dec: "Did we lose? Why we continue to lose things?"): a card he was shown stays while its row is
+ * reworked or held by the review gate, its last version with every button off and one line on top; a row he asked for held
+ * before he saw any version is one quiet line. The real card takes its place when the gate passes it.
+ */
+function KeptReview(props: CardProps & { closedRefs?: Set<string> }) {
+  const k = props.item.kept!;
+  const now = useMinuteClock(true);
+  const w = keptWords(k, now);
+  const band = (
+    <p
+      className={cn("mt-1.5 text-[13px] leading-snug", w.late ? "font-medium text-destructive" : "text-muted-foreground")}
+      data-testid="kept-line"
+      data-kept={k.kind}
+      data-late={w.late ? "1" : "0"}
+    >
+      {w.text}
+    </p>
+  );
+  if (!k.shown || !props.item.face)
+    return (
+      <article className={CARD_FRAME} data-card-shell="review" data-testid="review-card" data-review-id={props.item.id} data-row={props.item.ref} data-kept={k.kind}>
+        {band}
+      </article>
+    );
+  // every button and box of the last version is off (a disabled fieldset); its links still open
+  return (
+    <fieldset disabled className="contents" data-kept={k.kind} aria-describedby={`kept-${props.item.id}`}>
+      <ReviewCardBody {...props} band={<div id={`kept-${props.item.id}`}>{band}</div>} />
+    </fieldset>
+  );
+}
+
+function LiveReview(props: CardProps & { closedRefs?: Set<string> }) {
   const slot = `review:${props.item.id}`;
   // E948-S231: a card sent back to him after his answer draws as his card, as every count reads it
   const sent = useSent(slot, props.item.inboxSince);
   return sent ? <SentRow slot={slot} entry={sent} /> : <ReviewCardBody {...props} />;
 }
 
-function ReviewCardBody({ closedRefs, ...card }: CardProps & { closedRefs?: Set<string> }) {
+function ReviewCardBody({ closedRefs, band, ...card }: CardProps & { closedRefs?: Set<string>; band?: ReactNode }) {
   const { item } = card;
   const face = item.face;
   const [denyOpen, setDenyOpen] = useState(false);
@@ -1075,6 +1128,8 @@ function ReviewCardBody({ closedRefs, ...card }: CardProps & { closedRefs?: Set<
         {/* E948-S168: an urgent card says Urgent in its meta line, never only "High priority" */}
         {(item.ownerPriority || isUrgentReview(item)) && <OwnerPriorityTag p={item.ownerPriority} urgent={isUrgentReview(item)} urgentNote={hisIdeaNote(item)} className="max-sm:min-w-0 max-sm:shrink max-sm:text-left" />}
       </CardMeta>
+      {/* E948-S253: kept while reworked or held: its one line, right under the meta line */}
+      {band}
       {/* his long voice note touched this card: stale or updated until its owner moves the row. */}
       {item.noteMark && <NoteMarkBand mark={item.noteMark} className="mt-2" />}
       {/* a note he left inside the page itself shows on its card, so he sees it landed. */}

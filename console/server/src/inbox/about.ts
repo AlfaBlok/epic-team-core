@@ -100,7 +100,14 @@ export interface AboutInput {
  * the card's topic: the given about when it is plain, else the first candidate that reads as a topic in 8 words or
  * fewer (the leading link label, the task name, the title's first clause, the goal's), else the title cut to 8 words.
  */
+/**
+ * a card of the urgent-ask watch (desk/urgentAsk.ts): its heading is already the subject of his ask, and its opening words
+ * only say what kind of card it is; the About line read "The answer to your urgent ask". It reads "your urgent ask".
+ */
+export const URGENT_WATCH_CARD = /^\s*Urgent\.\s+(?:TEST\.\s+)?(?:The answer to your urgent ask\b|.{1,120}? could not answer your urgent ask in time\b|Your urgent ask reached\b)/i;
+export const URGENT_ABOUT = "your urgent ask";
 export function aboutOf(i: AboutInput): { about: string; given: boolean } | undefined {
+  if (i.question && URGENT_WATCH_CARD.test(i.question)) return { about: URGENT_ABOUT, given: true };
   const given = i.about ? plain(i.about) : "";
   if (given && !aboutProblem(given)) return { about: given, given: true };
   const cands = [i.question ? leadLabel(i.question) : undefined, i.name, i.title, i.goal]

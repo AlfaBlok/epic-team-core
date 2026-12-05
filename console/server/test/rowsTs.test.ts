@@ -318,12 +318,17 @@ describe("E962-S2 the review list is the spine", () => {
     expect(DONE_UNREVIEWED("done")).toBe(true);
   });
 
-  it("a row reopened or closed in the spine leaves the list by itself (the card is the row)", async () => {
+  it("a row closed in the spine leaves the list by itself; one sent back to work unpressed stays as its last version (E948-S253)", async () => {
     const { call } = boot();
     await milestone(call);
     expect((await listed(call)).map((i) => i.ref)).toEqual(["E959-S1", "E959-S2"]);
     repo.setRow(EPIC, "E959-S1", "active");
     repo.setRow(EPIC, "E959-S2", "done (fed E959-A5)");
+    // E948-S253 (the owner, 5 Dec: "Did we lose? Why we continue to lose things?"): a card he was shown never vanishes
+    // while its row is reworked without his press: its last version stays, marked being updated
+    const after = (await call("GET", "/api/review-items")).json as { ref: string; kept?: { kind: string } }[];
+    expect(after.map((i) => [i.ref, i.kept?.kind])).toEqual([["E959-S1", "updating"]]);
+    repo.setRow(EPIC, "E959-S1", "done (no confirm: folded)");
     expect((await call("GET", "/api/review-items")).json).toEqual([]);
   });
 
