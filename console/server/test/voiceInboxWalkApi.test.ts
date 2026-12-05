@@ -22,7 +22,7 @@ Waiting on: ${ask ? "Sam (see Waiting on)" : "none"}
 
 ## Waiting on
 
-${ask ? `- [ask E90${n}-A1: decide @Sam since 2026-10-22 row T1] Question ${n} — unblocks: T1` : ""}
+${ask ? `- [ask E90${n}-A1: decide @Sam since 2026-10-22 row T1] Question ${n} — unblocks: T1 — details: https://team.example.com/x` : ""}
 
 ## Issue Ledger
 

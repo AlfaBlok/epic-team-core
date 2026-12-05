@@ -33,7 +33,7 @@ const edit = (rel: string, text: string) => {
   fs.utimesSync(path.join(root, rel), t, t);
 };
 
-const ASK = (code: string, q: string) => `- [ask ${code}: decide @Sam since 2026-10-30] ${q} — options: yes | no — recommend: yes — why Sam: product call`;
+const ASK = (code: string, q: string) => `- [ask ${code}: decide @Sam since 2026-10-30] ${q} — options: yes | no — recommend: yes https://team.example.com/r — why Sam: product call`;
 const SPINE = (asks: string[]) => `# PLAN-7: Fold
 Spine ID: PLAN-7
 

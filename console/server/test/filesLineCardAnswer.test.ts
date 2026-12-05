@@ -76,7 +76,7 @@ const put = (dir: string, rel: string, text: string) => {
   fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
   fs.writeFileSync(path.join(dir, rel), text);
 };
-const A2 = "- [ask T9-A2: approve @Sam since 2026-10-20 row T5] Approve the two mockups? — recommend: yes — context: notes.md";
+const A2 = "- [ask T9-A2: approve @Sam since 2026-10-20 row T5] Approve the two mockups? — recommend: yes — context: https://team.example.com/notes";
 const A3 = "- [ask T9-A3: provide @Sam since 2026-10-20] Which screen looks wrong? — context: https://app.example/screens";
 const SPINE = `# PLAN-9: Inbox spine
 

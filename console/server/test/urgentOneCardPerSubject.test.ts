@@ -104,7 +104,7 @@ describe("one urgent answer card per subject", () => {
   });
   it("an urgent answer that quotes the team's words about a key box still reaches him", () => {
     const q =
-      "Urgent. The answer to your urgent ask: He booked a lodge in Mestre: tonight's route (TR-S170). What changed: you had the notice that it arrived; this is the answer. Ask: is someone there to let you in, or is there a self check-in or key box code; which door or bell.";
+      "Urgent. The answer to your urgent ask: He booked a lodge in Mestre: tonight's route (TR-S170). What changed: you had the notice that it arrived; this is the answer. Ask: is someone there to let you in, or is there a self check-in or key box code; which door or bell. The lodge: https://lodge.example.com/mestre .";
     expect(askGateProblem({ ask: "decide", question: q, about: "a lodge in Mestre: tonight's route", options: ["Got it: nothing more to do", "Not enough: say what you still need"], since: "2026-12-05" })).toBeUndefined();
   });
   it("its About line says it is about his urgent ask, never 'The answer to your urgent ask'", () => {

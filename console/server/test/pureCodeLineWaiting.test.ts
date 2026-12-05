@@ -20,7 +20,7 @@ import { createSpineWriter } from "../src/inbox/spineWrite.js";
  * `[answered]` line, never a console.db row; a cache rebuilt from the repo shows the same Waiting on you.
  */
 
-const A1 = "- [ask E909-A1: decide @Sam since 2026-10-20 row T4] Ship with one logger or two? — options: one | two — recommend: one — context: notes.md";
+const A1 = "- [ask E909-A1: decide @Sam since 2026-10-20 row T4] Ship with one logger or two? — options: one | two — recommend: one — context: https://team.example.com/notes";
 const SPINE = `# EPIC-909: Inbox spine
 
 Spine ID: inbox-root
@@ -141,7 +141,7 @@ async function seed(call: Call) {
   const run = (await call("POST", "/api/runs", { assignmentId: a.id, outcome: "blocked", threadId: "thread_run", endedAt: new Date().toISOString() })).json;
   return { m, a, run };
 }
-const raise = (call: Call, m: any, run: any, question = "Deploy T5 to production now?", proposedAction = "deploy T5 with the rollback in the runbook — why Sam: it widens access to production") =>
+const raise = (call: Call, m: any, run: any, question = "Deploy T5 to production now?", proposedAction = "deploy T5 with the rollback in the runbook https://team.example.com/t5 — why Sam: it widens access to production") =>
   call("POST", "/api/needs-owner", { runId: run.id, milestoneId: m.id, question, proposedAction, row: "T5" });
 const items = async (call: Call, mid?: string) => (await call("GET", `/api/waiting-on-owner${mid ? `?milestoneId=${mid}` : ""}`)).json as any[];
 const needsYou = async (call: Call) => (await call("GET", "/api/status")).json.needsYou as number;
@@ -189,7 +189,7 @@ describe("E962-S4 an ask raised through the API lives in the spine", () => {
     expect(r.json.ask).toMatchObject({ code: "E909-A2", repo: "inbox", path: REL });
     // the spine on origin/main: the ask line, Current State names it, one commit by the console
     const text = onMain();
-    expect(text).toMatch(/^- \[ask E909-A2: approve @Sam since \d{4}-\d{2}-\d{2} row T5\] Deploy T5 to production now\? — recommend: deploy T5 with the rollback in the runbook - why Sam: it widens access to production — context: raised by Builder \(run run_[\w-]+\) through the console API/m);
+    expect(text).toMatch(/^- \[ask E909-A2: approve @Sam since \d{4}-\d{2}-\d{2} row T5\] Deploy T5 to production now\? — recommend: deploy T5 with the rollback in the runbook https:\/\/team\.example\.com\/t5 - why Sam: it widens access to production — context: raised by Builder \(run run_[\w-]+\) through the console API/m);
     expect(text).toContain("Waiting on: Sam: E909-A1; Sam: E909-A2\n");
     expect(git(origin, ["rev-list", "--count", `${head}..main`])).toBe("1");
     expect(git(origin, ["log", "-1", "--format=%s", "main"])).toBe("Ask E909-A2: raised by Builder (via console API)");
@@ -220,14 +220,14 @@ describe("E962-S4 an ask raised through the API lives in the spine", () => {
     expect(db.prepare("SELECT count(*) AS n FROM needs_jordi").get()).toEqual({ n: 0 });
     expect((await items(call, m.id)).filter((i) => i.state === "open").map((i) => i.code)).toEqual(["E909-A1"]);
     // a path outside the repo, or no spine file, is refused the same way
-    expect((await call("POST", "/api/needs-owner", { milestoneId: m.id, question: "q? — why Sam: it spends money", path: "../x.md" })).status).toBe(409);
-    expect((await call("POST", "/api/needs-owner", { milestoneId: m.id, question: "q? — why Sam: it spends money", path: "docs/none.md" })).status).toBe(409);
+    expect((await call("POST", "/api/needs-owner", { milestoneId: m.id, question: "q https://team.example.com/q? — why Sam: it spends money", path: "../x.md" })).status).toBe(409);
+    expect((await call("POST", "/api/needs-owner", { milestoneId: m.id, question: "q https://team.example.com/q? — why Sam: it spends money", path: "docs/none.md" })).status).toBe(409);
   });
 
   it("approve with grantWrite on an API-raised ask grants write to the run that asked", async () => {
     const { call } = boot();
     const { m, a, run } = await seed(call);
-    await raise(call, m, run, "I need write to git - why Sam: it widens access", "git only: branches one-logger*");
+    await raise(call, m, run, "I need write to git - why Sam: it widens access", "git only: branches one-logger* (https://team.example.com/git)");
     const card = (await items(call, m.id)).find((i) => i.code === "E909-A2");
     const scope = "git only: branches one-logger*, spine main-direct; no prod/root";
     const r = await call("POST", `/api/waiting-on-owner/${card.id}/respond`, { kind: "approve", text: "go", milestoneId: m.id, grantWrite: { scope } });
@@ -316,7 +316,7 @@ describe("E962-S4 carry-over of the open Needs Sam rows", () => {
     const { call, db } = boot();
     const { m, run } = await seed(call);
     const store = createStore(db);
-    const fresh = store.createNeedsJordi({ runId: run.id, milestoneId: m.id, question: "Rotate the relay token tonight?", proposedAction: "rotate it - why Sam: it changes an access token", status: "open" });
+    const fresh = store.createNeedsJordi({ runId: run.id, milestoneId: m.id, question: "Rotate the relay token tonight?", proposedAction: "rotate it at https://team.example.com/relay - why Sam: it changes an access token", status: "open" });
     const dup = store.createNeedsJordi({ milestoneId: m.id, question: "E909-A1: one logger or two, please decide", proposedAction: "", status: "open" });
     // a code only a `[superseded …]` line carries (the markdown parse skips those lines; spines.py may be slow or absent)
     const old = store.createNeedsJordi({ milestoneId: m.id, question: "E909-A0 (approve): the old logger question", proposedAction: "", status: "open" });
@@ -334,7 +334,7 @@ describe("E962-S4 carry-over of the open Needs Sam rows", () => {
     expect(store.getNeedsJordi(old.id)).toMatchObject({ status: "superseded", supersededBy: "inbox/E909-A0" });
     expect(real.json.lines.find((l: any) => l.id === fresh.id)).toMatchObject({ action: "carried", by: "inbox/E909-A2", path: REL });
     expect(real.json.lines.find((l: any) => l.id === dup.id)).toMatchObject({ action: "superseded", by: "inbox/E909-A1" });
-    expect(onMain()).toMatch(/^- \[ask E909-A2: approve @Sam since \d{4}-\d{2}-\d{2}\] Rotate the relay token tonight\? — recommend: rotate it - why Sam: it changes an access token — context: raised by Builder \(carried from console\.db Needs Sam nj_[\w-]+, raised \d{4}-\d{2}-\d{2}\) \(run run_[\w-]+\) through the console API/m);
+    expect(onMain()).toMatch(/^- \[ask E909-A2: approve @Sam since \d{4}-\d{2}-\d{2}\] Rotate the relay token tonight\? — recommend: rotate it at https:\/\/team\.example\.com\/relay - why Sam: it changes an access token — context: raised by Builder \(carried from console\.db Needs Sam nj_[\w-]+, raised \d{4}-\d{2}-\d{2}\) \(run run_[\w-]+\) through the console API/m);
     expect(store.getNeedsJordi(fresh.id)).toMatchObject({ status: "superseded", supersededBy: "inbox/E909-A2" });
     expect(store.getNeedsJordi(dup.id)).toMatchObject({ status: "superseded", supersededBy: "inbox/E909-A1" });
     expect((await items(call, m.id)).filter((i) => i.state === "open").map((i) => i.code).sort()).toEqual(["E909-A1", "E909-A2"]);

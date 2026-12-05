@@ -16,8 +16,8 @@ import type { Dispatcher } from "../src/t3/dispatcher.js";
  * first in his inbox. His Yes moves X to the top of docs/pursuits.json (the one objectives file); his No closes it.
  */
 const PURSUITS = { version: 1, pursuits: [{ id: "testers", title: "Five testers" }, { id: "passwords", title: "Passwords" }, { id: "team-browser", title: "Team browser" }] };
-const ASK_YES = "- [ask E909-A7: approve @Sam since 2026-11-15 row E909-S1] Put Team browser first in your objectives? — label: priority — objective: team-browser — context: your voice note vn_cdcf1208 said the browser comes first now — recommend: yes, as your note said — unblocks: E909-S1";
-const ASK_NO = "- [ask E909-A8: approve @Sam since 2026-11-15 row E909-S1] Put Passwords first in your objectives? — label: priority — objective: passwords — context: your voice note vn_cdcf1209 named passwords — recommend: yes — unblocks: E909-S1";
+const ASK_YES = "- [ask E909-A7: approve @Sam since 2026-11-15 row E909-S1] Put Team browser first in your objectives? — details: https://team.example.com/objectives — label: priority — objective: team-browser — context: your voice note vn_cdcf1208 said the browser comes first now — recommend: yes, as your note said — unblocks: E909-S1";
+const ASK_NO = "- [ask E909-A8: approve @Sam since 2026-11-15 row E909-S1] Put Passwords first in your objectives? — details: https://team.example.com/objectives — label: priority — objective: passwords — context: your voice note vn_cdcf1209 named passwords — recommend: yes — unblocks: E909-S1";
 
 describe("the priority ask line", () => {
   it("reads its label and objective, and keeps them out of the question", () => {

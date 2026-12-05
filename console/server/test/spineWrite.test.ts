@@ -27,8 +27,8 @@ Waiting on: Sam (2 asks, see Waiting on)
 
 ## Waiting on
 
-- [ask E909-A1: decide @Sam since 2026-10-20 row T4] Ship with one logger or two? — options: one | two — recommend: one — context: notes.md
-- [ask: approve @Sam since 2026-10-21 row T5] Deploy T5 in place of the old reader? — recommend: yes — context: notes.md
+- [ask E909-A1: decide @Sam since 2026-10-20 row T4] Ship with one logger or two? — options: one | two — recommend: one — context: https://team.example.com/notes
+- [ask: approve @Sam since 2026-10-21 row T5] Deploy T5 in place of the old reader? — recommend: yes — context: https://team.example.com/notes
 
 ## Issue Ledger
 
@@ -210,8 +210,8 @@ describe("spine writer (real git: bare origin + clone)", () => {
     expect(r).toMatchObject({ status: "written", path: "docs/spines/root.md" });
     expect(r.sha).toMatch(/^[0-9a-f]{7,}$/);
     const want = SPINE.replace(
-      "- [ask E909-A1: decide @Sam since 2026-10-20 row T4] Ship with one logger or two? — options: one | two — recommend: one — context: notes.md",
-      "- [answered E909-A1 2026-10-22 @Sam] Ship with one logger or two? — options: one | two — recommend: one — context: notes.md — answer: one",
+      "- [ask E909-A1: decide @Sam since 2026-10-20 row T4] Ship with one logger or two? — options: one | two — recommend: one — context: https://team.example.com/notes",
+      "- [answered E909-A1 2026-10-22 @Sam] Ship with one logger or two? — options: one | two — recommend: one — context: https://team.example.com/notes — answer: one",
     );
     expect(read("docs/spines/root.md")).toBe(want);
     expect(originHead()).not.toBe(before);
@@ -228,7 +228,7 @@ describe("spine writer (real git: bare origin + clone)", () => {
   it("approve / deny words: the commit says APPROVED, the note stays on one line", async () => {
     const r = await answer({ target: { question: "Deploy T5 in place of the old reader?", row: "T5" }, text: "APPROVED — after 18:00" });
     expect(r.status).toBe("written");
-    expect(read("docs/spines/root.md")).toContain("- [answered 2026-10-22 @Sam] Deploy T5 in place of the old reader? — recommend: yes — context: notes.md — answer: APPROVED - after 18:00");
+    expect(read("docs/spines/root.md")).toContain("- [answered 2026-10-22 @Sam] Deploy T5 in place of the old reader? — recommend: yes — context: https://team.example.com/notes — answer: APPROVED - after 18:00");
     expect(git(origin, "log", "-1", "--format=%s", "main")).toMatch(/^Answer wj_t: APPROVED \(Sam, via console\)$/);
   });
 
@@ -407,7 +407,7 @@ describe("spine writer (real git: bare origin + clone)", () => {
     fs.rmSync(hook);
     const retry = await answer(); // the ask now reads `recommend: two`; the line still matches by question
     expect(retry.status).toBe("written");
-    expect(read("docs/spines/root.md")).toContain("recommend: two — context: notes.md — answer: one");
+    expect(read("docs/spines/root.md")).toContain("recommend: two — context: https://team.example.com/notes — answer: one");
   });
 
   it("serialises writes per repo: two concurrent answers both land, as two commits", async () => {
@@ -548,7 +548,7 @@ describe("API: answer lands in the spine, state read from the spine, wake lists 
     const r = await call("POST", `/api/waiting-on-owner/${ask.id}/respond`, { kind: "answer", text: "one", milestoneId: m.id });
     expect(r.json.spine).toMatchObject({ status: "written" });
     // the open line as a view older than the answer still has it, reworded (so its id is new), same code
-    put("docs/spines/root.md", read("docs/spines/root.md").replace(/^- \[answered E909-A1[^\n]*$/m, "- [ask E909-A1: decide @Sam since 2026-10-20 row T4] Ship with one logger, or two of them? — options: one | two — recommend: one — context: notes.md"));
+    put("docs/spines/root.md", read("docs/spines/root.md").replace(/^- \[answered E909-A1[^\n]*$/m, "- [ask E909-A1: decide @Sam since 2026-10-20 row T4] Ship with one logger, or two of them? — options: one | two — recommend: one — context: https://team.example.com/notes"));
     commitAll(repo, "stale open copy");
     const all = (await items(call, m.id)).filter((i) => i.code === "E909-A1");
     expect(all).toHaveLength(1);
@@ -679,7 +679,7 @@ describe("answered lines in the tree: wake section and park gate", () => {
     expect(answeredSection(none)).toEqual([]);
     expect(treeTodoSection(none)).not.toContain("Answered by Sam");
 
-    const text = SPINE.replace("- [ask E909-A1: decide @Sam since 2026-10-20 row T4] Ship with one logger or two? — options: one | two — recommend: one — context: notes.md", "- [answered E909-A1 2026-10-22 @Sam] Ship with one logger or two? — answer: one");
+    const text = SPINE.replace("- [ask E909-A1: decide @Sam since 2026-10-20 row T4] Ship with one logger or two? — options: one | two — recommend: one — context: https://team.example.com/notes", "- [answered E909-A1 2026-10-22 @Sam] Ship with one logger or two? — answer: one");
     put("docs/spines/root.md", text);
     const t = buildTree(tmp, M, undefined);
     const lineNo = text.split("\n").findIndex((l) => l.startsWith("- [answered")) + 1;

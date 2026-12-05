@@ -71,7 +71,7 @@ class FakeT3 {
   }
 }
 
-const A1 = "- [ask T9-A1: decide @Sam since 2026-10-20 row T4] Ship with one logger or two? — options: one | two — recommend: one — context: notes.md";
+const A1 = "- [ask T9-A1: decide @Sam since 2026-10-20 row T4] Ship with one logger or two? — options: one | two — recommend: one — context: https://team.example.com/notes";
 const spine = (asks: string[]) => `# PLAN-9: Inbox spine
 
 Spine ID: inbox-root

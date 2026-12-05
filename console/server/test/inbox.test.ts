@@ -34,9 +34,9 @@ Waiting on: Sam (1 ask, see Waiting on)
 
 ## Waiting on
 
-- [ask: decide @Sam since 2026-10-20 row T4] Ship with one logger or two? — options: one | two — recommend: one — context: [why](notes.md#loggers)
+- [ask: decide @Sam since 2026-10-20 row T4] Ship with one logger or two? — options: one | two — recommend: one — context: [why](../notes.md#loggers)
 - [answered 2026-10-21 @Sam] Use pg1 for the new tables? — answer: yes
-- [ask: provide @Ana since 2026-10-21] Vendor quote — context: notes.md
+- [ask: provide @Ana since 2026-10-21] Vendor quote — context: https://team.example.com/notes
 
 ## Issue Ledger
 
@@ -113,7 +113,7 @@ beforeEach(() => {
   reposRoot = fs.mkdtempSync(path.join(os.tmpdir(), "console-inbox-"));
   write("inbox/.git/config", `[remote "origin"]\n\turl = https://github.com/Acme/inbox.git\n`);
   write("inbox/docs/spines/root.md", SPINE);
-  write("inbox/docs/spines/notes.md", "# notes\n\n## loggers\n");
+  write("inbox/docs/notes.md", "# notes\n\n## loggers\n");
   write("inbox/docs/spines/other.md", OTHER);
 });
 afterEach(() => {
@@ -182,7 +182,7 @@ describe("human-ask parser (epicspine-skill docs/doctrine/human-asks.md)", () =>
       ["unknown", "Sam", "answered"],
       ["provide", "Ana", "open"],
     ]);
-    expect(asks[0]).toMatchObject({ options: ["one", "two"], recommend: "one", row: "T4", context: "docs/spines/notes.md#loggers" });
+    expect(asks[0]).toMatchObject({ options: ["one", "two"], recommend: "one", row: "T4", context: "docs/notes.md#loggers" });
     expect(asks[1]).toMatchObject({ answer: "yes", since: "2026-10-21", question: "Use pg1 for the new tables?" });
     expect(missingFields({ ...asks[0], options: [], unblocks: "T5" })).toEqual(["options"]);
     expect(missingFields({ ...asks[0], recommend: null, context: null })).toEqual(["recommend", "unblocks", "context"]);
@@ -223,7 +223,7 @@ describe("GET /api/waiting-on-owner", () => {
     const { call } = setup();
     const { m, m2, a } = await seed(call);
     const run = (await call("POST", "/api/runs", { assignmentId: a.id, outcome: "blocked", threadId: "thread_run" })).json;
-    expect((await call("POST", "/api/needs-owner", { runId: run.id, milestoneId: m.id, question: "Approve the S5 limits table? — why Sam: it widens access", proposedAction: "Apply rows 8-14" })).status).toBe(409);
+    expect((await call("POST", "/api/needs-owner", { runId: run.id, milestoneId: m.id, question: "Approve the S5 limits table? — why Sam: it widens access", proposedAction: "Apply rows 8-14 at https://team.example.com/s5" })).status).toBe(409);
 
     const items = (await call("GET", "/api/waiting-on-owner")).json as any[];
     const by = (pred: (i: any) => boolean) => items.filter(pred);
@@ -244,7 +244,7 @@ describe("GET /api/waiting-on-owner", () => {
       owner: { kind: "delivery-manager", assignmentId: a.id, personaName: "Delivery Manager" },
     });
     expect(ask[0].nodeKey).toMatch(/\/T4$/);
-    expect(ask[0].contextLinks[0]).toEqual({ label: "why", url: "https://github.com/Acme/inbox/blob/HEAD/docs/spines/notes.md#loggers" });
+    expect(ask[0].contextLinks[0]).toEqual({ label: "why", url: "https://github.com/Acme/inbox/blob/HEAD/docs/notes.md#loggers" });
     expect(ask[0].contextLinks[1].url).toMatch(/blob\/HEAD\/docs\/spines\/root\.md\?plain=1#L\d+$/);
 
     expect(by((i) => i.state === "answered")).toMatchObject([{ source: "ask", answer: "yes" }]);
@@ -453,7 +453,7 @@ describe("spines.py waiting_on: v1 JSON falls back to the markdown, v2 JSON is t
   it("E996-S29: a key ask labelled needs Mac agent stays in the inbox list with its box (T9-A10 sat folded under Needs Mac agent)", async () => {
     const spines = structuredClone(SPINES_EPIC4) as any;
     const node = spines.nodes.find((n: any) => n.path === EPIC4);
-    const v2 = { steps: null, effort: null, options: [], recommend: null, context: null, since: "2026-10-21", row: null, state: "open", answer: null, who: "Sam" };
+    const v2 = { steps: null, effort: null, options: [], recommend: null, context: "https://team.example.com/keys", since: "2026-10-21", row: null, state: "open", answer: null, who: "Sam" };
     node.waiting_on = [
       { ...v2, code: "T9-A10", ask: "provide", question: "Create one Cloudflare key", unblocks: "the deploy — secret: acme CLOUDFLARE_WORKERS_TOKEN — label: needs Mac agent" },
       { ...v2, code: "T9-A11", ask: "do", question: "Open the Mac list", unblocks: "the laptop step — label: needs Mac agent" },
@@ -493,7 +493,7 @@ describe("spines.py waiting_on: v1 JSON falls back to the markdown, v2 JSON is t
   it("E948-S11: an open ask's date-only since gets its hour from git when that falls on the same day", async () => {
     const spines = structuredClone(SPINES_EPIC4) as any;
     const node = spines.nodes.find((n: any) => n.path === EPIC4);
-    const v2 = { steps: null, unblocks: null, effort: null, options: [], recommend: null, context: null, row: null, state: "open", answer: null, who: "Sam", ask: "decide" };
+    const v2 = { steps: null, unblocks: null, effort: null, options: [], recommend: null, context: "https://team.example.com/x", row: null, state: "open", answer: null, who: "Sam", ask: "decide" };
     node.waiting_on = [
       { ...v2, code: "EPIC-904-A7", question: "Added that day?", since: "2026-10-21" },
       { ...v2, code: "EPIC-904-A8", question: "Moved in later?", since: "2026-10-18" },
@@ -579,7 +579,7 @@ Waiting on: Sam (1 ask, see Waiting on)
 
 ## Waiting on
 
-- [ask: decide @Sam since 2026-10-21] Which host? — options: main | host2 — recommend: main — context: notes.md
+- [ask: decide @Sam since 2026-10-21] Which host? — options: main | host2 — recommend: main — context: https://team.example.com/notes
 `;
   beforeEach(() => write("inbox/docs/spines/owned.md", OWNED));
 

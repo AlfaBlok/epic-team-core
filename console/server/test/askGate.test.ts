@@ -35,18 +35,18 @@ describe("T48-S43 the ask gate", () => {
 
   it("lets through what is his: money, publishing, access, his ask by id or in his quoted words, his own date", () => {
     expect(open("decide", "Buy socialapp.dev and epicteam.app, $16.40 the first year? — options: A buy both; B only one — recommend: A — why Sam: it is money on your card")).toBeUndefined();
-    expect(open("approve", "Approve the rewritten call for testers on X and Reddit — recommend: yes — why Sam: it publishes in your name")).toBeUndefined();
-    expect(open("approve", "Give the helper write on the billing repo — recommend: yes — why Sam: it widens access")).toBeUndefined();
-    expect(open("decide", "Which of the two home layouts? — context: your voice note vn_e3e2455d — options: A; B — recommend: A")).toBeUndefined();
-    expect(open("decide", 'Four lists or one? — context: you said "those are the lists, Memo, Epic Team, Epic Social" — options: A four; B one — recommend: A')).toBeUndefined();
-    expect(open("approve", "Open Memo to testers on 12 November as you set the date — why Sam: it publishes in your name")).toBeUndefined();
+    expect(open("approve", "Approve the rewritten call for testers on X and Reddit at https://team.example/call — recommend: yes — why Sam: it publishes in your name")).toBeUndefined();
+    expect(open("approve", "Give the helper write on the billing repo at https://team.example/access — recommend: yes — why Sam: it widens access")).toBeUndefined();
+    expect(open("decide", "Which of the two home layouts? https://team.example/layouts — context: your voice note vn_e3e2455d — options: A; B — recommend: A")).toBeUndefined();
+    expect(open("decide", 'Four lists or one? https://team.example/lists — context: you said "those are the lists, Memo, Epic Team, Epic Social" — options: A four; B one — recommend: A')).toBeUndefined();
+    expect(open("approve", "Open Memo to testers on 12 November as you set the date: https://memo.example — why Sam: it publishes in your name")).toBeUndefined();
   });
 
   it("never holds his own steps (do, provide), answered lines, or open lines older than the rule", () => {
     expect(open("do", "Sign in to x.com on your Mac by 12 November and press Sync — steps: one tap")).toBeUndefined();
-    expect(open("provide", "The Stripe key for the 12 November launch — secret: memo STRIPE_SECRET_KEY")).toBeUndefined();
+    expect(open("provide", "The Stripe key for the 12 November launch from dashboard.stripe.com/apikeys — secret: memo STRIPE_SECRET_KEY")).toBeUndefined();
     expect(askGateProblem(parseAsks(`## Waiting on\n\n- [answered ROOT-A9 2026-11-11 @Sam] ${A9} — answer: no`)[0])).toBeUndefined();
-    expect(open("approve", A9, "2026-11-10")).toBeUndefined();
+    expect(open("approve", A9.replace("the tester page is the door", "the tester page https://memo.example is the door"), "2026-11-10")).toBeUndefined();
     expect(ASK_GATE_FROM).toBe("2026-11-11");
   });
 
@@ -72,7 +72,7 @@ describe("rule 5: every new ask for his hands says why the team cannot do it", (
   it("lets through a why that says what only he holds, or why our browsers cannot", () => {
     expect(open("do", "Record four short videos at https://team.example/record — why Sam: it is your face and your voice on camera", "2026-11-12")).toBeUndefined();
     expect(open("do", "Sync TikTok on tiktok.com — why Sam: the server browser sign-in hit TikTok's phone check, and only your Chrome holds the session", "2026-11-12")).toBeUndefined();
-    expect(open("provide", "A wider Cloudflare key — why Sam: only the account owner can make a key wider than ours — secret: acme CF_WIDE_KEY", "2026-11-12")).toBeUndefined();
+    expect(open("provide", "A wider Cloudflare key at dash.cloudflare.com/profile/api-tokens — why Sam: only the account owner can make a key wider than ours — secret: acme CF_WIDE_KEY", "2026-11-12")).toBeUndefined();
   });
   it("leaves older hands asks alone, and the persona rule says it", () => {
     expect(open("do", "Sign in to x.com on your Mac — steps: one tap", "2026-11-11")).toBeUndefined();
@@ -128,23 +128,54 @@ describe("rule 11: every ask links to where he acts (E948-S85)", () => {
     // a spine on GitHub is where the team writes, not where he acts
     expect(open("do", "Approve the five items in Bitwarden — context: https://github.com/acme/team/blob/HEAD/docs/spines/x.md#L4 — why Sam: only you hold the vault", "2026-11-14")).toMatch(/has no link/);
   });
-  it("lets through a link, a bare site, a key box, a Mac list ticket, or an answer on the card itself", () => {
+  it("lets through a link or a bare site; a key box, a Mac list ticket or an answer on the card alone is nothing to check (E948-S256)", () => {
     expect(open("do", "http://host1.example.com:9196/t/E907-S3/ : say yes once on your Mac — why Sam: only you hold your vault", "2026-11-14")).toBeUndefined();
     expect(open("do", "Sign in to x.com once — why Sam: the server browser hit the phone check", "2026-11-14")).toBeUndefined();
-    expect(open("provide", "The Stripe key — why Sam: only the account owner can make it — secret: memo STRIPE_SECRET_KEY", "2026-11-14")).toBeUndefined();
-    expect(open("do", "Move the five logins on your Mac — why Sam: only you hold your vault — label: needs Mac agent", "2026-11-14")).toBeUndefined();
-    expect(open("provide", "You talk: for five minutes, by voice note, what does alignment mean to you? — why Sam: only you can say what it means to you", "2026-11-14")).toBeUndefined();
+    expect(open("provide", "The Stripe key — why Sam: only the account owner can make it — secret: memo STRIPE_SECRET_KEY", "2026-11-14")).toMatch(/^nothing to check: it shows Sam only text/);
+    expect(open("do", "Move the five logins on your Mac — why Sam: only you hold your vault — label: needs Mac agent", "2026-11-14")).toMatch(/^nothing to check/);
+    expect(open("provide", "You talk: for five minutes, by voice note, what does alignment mean to you? — why Sam: only you can say what it means to you", "2026-11-14")).toMatch(/^nothing to check/);
   });
   it("holds an approve or decide ask that sends him to a page it does not link; one with no page to see passes", () => {
     expect(open("decide", 'Read the round 4 deck and pick one of the two layouts — context: you asked "show me the deck before it goes" — options: A; B — recommend: A', "2026-11-14")).toMatch(/does not link it/);
     expect(open("decide", 'Read the round 4 deck https://deck.example/r4 and pick one of the two layouts — context: you asked "show me the deck before it goes" — options: A; B — recommend: A', "2026-11-14")).toBeUndefined();
     expect(open("decide", 'Look at the draft and pick one — context: [the draft](docs/status/draft.html) — you asked "show me the draft" — options: A; B — recommend: A', "2026-11-14")).toBeUndefined();
-    expect(open("approve", "Approve per item the fixes in [secrets.md](../inventory/secrets.md) Surprises — why Sam: it widens or narrows access", "2026-11-14")).toBeUndefined();
+    // the line's own markdown link does not reach the card's words: nothing to check there (E948-S256)
+    expect(open("approve", "Approve per item the fixes in [secrets.md](../inventory/secrets.md) Surprises — why Sam: it widens or narrows access", "2026-11-14")).toMatch(/^nothing to check/);
     expect(open("decide", "Buy socialapp.dev, $16.40 the first year? — options: A buy; B skip — recommend: A — why Sam: it is money on your card", "2026-11-14")).toBeUndefined();
-    expect(open("approve", "Open Memo to testers as you set the date — why Sam: it publishes in your name", "2026-11-14")).toBeUndefined();
+    // E948-S256: one with no page to see is held all the same, text alone is nothing to check
+    expect(open("approve", "Open Memo to testers as you set the date — why Sam: it publishes in your name", "2026-11-14")).toMatch(/^nothing to check/);
   });
   it("answered lines are history, and every persona reads the rule", () => {
     expect(askGateProblem(parseAsks("## Waiting on\n\n- [answered ROOT-A2 2026-11-14 @Sam] Scan the QR code — answer: done")[0])).toBeUndefined();
     expect(ASK_GATE_RULE).toMatch(/Every ask links to where he acts/);
+  });
+});
+
+describe("rule 16: every card and ask shows something to check (E948-S256)", () => {
+  // his voice note vn_ed394956 on an urgent answer card, 5 Dec: "all the cards need to give me a URL at least"
+  const TEXT_ONLY =
+    "Urgent. The answer to your urgent ask, which the team closed before you saw it: Another TikTok he sent: a cliff-top estate on the Asturian coast. What changed: the team closed it before you saw it; its answer is below. — label: urgent — about: Another TikTok he sent — options: Got it: nothing more to do | Not enough: say what you still need — context: his urgent ask answered, desk note desk/inbox/2026-12-04-host1-another.md";
+  it("holds the text-only urgent answer card as it reached him, whatever its kind or date, and lets its linked answer through", () => {
+    expect(open("decide", TEXT_ONLY, "2026-12-04")).toMatch(/^nothing to check: .*vn_ed394956/);
+    expect(open("decide", TEXT_ONLY.replace("Asturian coast.", "Asturian coast: https://trips.example.com/sea/#tablizo ."), "2026-12-04")).toBeUndefined();
+    expect(open("approve", A9, "2026-10-01")).toMatch(/^nothing to check/);
+  });
+  it("a picture, a page path or a runbook in steps counts; a spine on GitHub does not", () => {
+    expect(open("decide", "Which logo? — context: [the two](docs/status/logos.webp) — options: A; B — recommend: A — why Sam: it is your brand", "2026-11-10")).toBeUndefined();
+    expect(open("do", "Rotate the key — steps: follow [the runbook](docs/runbooks/rotate.md) — why Sam: only you hold the account", "2026-11-10")).toBeUndefined();
+    expect(open("decide", "Keep it? — context: https://github.com/acme/team/blob/HEAD/docs/spines/x.md#L4 — options: A; B — recommend: A — why Sam: it is money", "2026-11-10")).toMatch(/^nothing to check/);
+  });
+  it("a link the question opens with is the card's link: it passes and the card shows it", () => {
+    const line = "- [ask X-A34: decide @Sam since 2026-12-03] [Your inbox, the page that froze](https://social.example.com/inbox) : You decide: where did it freeze? Why: you said \"the page stopped responding\" — options: Phone: fix the phone | Laptop: fix the laptop — about: where your inbox froze";
+    const [a] = parseAsks(`## Waiting on\n\n${line}`);
+    expect(a.context).toBe("https://social.example.com/inbox");
+    expect(a.contextLabel).toBe("Your inbox, the page that froze");
+    expect(askGateProblem(a)).toBeUndefined();
+  });
+  it("the review gate shares the rule: no evidence link and no picture is nothing to check", async () => {
+    const { evidenceProblem } = await import("../src/review/card.js");
+    expect(evidenceProblem({ delivered: [] } as never)).toMatch(/^nothing to check/);
+    expect(evidenceProblem({ delivered: [], evidenceUrl: "https://team.example/x#a" } as never)).toBeUndefined();
+    expect(evidenceProblem({ delivered: [], screenshot: "shot.webp" } as never)).toBe("the evidence link is missing");
   });
 });

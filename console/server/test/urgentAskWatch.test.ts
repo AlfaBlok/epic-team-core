@@ -211,13 +211,18 @@ describe("every urgent card quotes his words and their source, and passes the as
       expect(r.cards).toHaveLength(3);
       const { quote, source } = hisWordsOf(r.note);
       expect(source).toBe(what === "a Log link" ? "Log/2026-12-02.md#^e-8a16ff" : "call_e3dcf74d");
-      for (const c of r.cards) {
-        expect(c).toContain(`Your words: "${quote}" (${source}).`);
-        expect(gate(c)).toBeUndefined();
-      }
+      for (const c of r.cards) expect(c).toContain(`Your words: "${quote}" (${source}).`);
+      // E948-S256: the received and desk-answer cards link the team's page; an answer with no link of its own is held as
+      // "nothing to check" (vn_ed394956) until its team adds the link, and passes once it has one
+      expect(r.cards[0]).toMatch(/Where the team works on it: https?:\/\/\S+\/milestones\//);
+      expect(gate(r.cards[0])).toBeUndefined();
+      expect(gate(r.cards[1])).toBeUndefined();
+      expect(gate(r.cards[2])).toMatch(/^nothing to check/);
+      const linked = r.cards[2].replace("platform 5,", "platform 5 (https://trains.example.com/n),");
+      expect(gate(linked)).toBeUndefined();
       // the card as it was before (topic only) was held on 2 Dec as "does not name what of his it answers"; an answer
       // to his urgent ask now answers him by construction, so the gate never holds it (a held answer was dropped as "not his ask")
-      expect(gate(r.cards[2].replace(yourWords(r.note), ""))).toBeUndefined();
+      expect(gate(linked.replace(yourWords(r.note), ""))).toBeUndefined();
     });
 
   it("a long quote is cut to fit, and a note with only a source id still names it", () => {
@@ -533,7 +538,7 @@ describe("an urgent answer stays an open card until he answers it, says what cha
   });
 
   it("an answer card is never held by the gate as not his ask or as a repeat of what he decided", () => {
-    const q = "Urgent. The answer to your urgent ask, which the team closed before you saw it: R-1. What changed: new answer, 'x'. The team's words on TR-A1: dropped, you already answered TR-A0 ('Got it')";
+    const q = "Urgent. The answer to your urgent ask, which the team closed before you saw it: R-1. What changed: new answer, 'x'. The result: https://trips.example.com/r1 . The team's words on TR-A1: dropped, you already answered TR-A0 ('Got it')";
     const [a] = parseAsks(`## Waiting on\n- [ask TR-A9: decide @Sam since 2026-12-04] ${q} — label: urgent — about: your train north — options: Got it: nothing more to do | Not enough: say what you still need`);
     expect(askGateProblem(a)).toBeUndefined();
   });

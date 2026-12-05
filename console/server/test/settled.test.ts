@@ -88,7 +88,7 @@ describe("M2-21 settled flag", () => {
 
   it("waiting-on-owner hides a settled milestone's items globally, not when scoped or includeSettled", async () => {
     // asks come from the spines (no Needs the owner rows): one coded ask in each milestone's spine.
-    const spine = (n: string) => `# EPIC-${n}: ${n}\n\n## Current State\n\nStatus: active\nWaiting on: Sam: E${n}-A1\n\n## Waiting on\n\n- [ask E${n}-A1: decide @Sam since 2026-11-01] q ${n}? — recommend: yes\n`;
+    const spine = (n: string) => `# EPIC-${n}: ${n}\n\n## Current State\n\nStatus: active\nWaiting on: Sam: E${n}-A1\n\n## Waiting on\n\n- [ask E${n}-A1: decide @Sam since 2026-11-01] q ${n}? — recommend: yes https://team.example.com/q\n`;
     t = tempApp({ repos: { r: { "docs/a.md": spine("1"), "docs/b.md": spine("2") } } });
     const a = await mk("A", { path: "docs/a.md" });
     const b = await mk("B", { path: "docs/b.md" });

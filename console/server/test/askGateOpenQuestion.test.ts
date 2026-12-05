@@ -12,10 +12,10 @@ const viaApi = (question: string, proposedAction: string) => {
 const HIS = `"i asked for some task about my altamira video, haven't seen anythign about it was it lost????"`;
 
 describe("an open question that quotes his words reaches him", () => {
-  it("passes the two asks the desk was refused on 24 Nov", () => {
-    expect(viaApi(`Tell me how you think about the Altamira video task you asked for: what you asked, roughly when, and where you said it. Talk for a few minutes in a voice note. Why: your chat message today said ${HIS}.`, "File the task from your answer as one ready row, linked to the PatronBTC video project, and say where it landed; if it was lost, add the case to the lost-request checks.")).toBeUndefined();
-    expect(viaApi(`Tell me how you think about the Altamira video task: what you want done, and where you first asked for it. Talk for a few minutes in a voice note. Why: your chat today said ${HIS} and no task about it is in your notes or tickets of the last 14 days.`, "File the task from your answer as one ready row, linked to your Altamira2050 PatronBTC video project, and trace where the first request was lost.")).toBeUndefined();
-    expect(viaApi(`Where did your request go? Why: your chat today said ${HIS}.`, "Once your answer is in, file it ready; with your decision on this card we start.")).toBeUndefined();
+  it("passes the two asks the desk was refused on 24 Nov, once each links his message (E948-S256)", () => {
+    expect(viaApi(`Tell me how you think about the Altamira video task you asked for: what you asked, roughly when, and where you said it. Talk for a few minutes in a voice note. Your message: https://team.example.com/chat?focus=altamira . Why: your chat message today said ${HIS}.`, "File the task from your answer as one ready row, linked to the PatronBTC video project, and say where it landed; if it was lost, add the case to the lost-request checks.")).toBeUndefined();
+    expect(viaApi(`Tell me how you think about the Altamira video task: what you want done, and where you first asked for it. Talk for a few minutes in a voice note. Your message: https://team.example.com/chat?focus=altamira . Why: your chat today said ${HIS} and no task about it is in your notes or tickets of the last 14 days.`, "File the task from your answer as one ready row, linked to your Altamira2050 PatronBTC video project, and trace where the first request was lost.")).toBeUndefined();
+    expect(viaApi(`Where did your request go? https://team.example.com/chat?focus=altamira Why: your chat today said ${HIS}.`, "Once your answer is in, file it ready; with your decision on this card we start.")).toBeUndefined();
   });
 
   it("still holds an ask that cites his earlier answer", () => {

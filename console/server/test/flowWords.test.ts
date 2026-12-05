@@ -200,7 +200,7 @@ Waiting on: Sam: EPIC-907-A1, M5-A1
 
 ## Waiting on
 
-- [ask M5-A1: decide @Sam since 2026-10-24 row M5] Import authed cookies? — options: yes | no — recommend: yes — unblocks: M5 — context: notes.md
+- [ask M5-A1: decide @Sam since 2026-10-24 row M5] Import authed cookies? — options: yes | no — recommend: yes — unblocks: M5 — context: https://team.example.com/notes
 
 ## Issue Ledger
 
@@ -217,7 +217,7 @@ Status: active
 
 ## Waiting on
 
-- [ask EPIC-907-A1: approve @Sam since 2026-10-24] Does team.example.com load on your phone? — recommend: yes — unblocks: EPIC-907 — context: notes.md
+- [ask EPIC-907-A1: approve @Sam since 2026-10-24] Does team.example.com load on your phone? — recommend: yes — unblocks: EPIC-907 — context: https://team.example.com/notes
 `;
 const ROOT_ANSWERED = `# EPIC: home_repo
 

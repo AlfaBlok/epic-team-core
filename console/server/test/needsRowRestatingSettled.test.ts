@@ -22,7 +22,7 @@ Waiting on: none
 
 - [answered PLAN-5-A1 2026-10-26 @Unblocker] ${Q} (console Needs Sam nj_958bad5c, raised 2026-10-25 by the Delivery Manager, row E5-6) — answer: yes, as proposed
 - [answered PLAN-5-A2 2026-10-20 @Sam] Should the console show a weekly digest of persona runs to Sam? — answer: no
-- [ask PLAN-5-A3: approve @Sam since 2026-10-25] Can the Delivery Manager rotate the seat2 login token tonight? — recommend: yes — unblocks: E5-7
+- [ask PLAN-5-A3: approve @Sam since 2026-10-25] Can the Delivery Manager rotate the seat2 login token tonight? — recommend: yes — unblocks: E5-7 — details: https://team.example.com/x
 `;
 
 let reposRoot: string;

@@ -18,7 +18,7 @@ import type { Dispatcher } from "../src/t3/dispatcher.js";
  * through as feedback (the [feedback] line, the row reopened, the asker woken), and the answered card keeps its ask kind.
  */
 
-const A2 = "- [ask T9-A2: approve @Sam since 2026-10-20 row T5] Approve the two mockups? — recommend: yes — context: notes.md";
+const A2 = "- [ask T9-A2: approve @Sam since 2026-10-20 row T5] Approve the two mockups? — recommend: yes — context: https://team.example.com/notes";
 const spine = (status: string, asks: string[], t5 = "done (fed T9-A2)") => `# PLAN-9: Inbox spine
 
 Spine ID: inbox-root
@@ -42,21 +42,21 @@ ${asks.join("\n")}
 `;
 
 
-const ANSWERED = "- [answered T9-A2 2026-11-08 @Sam] Approve the two mockups? — recommend: yes — context: notes.md — answer: APPROVED";
+const ANSWERED = "- [answered T9-A2 2026-11-08 @Sam] Approve the two mockups? — recommend: yes — context: https://team.example.com/notes — answer: APPROVED";
 
 describe("changeAnswer(feedback)", () => {
   it("rewrites the [answered … APPROVED] line as his [feedback] line and reopens the row the ask named", () => {
     const e = changeAnswer(spine("active", [ANSWERED]), { id: "x", source: "ask", question: "Approve the two mockups?", code: "T9-A2", row: "T5" }, "simpler, one logo", "2026-11-09", "Sam", true);
     expect(e.how).toBe("rewrite");
     if (e.how !== "rewrite") return;
-    expect(e.text).toContain("- [feedback T9-A2 2026-11-09 @Sam] Approve the two mockups? — recommend: yes — context: notes.md — feedback: simpler, one logo\n");
+    expect(e.text).toContain("- [feedback T9-A2 2026-11-09 @Sam] Approve the two mockups? — recommend: yes — context: https://team.example.com/notes — feedback: simpler, one logo\n");
     expect(e.text).not.toContain("APPROVED");
     expect(e.reopened).toEqual({ row: "T5", was: "done (fed T9-A2)" });
     expect(e.text).toContain("| T5 | Mockups and logos | Sam go | active (feedback T9-A2 by Sam 2026-11-09, round 2: simpler, one logo) |");
   });
   it("a plain change still rewrites the answer in place and reopens nothing", () => {
     const e = changeAnswer(spine("active", [ANSWERED]), { id: "x", source: "ask", question: "Approve the two mockups?", code: "T9-A2", row: "T5" }, "DENIED", "2026-11-09");
-    expect(e.how === "rewrite" && e.text).toContain("[answered T9-A2 2026-11-09 @Sam] Approve the two mockups? — recommend: yes — context: notes.md — answer: DENIED");
+    expect(e.how === "rewrite" && e.text).toContain("[answered T9-A2 2026-11-09 @Sam] Approve the two mockups? — recommend: yes — context: https://team.example.com/notes — answer: DENIED");
     expect(e.how === "rewrite" && e.reopened).toBeFalsy();
   });
 });

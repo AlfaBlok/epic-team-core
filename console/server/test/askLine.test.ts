@@ -31,7 +31,7 @@ import type { WaitingItem } from "../src/inbox/waiting.js";
  */
 
 const ASK =
-  "- [ask E905-A9: approve @Sam since 2026-11-10 row E905-S3] Improvement request: a link to the campaign page on the site — label: improvement request — to: EpicTeam — campaign: Launch campaign — done means: the site's home links to the campaign page — context: the launch posts point at a page nobody can reach from the site — recommend: yes, a small change on the site — why Sam: it spends EpicTeam's time on SocialApp's campaign — unblocks: E905-S3, the launch posts";
+  "- [ask E905-A9: approve @Sam since 2026-11-10 row E905-S3] Improvement request: a link to the campaign page on the site — label: improvement request — to: EpicTeam — campaign: Launch campaign — done means: the site's home links to the campaign page — context: the launch posts point at a page nobody can reach from the site — recommend: yes, a small change on the site https://soc.example.com/launch — why Sam: it spends EpicTeam's time on SocialApp's campaign — unblocks: E905-S3, the launch posts";
 
 describe("the ask line", () => {
   it("reads the label and its fields apart from the question and the other fields", () => {
@@ -40,7 +40,7 @@ describe("the ask line", () => {
     expect(a.improvement).toEqual({ to: "EpicTeam", campaign: "Launch campaign", doneMeans: "the site's home links to the campaign page" });
     expect(a.question).toBe("Improvement request: a link to the campaign page on the site");
     expect(a.unblocks).toBe("E905-S3, the launch posts");
-    expect(a.recommend).toBe("yes, a small change on the site");
+    expect(a.recommend).toBe("yes, a small change on the site https://soc.example.com/launch");
   });
 
   it("without the label (or an Improvement request: lead) the same fields stay words of the question", () => {
@@ -332,10 +332,10 @@ describe("one kind: hand-made and console-made requests read the same", () => {
     const gated = (line: string) => askGateProblem(parseAsks(`## Waiting on\n${line}`)[0]);
     const base = `- [ask E905-A9: approve @Sam since ${today} row E905-S3] Improvement request: a pin action — label: improvement request — to: EpicTeam — campaign: Launch — why Sam: it spends money on EpicTeam's time`;
     expect(gated(base)).toMatch(/improvement request that does not cite Sam's words/);
-    expect(gated(`${base} — context: Sam said "we should have pinned tweets" on WhatsApp`)).toBeUndefined();
-    expect(gated(`${base} — context: his voice note vn_90e52231`)).toBeUndefined();
+    expect(gated(`${base} — context: Sam said "we should have pinned tweets" on WhatsApp https://soc.example.com/pins`)).toBeUndefined();
+    expect(gated(`${base} — context: his voice note vn_90e52231 https://soc.example.com/pins`)).toBeUndefined();
     // an ordinary approve ask keeps the old rule: a tier reason carries it
-    expect(gated(`- [ask E905-A8: approve @Sam since ${today}] Buy the domain — why Sam: it costs money`)).toBeUndefined();
+    expect(gated(`- [ask E905-A8: approve @Sam since ${today}] Buy the domain acme.dev — why Sam: it costs money`)).toBeUndefined();
   });
 
   it("carries the words the ask cites in the note's approved:", () => {

@@ -23,7 +23,7 @@ Waiting on: Sam (EPIC-910-A7)
 
 ## Waiting on
 
-- [ask EPIC-910-A7: approve @Sam since 2026-10-20 row S4] Rebuild the relay on host1? — recommend: approve — unblocks: poly-maker/E904-S3 and S4 here — context: notes.md
+- [ask EPIC-910-A7: approve @Sam since 2026-10-20 row S4] Rebuild the relay on host1? — recommend: approve https://team.example.com/relay — unblocks: poly-maker/E904-S3 and S4 here — context: notes.md
 
 ## Issue Ledger
 

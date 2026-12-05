@@ -24,7 +24,7 @@ Waiting on: Sam (see Waiting on)
 
 ## Waiting on
 
-- [ask E${ex(n)}-A1: decide @Sam since 2026-10-22 row T1] Question ${n} — unblocks: T1
+- [ask E${ex(n)}-A1: decide @Sam since 2026-10-22 row T1] Question ${n} — unblocks: T1 — details: https://team.example.com/x
 
 ## Issue Ledger
 

@@ -2,7 +2,7 @@ import { copyPasteInText } from "../steps/copyPaste.js";
 import { untappableProblem } from "../inbox/untappable.js";
 import { stripInline } from "../adapters/markdown.js";
 import { hostOf, ownerName, sites } from "../identity.js";
-import { hasPlaceLink, hisWordsAlreadyAsk } from "../inbox/askGate.js";
+import { hasPlaceLink, hisWordsAlreadyAsk, nothingToCheckProblem } from "../inbox/askGate.js";
 import { repeatOf, type PriorAnswer } from "../inbox/askRepeat.js";
 import { aboutProblem } from "../inbox/about.js";
 import { firstAsk, PICK_QUESTION } from "./cardKind.js";
@@ -622,6 +622,9 @@ export function decisionLinkProblem(decision: string): string | undefined {
 /** Why the evidence cannot be judged: none, GitHub only, or a dry run (L-47). Undefined when it is a live, non-GitHub URL. */
 export function evidenceProblem(c: CardFields | undefined, rowText = ""): string | undefined {
   if (!c) return undefined;
+  // E948-S256: the floor the ask gate shares: no live link and no picture is "nothing to check"
+  const none = nothingToCheckProblem([c.evidenceUrl], [c.screenshot]);
+  if (none) return none;
   if (!c.evidenceUrl) return c.evidence ? "the evidence is not a link" : "the evidence link is missing";
   if (!/^https?:\/\//i.test(c.evidenceUrl)) return "the evidence is not an http link";
   if (isGithubUrl(c.evidenceUrl)) return "the evidence is a GitHub page, it needs the live thing or an evidence page";

@@ -1,5 +1,5 @@
 import type { DB } from "../db.js";
-import { ownerName } from "../identity.js";
+import { ownerName, sites } from "../identity.js";
 
 /**
  * The owner, after an urgent ask of his went unanswered: "I didn't get anything urgent in my inbox, and I didn't get
@@ -198,11 +198,20 @@ export function yourWords(n: Pick<UrgentNoteSeen, "body" | "source">): string {
 const hhmm = (iso: string) => `${iso.slice(11, 16)} UTC`;
 const testLead = (test: boolean) => (test ? "TEST. " : "");
 const OPTIONS = "options: Got it: nothing more to do | Not enough: say what you still need";
+/**
+ * E948-S256 (his voice note vn_ed394956, 5 Dec: "all the cards need to give me a URL at least"): a received or desk-answer
+ * card links the team's page where his ask is worked, so it is never text alone. An answer card links its result, or the
+ * ask gate holds it as "nothing to check" and its team is told to add the link.
+ */
+export function teamPageOf(n: Pick<UrgentNoteSeen, "milestoneId" | "about">): string {
+  const base = sites().teamUrl.replace(/\/+$/, "");
+  return base && n.milestoneId ? ` Where the team works on it: ${base}/milestones/${encodeURIComponent(n.milestoneId)}?focus=${encodeURIComponent(topicOf(n.about).slice(0, 60))} .` : "";
+}
 
 export function ackQuestion(n: UrgentNoteSeen, arrivedAt: string): string {
   return (
     `Urgent. ${testLead(!!n.test)}Your urgent ask reached ${n.team} at ${hhmm(arrivedAt)}: ${topicOf(n.about)}.${yourWords(n)} ` +
-    `Its manager works on it now, and the answer comes here and on WhatsApp. If it cannot answer within 10 minutes, the desk answers you itself.` +
+    `Its manager works on it now, and the answer comes here and on WhatsApp. If it cannot answer within 10 minutes, the desk answers you itself.${teamPageOf(n)}` +
     ` — label: urgent — about: ${topicOf(n.about)} — ${OPTIONS} — context: his urgent ask, desk note ${n.file}`
   );
 }
@@ -214,6 +223,7 @@ export function fallbackQuestion(n: UrgentNoteSeen, why: string, rescued?: strin
     `Urgent. ${testLead(!!n.test)}${n.team} could not answer your urgent ask in time, so the desk answers itself: ${topicOf(n.about)}.${yourWords(n)} ` +
     `Why: ${plain(why, 200)}. What the desk has now: ${whatWeHave(n.body)}. ` +
     (rescued ? `The desk woke ${rescued} to answer it in full; that answer comes here and on WhatsApp too.` : `The desk keeps it open and tells you here and on WhatsApp when it is answered.`) +
+    teamPageOf(n) +
     ` — label: urgent — about: ${topicOf(n.about)} — ${OPTIONS} — context: his urgent ask, desk note ${n.file}`
   );
 }

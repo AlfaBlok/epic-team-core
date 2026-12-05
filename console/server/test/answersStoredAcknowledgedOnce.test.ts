@@ -20,9 +20,9 @@ import { createRepoPuller } from "../src/cycle/repoPull.js";
  * serialised across the console.
  */
 
-const A1 = "- [ask T9-A1: decide @Sam since 2026-10-20 row T4] Ship with one logger or two? — options: one | two — recommend: one — context: notes.md";
-const A2 = "- [ask T9-A2: decide @Sam since 2026-10-20 row T5] Keep the old dashboard? — options: keep | drop — recommend: drop — context: notes.md";
-const A3 = "- [ask T9-A3: decide @Sam since 2026-10-22 row T6] Rename the bucket? — options: yes | no — recommend: yes — context: notes.md";
+const A1 = "- [ask T9-A1: decide @Sam since 2026-10-20 row T4] Ship with one logger or two? — options: one | two — recommend: one — context: https://team.example.com/notes";
+const A2 = "- [ask T9-A2: decide @Sam since 2026-10-20 row T5] Keep the old dashboard? — options: keep | drop — recommend: drop — context: https://team.example.com/notes";
+const A3 = "- [ask T9-A3: decide @Sam since 2026-10-22 row T6] Rename the bucket? — options: yes | no — recommend: yes — context: https://team.example.com/notes";
 const spine = (asks: string[]) => `# PLAN-9: Inbox spine
 
 Spine ID: inbox-root

@@ -226,7 +226,8 @@ export function askGateProblem(a: GateAsk): string | undefined {
   if (a.state && a.state !== "open") return undefined;
   // 11. no link to where he acts: held whatever its date, after the other rules' reasons (E948-S85).
   // 14. a duplicate of the one GitHub sign-in alarm comes first: rewriting it would not make it his.
-  return outageProblem(a) ?? wordsOrButtonsProblem(a) ?? linkProblem(a) ?? browserPromptProblem(a) ?? choiceLinkProblem(a) ?? tappableProblem(a) ?? aboutLineProblem(a);
+  // 16. (E948-S256) nothing to check: every open ask shows a link or a picture, after the other rules' more precise reasons.
+  return outageProblem(a) ?? wordsOrButtonsProblem(a) ?? linkProblem(a) ?? browserPromptProblem(a) ?? choiceLinkProblem(a) ?? tappableProblem(a) ?? aboutLineProblem(a) ?? askNothingToCheck(a);
 }
 
 /** The step happens in his own signed-in browser: his sign-in, his Chrome or browser, his account on a site. */
@@ -342,6 +343,11 @@ const SENDS_HIM = /\b(?:read|open|look(?:s|ing)? at|review|watch|listen to|try|t
 const isWebPlace = (u: string) => !SPINE_ON_GITHUB.test(u);
 /** Whether a text links a place the owner can open (a web address, never a spine on GitHub); markdown links count by their target. */
 export const hasPlaceLink = (t: string) => [...t.replace(/\[[^\]]*\]\(([^)\s]+)\)/g, " $1 ").matchAll(WEB_LINK)].some((m) => isWebPlace(m[0]));
+/** A document the card shows as a link (a runbook in `steps:`, a page or picture in `context:`), never a spine. */
+function docLinkOf(a: GateAsk): boolean {
+  const mdTargets = [...text(a.question, a.contextText, a.steps, a.recommend).matchAll(/\]\(([^)\s]+)\)/g)].map((m) => m[1]);
+  return [a.context, a.stepsLink, ...mdTargets].some((p) => !!p && DOC_PATH.test(p) && !SPINE_PATH.test(p));
+}
 function webLinks(a: GateAsk): string[] {
   const all = text(a.question, a.contextText, a.context, a.why, a.impact, a.risk, a.recommend, ...(a.options ?? []), a.steps, a.stepsLink);
   return [...all.matchAll(WEB_LINK)].map((m) => m[0]).filter(isWebPlace);
@@ -355,9 +361,7 @@ export function linkProblem(a: GateAsk): string | undefined {
   if (a.state && a.state !== "open") return undefined;
   const kind = a.ask.toLowerCase();
   const links = webLinks(a);
-  // a document the card shows as a link (a runbook in `steps:`, a page in `context:`), never a spine
-  const mdTargets = [...text(a.question, a.contextText, a.steps, a.recommend).matchAll(/\]\(([^)\s]+)\)/g)].map((m) => m[1]);
-  const docLink = [a.context, a.stepsLink, ...mdTargets].some((p) => !!p && DOC_PATH.test(p) && !SPINE_PATH.test(p));
+  const docLink = docLinkOf(a);
   if (kind === "do" || kind === "provide") {
     if (links.length || docLink || a.secret || a.macAgent) return undefined;
     if (ON_THE_CARD.test(text(a.question, a.contextText, a.steps, a.recommend))) return undefined;
@@ -374,6 +378,35 @@ export function linkProblem(a: GateAsk): string | undefined {
     `it sends ${ownerName()} to read, open or try something but does not link it: put the page he judges in the ask ` +
     `(a full https link or the document's path in \`context:\`; a spine on GitHub does not count) (his voice note of 12 Nov: "I need to see a link")`
   );
+}
+
+/** The hold's first words, shared by the ask gate and the review gate (review/card.ts evidenceProblem). */
+export const NOTHING_TO_CHECK = "nothing to check";
+/**
+ * E948-S256, the one rule of the ask gate and the review gate (his voice note vn_ed394956 on an urgent answer card, 5 Dec: "all the cards
+ * need to give me a URL at least, or need to show me something to go check. A card that which has just text inside is
+ * rarely correct."): a card or ask shows him a link (a web address, never a spine on GitHub) or a picture; text alone is
+ * held, and its owner told the way every hold is. Undefined when one of `links` is a place or `pictures` has one.
+ */
+export function nothingToCheckProblem(links: (string | null | undefined)[], pictures: (string | null | undefined)[] = []): string | undefined {
+  if (links.some((u) => !!u && /^https?:\/\//i.test(u) && isWebPlace(u)) || pictures.some((p) => !!p?.trim())) return undefined;
+  return (
+    `${NOTHING_TO_CHECK}: it shows ${ownerName()} only text, no link and no picture: put the live page, site or picture he checks on it ` +
+    `(a full https link, or a picture; a spine on GitHub does not count) ` +
+    `(his voice note vn_ed394956, 5 Dec: "all the cards need to give me a URL at least, or need to show me something to go check")`
+  );
+}
+
+/**
+ * 16. Rule 16 for an ask, any kind and any date: a web address in its words (rule 11's links: a bare site like x.com
+ * counts), or a page, picture or runbook it shows as a link (`context:`, `steps:`). A steps page or runbook carries his
+ * hands' steps, so the page is the thing to check. Nothing else is exempt: not a key box, a Mac list ticket, nor "answer
+ * on this card".
+ */
+export function askNothingToCheck(a: GateAsk): string | undefined {
+  if (a.state && a.state !== "open") return undefined;
+  if (webLinks(a).length || docLinkOf(a)) return undefined;
+  return nothingToCheckProblem([]);
 }
 
 function wordsOrButtonsProblem(a: GateAsk): string | undefined {

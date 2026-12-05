@@ -112,7 +112,7 @@ describe("T6-S59 cachedRunner: a changed repo is scanned at most every minGapMs"
 
 // ---------- the read model ----------
 
-const ASK = (code: string) => `- [ask ${code}: decide @Sam since 2026-10-30] Ship it? — options: yes | no — recommend: yes — why Sam: product call`;
+const ASK = (code: string) => `- [ask ${code}: decide @Sam since 2026-10-30] Ship it? — options: yes | no — recommend: yes — why Sam: product call — details: https://team.example.com/x`;
 const SPINE = (code: string) => `# PLAN-7: Fold\nSpine ID: PLAN-7\n\n## Current State\n\nOwner: Delivery manager\nStatus: active\n\n## Waiting on\n\n${ASK(code)}\n`;
 
 describe("T6-S59 refresher: a moved stamp is re-read at most every rescanGapMs", () => {

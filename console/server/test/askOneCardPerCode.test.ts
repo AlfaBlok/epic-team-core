@@ -13,7 +13,7 @@ import { createStore, type Milestone } from "../src/store.js";
 // after E906-S228 moved its line from EPIC-906 to EPIC-9105. The console keyed an ask by its spine path: the old path's record
 // (a tree read before the move) stayed next to the new one. A coded ask is one card per repo and code.
 const Q = "You approve the kernel plan, or say what to change?";
-const LINE = `- [ask E906-A16: approve @Sam since 2026-11-01] ${Q} — recommend: yes`;
+const LINE = `- [ask E906-A16: approve @Sam since 2026-11-01] ${Q} — recommend: yes — details: https://team.example.com/x`;
 const doc = (title: string, asks: string[]) => `# ${title}\n\n## Current State\n\nStatus: active\nWaiting on: none\n\n## Waiting on\n\n${asks.join("\n")}\n`;
 
 let reposRoot: string;
@@ -30,7 +30,7 @@ afterEach(() => {
   fs.rmSync(reposRoot, { recursive: true, force: true });
 });
 
-const spinesOf = (code: string) => [{ code, who: "Sam", ask: "approve", question: Q, since: "2026-11-01", state: "open" }];
+const spinesOf = (code: string) => [{ code, who: "Sam", ask: "approve", question: Q, context: "https://team.example.com/x", since: "2026-11-01", state: "open" }];
 
 describe("E948-S182 one ask is one card, even after its line moves to another epic", () => {
   it("a stale tree of the old epic still holding the moved line: one card, the new path's", async () => {

@@ -27,7 +27,7 @@ Waiting on: Sam (INBOX-A1)
 
 ## Waiting on
 
-- [ask INBOX-A1: approve @Sam since 2026-10-22 row T1] Drop the old archive (irreversible)? — rollback: none — recommend: approve — unblocks: T1 — context: notes.md
+- [ask INBOX-A1: approve @Sam since 2026-10-22 row T1] Drop the old archive (irreversible)? — rollback: none — recommend: approve — unblocks: T1 — context: https://team.example.com/notes
 - [answered INBOX-A2 2026-10-22 @Delivery-Manager] Restart the relay on host1? — answer: restarted — why: reversible, inside the goal — rollback: systemctl start relay
 - [answered INBOX-A3 2026-10-21 @Sam] Use pg1? — answer: yes
 - [answered INBOX-A4 2026-10-21 @steward · done 2026-10-22 abc1234] Bump the cache size? — answer: 2 GiB

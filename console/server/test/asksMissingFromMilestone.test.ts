@@ -25,7 +25,7 @@ afterEach(() => {
 
 const CHILD = "docs/spines/product.md";
 const SPINE = (...lines: string[]) => `# PLAN-7: Product\n\n## Current State\n\nStatus: active\n\n## Waiting on\n\n${lines.join("\n")}\n`;
-const ASK = "- [ask PLAN-7-A20: approve @Sam since 2026-11-29 row PLAN-7-T53] Do we invite each payer to a call? — recommend: yes — unblocks: PLAN-7-T53 — why Sam: it puts him on a call with a customer, only he can give his time — about: a call with each payer";
+const ASK = "- [ask PLAN-7-A20: approve @Sam since 2026-11-29 row PLAN-7-T53] Do we invite each payer to a call? — recommend: yes — unblocks: PLAN-7-T53 — why Sam: it puts him on a call with a customer, only he can give his time — about: a call with each payer — details: https://team.example.com/x";
 
 const node = (key: string, o: Partial<TreeNode> = {}): TreeNode => ({ key, id: key, kind: "spine", title: key, status: "active", color: "blue", children: [], flags: [], ...o });
 
@@ -68,7 +68,7 @@ describe("an open coded ask spines.py's waiting_on lacks", () => {
   const entry = (code: string, question: string, state = "answered") => ({ code, who: "Sam", ask: "do", question, state });
 
   it("still reaches the owner from the file (a two-row tag, or a line newer than the last run)", () => {
-    put(SPINE("- [ask PLAN-9-A24: do @Sam since 2026-11-29 row PLAN-9-T15, PLAN-9-T18] Press Send on the reminder to the accountant? — unblocks: PLAN-9-T15", "- [answered PLAN-9-A23 2026-11-27 @Sam] Fix the list?"));
+    put(SPINE("- [ask PLAN-9-A24: do @Sam since 2026-11-29 row PLAN-9-T15, PLAN-9-T18] Press Send on the reminder to the accountant? — unblocks: PLAN-9-T15 — details: https://team.example.com/x", "- [answered PLAN-9-A23 2026-11-27 @Sam] Fix the list?"));
     const asks = asksFor(tmp, CHILD, [entry("PLAN-9-A23", "Fix the list?")]);
     expect(asks.map((a) => [a.code, a.state])).toEqual([
       ["PLAN-9-A23", "answered"],
@@ -79,9 +79,9 @@ describe("an open coded ask spines.py's waiting_on lacks", () => {
   });
 
   it("an ask spines.py lists is not added twice, and an uncoded line stays spines.py's call", () => {
-    put(SPINE("- [ask PLAN-9-A24: do @Sam since 2026-11-29 row PLAN-9-T15] Press Send?", "- [ask: decide @Sam since 2026-11-29] Which one?"));
+    put(SPINE("- [ask PLAN-9-A24: do @Sam since 2026-11-29 row PLAN-9-T15] Press Send? — details: https://team.example.com/x", "- [ask: decide @Sam since 2026-11-29] Which one?"));
     const asks = asksFor(tmp, CHILD, [entry("PLAN-9-A24", "Press Send?", "open")]);
     expect(asks.map((a) => a.code)).toEqual(["PLAN-9-A24"]);
-    expect(parseAsks(SPINE("- [ask PLAN-9-A24: do @Sam since 2026-11-29 row PLAN-9-T15; PLAN-9-T18] Press Send?"), CHILD)[0]?.row).toBe("PLAN-9-T15");
+    expect(parseAsks(SPINE("- [ask PLAN-9-A24: do @Sam since 2026-11-29 row PLAN-9-T15; PLAN-9-T18] Press Send? — details: https://team.example.com/x"), CHILD)[0]?.row).toBe("PLAN-9-T15");
   });
 });

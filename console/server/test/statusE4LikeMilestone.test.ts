@@ -203,7 +203,7 @@ describe.skipIf(!SKILL)("T13-S10 E4 fixture through the API (spines.py)", () => 
     const p = (await call("POST", "/api/personas", { name: "Delivery Manager", remit: "runs it", model: "opus" })).json;
     const a = (await call("POST", "/api/assignments", { milestoneId: m.id, personaId: p.id, cadence: { type: "interval", everyMinutes: 60 } })).json;
     const run = (await call("POST", "/api/runs", { assignmentId: a.id, outcome: "blocked", threadId: "thread_run" })).json;
-    const nj = await call("POST", "/api/needs-owner", { runId: run.id, milestoneId: m.id, question: "Approve: Restore the stored settings (env) of the idle Deployer app ideascraper?", proposedAction: "restore env - why Sam: it restores secret settings" });
+    const nj = await call("POST", "/api/needs-owner", { runId: run.id, milestoneId: m.id, question: "Approve: Restore the stored settings (env) of the idle Deployer app ideascraper?", proposedAction: "restore env at https://team.example.com/env - why Sam: it restores secret settings" });
     expect(nj.status).toBe(409); // the fixture is no git checkout: nothing written, nothing recorded
 
     const st = (await call("GET", `/api/milestones/${m.id}/status`)).json;

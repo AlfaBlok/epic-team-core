@@ -17,9 +17,9 @@ vi.hoisted(async () => (await import("../src/identity.js")).setIdentity({ owner:
 
 /** an answer wakes the persona who asked, or steers its running session; once per response. */
 
-const A1 = "- [ask T9-A1: decide @Sam since 2026-10-20 row T4] Ship with one logger or two? — options: one | two — recommend: one — context: notes.md";
-const A2 = "- [ask T9-A2: approve @Sam since 2026-10-20 row T5] Deploy T5 in place of the old reader? — recommend: yes — context: notes.md";
-const A3 = "- [ask T9-A3: decide @Sam since 2026-10-21 row T6] Keep the old dashboard? — options: keep | drop — recommend: drop — context: notes.md";
+const A1 = "- [ask T9-A1: decide @Sam since 2026-10-20 row T4] Ship with one logger or two? — options: one | two — recommend: one — context: https://team.example.com/notes";
+const A2 = "- [ask T9-A2: approve @Sam since 2026-10-20 row T5] Deploy T5 in place of the old reader? — recommend: yes — context: https://team.example.com/notes";
+const A3 = "- [ask T9-A3: decide @Sam since 2026-10-21 row T6] Keep the old dashboard? — options: keep | drop — recommend: drop — context: https://team.example.com/notes";
 const spine = (status: string, asks: string[]) => `# PLAN-9: Inbox spine
 
 Spine ID: inbox-root
@@ -393,7 +393,7 @@ describe("API: an answer wakes or steers the asker", () => {
     // the owner writes the line in (on main): the spine's [answered] line is in the next wake prompt
     git(repo, ["checkout", "-q", "main"]);
     const f = path.join(repo, "docs/spines/root.md");
-    fs.writeFileSync(f, fs.readFileSync(f, "utf8").replace("- [ask T9-A1: decide @Sam since 2026-10-20 row T4]", "- [answered T9-A1 2026-10-25 @Sam]").replace(" — context: notes.md\n- [ask T9-A2", " — context: notes.md — answer: two\n- [ask T9-A2"));
+    fs.writeFileSync(f, fs.readFileSync(f, "utf8").replace("- [ask T9-A1: decide @Sam since 2026-10-20 row T4]", "- [answered T9-A1 2026-10-25 @Sam]").replace(" — context: https://team.example.com/notes\n- [ask T9-A2", " — context: https://team.example.com/notes — answer: two\n- [ask T9-A2"));
     git(repo, ["commit", "-q", "-am", "owner writes the answer"]);
     const after = (await call("POST", `/api/assignments/${dm.id}/wake?format=json`, {})).json.prompt as string; // b's wake is still running
     expect(after).not.toContain("NOT in the spine yet");
@@ -414,7 +414,7 @@ describe("API: an answer wakes or steers the asker", () => {
     const { call } = setup();
     const { m, b } = await seed(call);
     const run = (await call("POST", "/api/runs", { assignmentId: b.id, outcome: "blocked", threadId: "thread_run", endedAt: new Date().toISOString() })).json;
-    const raised = await call("POST", "/api/needs-owner", { runId: run.id, milestoneId: m.id, question: "Deploy now?", proposedAction: "deploy T4 - why Sam: it widens access" });
+    const raised = await call("POST", "/api/needs-owner", { runId: run.id, milestoneId: m.id, question: "Deploy now?", proposedAction: "deploy T4 at https://team.example.com/t4 - why Sam: it widens access" });
     expect(raised.status).toBe(201);
     const code = raised.json.ask.code;
     expect(code).toBe("T9-A4");

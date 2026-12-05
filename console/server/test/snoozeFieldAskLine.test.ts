@@ -12,7 +12,7 @@ import type { ReadConfig } from "../src/routes/read.js";
 
 /** Snooze a waiting ask (3 days / 1 week / 1 month): the date is written on its spine line; hidden and uncounted until then. */
 
-const ASK = "- [ask T9-A3: decide @Sam since 2026-10-22 row T6] Pick the launch date — context: the shop opens soon — recommend: Monday — unblocks: T6";
+const ASK = "- [ask T9-A3: decide @Sam since 2026-10-22 row T6] Pick the launch date — context: the shop opens soon — recommend: Monday — details: https://team.example.com/launch — unblocks: T6";
 const SPINE = `# PLAN-9: Inbox spine
 
 Spine ID: inbox-root

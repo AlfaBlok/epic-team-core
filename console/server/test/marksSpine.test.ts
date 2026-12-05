@@ -256,7 +256,7 @@ describe("E948-S40 his inbox shows the mark until the owner acts", () => {
           { id: "E948-S37", title: "The red line clip", status: "review (live abc1234)", evidence: `[clip](${LIVE})` },
           { id: "E948-S38", title: "Another card", status: "review", evidence: `[clip](${LIVE}?b)` },
         ],
-        ["## Waiting on", "", "- [ask E948-A8: decide @Sam] Is the flywheel the second red line? — options: A / B — since: 2026-11-10", ""],
+        ["## Waiting on", "", "- [ask E948-A8: decide @Sam] Is the flywheel the second red line? — options: A / B — since: 2026-11-10 — details: https://team.example.com/x", ""],
       ),
     });
     db = openDb(path.join(tmp, "console.db"));

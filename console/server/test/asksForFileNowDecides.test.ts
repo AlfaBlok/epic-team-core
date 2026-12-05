@@ -23,7 +23,7 @@ let tmp: string;
 beforeEach(() => (tmp = fs.mkdtempSync(path.join(os.tmpdir(), "e48s46-"))));
 afterEach(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
-const OPEN = (code: string, q: string) => `- [ask ${code}: decide @Sam since 2026-11-10] ${q} — options: yes | no — recommend: yes`;
+const OPEN = (code: string, q: string) => `- [ask ${code}: decide @Sam since 2026-11-10] ${q} — options: yes | no — recommend: yes — details: https://team.example.com/x`;
 const ANSWERED = (code: string, q: string) => `- [answered ${code} 2026-11-11 @Sam] ${q}`;
 const SPINE = (...lines: string[]) => `# PLAN-0: Social\nSpine ID: PLAN-0\n\n## Current State\n\nOwner: Delivery manager\nStatus: active\n\n## Waiting on\n\n${lines.join("\n")}\n`;
 const entry = (code: string, question: string, state = "open") => ({ code, who: "Sam", ask: "decide", question, state });

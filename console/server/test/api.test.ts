@@ -211,7 +211,7 @@ describe("needs-owner", () => {
     const item = await t.call("POST", "/api/needs-owner", {
       runId: run.id,
       milestoneId: m.id,
-      question: "Restart cloudflared?",
+      question: "Restart cloudflared? https://team.example.com/tunnel",
       proposedAction: "systemctl --user restart cloudflared - why Sam: it widens access",
     });
     expect(item.status).toBe(409);

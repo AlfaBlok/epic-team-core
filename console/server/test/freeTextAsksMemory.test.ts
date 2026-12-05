@@ -118,7 +118,7 @@ describe("T13-S4 free-text asks (social PLAN-0)", () => {
   });
 
   it("a coded ask on a row is the one item; the other Sam rows are defects, not counted", async () => {
-    const asks = `\n## Waiting on\n\n- [ask PLAN-0-A1: decide @Sam since 2026-10-24 row T0-S2] Which accounts do we post from? — options: personal | brand — recommend: personal — unblocks: T0-S2\n`;
+    const asks = `\n## Waiting on\n\n- [ask PLAN-0-A1: decide @Sam since 2026-10-24 row T0-S2] Which accounts do we post from? — options: personal | brand — recommend: personal — unblocks: T0-S2 — details: https://team.example.com/x\n`;
     const { m, get } = setup({ "docs/spines/root.md": MEMO("PLAN-0-A1 (accounts)", asks) });
     const st = await get(`/api/milestones/${m.id}/status`);
     expect((st.items as Item[]).filter((i) => i.state === "open").map((i) => [i.kind, i.code])).toEqual([["ask", "PLAN-0-A1"]]);

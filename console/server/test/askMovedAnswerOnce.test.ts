@@ -49,7 +49,7 @@ describe("E948-S182 an answered ask that moved to another epic shows once", () =
     expect(cards.map((c) => c.path), JSON.stringify(cards)).toEqual([SPINE]);
   });
   it("open again at its new path (round 2): the open card only", async () => {
-    const w = world([`- [ask E906-A12: approve @Sam since 2026-11-01] You approve the kernel plan, round 2? — recommend: yes`]);
+    const w = world([`- [ask E906-A12: approve @Sam since 2026-11-01] You approve the kernel plan, round 2? https://team.example.com/kernel — recommend: yes`]);
     const cards = (await w.items()).filter((i) => i.code === "E906-A12");
     expect(cards.map((c) => c.path), JSON.stringify(cards)).toEqual([SPINE]);
   });

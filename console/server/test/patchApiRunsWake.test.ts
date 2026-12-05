@@ -21,7 +21,7 @@ Waiting on: Sam (END-A1)
 
 ## Waiting on
 
-- [ask END-A1: approve @Sam since 2026-10-22 row T1] Drop the old archive? — rollback: none — recommend: approve — unblocks: T1
+- [ask END-A1: approve @Sam since 2026-10-22 row T1] Drop the old archive? — rollback: none — recommend: approve — unblocks: T1 — details: https://team.example.com/x
 - [answered END-A2 2026-10-22 @Sam] Use pg1? — answer: yes
 
 ## Issue Ledger

@@ -23,7 +23,7 @@ const write = (rel: string, text: string) => {
   fs.mkdirSync(path.dirname(f), { recursive: true });
   fs.writeFileSync(f, text);
 };
-const ASK = (code: string, q: string) => `- [ask ${code}: decide @Sam since 2026-10-30] ${q} — options: yes | no — recommend: yes — why Sam: product call`;
+const ASK = (code: string, q: string) => `- [ask ${code}: decide @Sam since 2026-10-30] ${q} — options: yes | no — recommend: yes — why Sam: product call — details: https://team.example.com/x`;
 const SPINE = (asks: string[]) => `# PLAN-7: Fold
 Spine ID: PLAN-7
 

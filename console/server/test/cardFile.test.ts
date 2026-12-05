@@ -134,7 +134,8 @@ describe("E948-S26 the gate (plain words, L-48)", () => {
   it("evidence: missing, GitHub or a dry run goes back as needs evidence", () => {
     const c = (ev: string, more: string[] = []) => parseCard(["---", "row: X", `evidence: ${ev}`, ...more, "---"].join("\n"));
     expect(evidenceProblem(c("https://github.com/Acme/home_repo/issues/9"))).toMatch(/GitHub/);
-    expect(evidenceProblem(c("see the status page"))).toMatch(/not a link/);
+    expect(evidenceProblem(c("see the status page"))).toMatch(/^nothing to check/);
+    expect(evidenceProblem(c("see the status page", ["screenshot: shot.webp"]))).toMatch(/not a link/);
     expect(evidenceProblem(c("https://social.example.com/x", ["delivered:", "  - ✓ A dry run posted nothing."]))).toMatch(/dry run/);
     expect(evidenceProblem(c("https://social.example.com/x"))).toBeUndefined();
   });

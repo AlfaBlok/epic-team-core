@@ -19,7 +19,7 @@ import type { Dispatcher } from "../src/t3/dispatcher.js";
 
 /** feedback is never approval. Three outcomes; feedback reopens the row and wakes the builder;'s misroute. */
 
-const A2 = "- [ask T9-A2: approve @Sam since 2026-10-20 row T5] Approve the two mockups? — recommend: yes — context: notes.md";
+const A2 = "- [ask T9-A2: approve @Sam since 2026-10-20 row T5] Approve the two mockups? — recommend: yes — context: https://team.example.com/notes";
 const spine = (status: string, asks: string[], t5 = "done (fed T9-A2)") => `# PLAN-9: Inbox spine
 
 Spine ID: inbox-root
@@ -47,7 +47,7 @@ ${asks.join("\n")}
 describe("the [feedback] line", () => {
   it("flipAskLine writes [feedback CODE date @Sam] … — feedback: his words; an approval stays [answered]", () => {
     expect(flipAskLine(A2, "another iteration, simpler", "2026-11-03", "Sam", true)).toBe(
-      "- [feedback T9-A2 2026-11-03 @Sam] Approve the two mockups? — recommend: yes — context: notes.md — feedback: another iteration, simpler",
+      "- [feedback T9-A2 2026-11-03 @Sam] Approve the two mockups? — recommend: yes — context: https://team.example.com/notes — feedback: another iteration, simpler",
     );
     expect(flipAskLine(A2, "APPROVED", "2026-11-03")).toMatch(/^- \[answered T9-A2 2026-11-03 @Sam\] .* — answer: APPROVED$/);
   });

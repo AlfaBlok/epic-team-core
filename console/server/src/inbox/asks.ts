@@ -699,6 +699,13 @@ export function parseAsks(markdown: string, specRel = "", repoDir?: string): Loc
       ...people,
       line: i,
     };
+    // a web link in the question itself (`[Your inbox](https://…) : You decide …`) is the place he checks: stripInline keeps
+    // only its words, so it becomes the card's link unless a `context:` link replaces it below (vn_ed394956: "a URL at least")
+    const qLink = /!?\[([^\]]*)\]\((https?:\/\/[^)\s]+)\)/.exec(segs[0] ?? "");
+    if (qLink) {
+      ask.context = qLink[2]!;
+      if (qLink[1]?.trim()) ask.contextLabel = qLink[1].trim();
+    }
     if (MAC_QUESTION.test(ask.question)) ask.macAgent = true;
     const improve: { label: boolean; to?: string; campaign?: string; doneMeans?: string; raw: string[] } = { label: IMPROVEMENT_QUESTION.test(ask.question), raw: [] };
     const prio: { label: boolean; objective?: string; raw?: string } = { label: false };

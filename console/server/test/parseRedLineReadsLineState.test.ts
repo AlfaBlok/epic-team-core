@@ -117,8 +117,8 @@ Waiting on: Sam (see Waiting on)
 
 ## Waiting on
 
-- [ask E90${n}-A1: decide @Sam since 2026-10-22 row T1] Question ${n} — unblocks: T1
-- [ask E90${n}-A2: decide @Sam since 2026-10-22 row T2] Other ${n} — unblocks: T2
+- [ask E90${n}-A1: decide @Sam since 2026-10-22 row T1] Question ${n} https://team.example.com/q — unblocks: T1
+- [ask E90${n}-A2: decide @Sam since 2026-10-22 row T2] Other ${n} https://team.example.com/o — unblocks: T2
 
 ## Issue Ledger
 

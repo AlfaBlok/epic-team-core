@@ -101,7 +101,7 @@ ${extra}
 
 None.
 `;
-const askIn = (code: string) => `## Waiting on\n\n- [ask ${code}: decide @Sam since 2026-10-20] One logger or two? — options: one | two — recommend: one\n`;
+const askIn = (code: string) => `## Waiting on\n\n- [ask ${code}: decide @Sam since 2026-10-20] One logger or two? — options: one | two — recommend: one https://team.example.com/loggers\n`;
 
 
 describe("T19-S5 pieces", () => {

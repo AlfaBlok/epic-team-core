@@ -117,8 +117,8 @@ describe("a press lands even when its card moved under it", () => {
   });
 
   it("an answer on an ask that was replaced lands on the ask that replaced it; the replaced line names it (19 Nov 15:37Z)", async () => {
-    const A3 = `- [ask T9-A3: decide @Sam since 2026-10-22 row T73-S1] Put the 16 stuck posts back in the plan? — context: ${CONSOLE_LINE} from the posts page — recommend: Yes — options: Yes | No — unblocks: T73-S1`;
-    const A4 = `- [ask T9-A4: decide @Sam since 2026-10-22 row T73-S1] Put the 17 stuck posts back in the plan? — context: ${CONSOLE_LINE} from the posts page — recommend: Yes — options: Yes | No — unblocks: T73-S1`;
+    const A3 = `- [ask T9-A3: decide @Sam since 2026-10-22 row T73-S1] Put the 16 stuck posts back in the plan? — context: ${CONSOLE_LINE} from the posts page https://team.example.com/posts — recommend: Yes — options: Yes | No — unblocks: T73-S1`;
+    const A4 = `- [ask T9-A4: decide @Sam since 2026-10-22 row T73-S1] Put the 17 stuck posts back in the plan? — context: ${CONSOLE_LINE} from the posts page https://team.example.com/posts — recommend: Yes — options: Yes | No — unblocks: T73-S1`;
     const w = world(["Waiting on: Sam: T9-A3; Sam: T9-A4", "", "## Waiting on", "", A3, A4, ""], { answers: true });
     const old = (await w.items()).find((i) => i.code === "T9-A3");
     expect(old).toBeTruthy();

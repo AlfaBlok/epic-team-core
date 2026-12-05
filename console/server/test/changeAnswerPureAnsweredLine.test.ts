@@ -25,8 +25,8 @@ Waiting on: Sam (see Waiting on)
 
 ## Waiting on
 
-- [ask T9-A1: decide @Sam since 2026-10-20 row T4] Ship with one logger or two? — options: one | two — recommend: one — context: notes.md
-- [ask T9-A2: approve @Sam since 2026-10-21 row T5] Deploy T5 in place of the old reader? — recommend: yes — context: notes.md
+- [ask T9-A1: decide @Sam since 2026-10-20 row T4] Ship with one logger or two? — options: one | two — recommend: one — context: https://team.example.com/notes
+- [ask T9-A2: approve @Sam since 2026-10-21 row T5] Deploy T5 in place of the old reader? — recommend: yes — context: https://team.example.com/notes
 
 ## Issue Ledger
 
@@ -40,8 +40,8 @@ const T = (over: Partial<AnswerTarget> = {}): AnswerTarget => ({ id: "wj_t", sou
 
 describe("changeAnswer (pure): the [answered] line is rewritten in place", () => {
   const answered = SPINE.replace(
-    "- [ask T9-A1: decide @Sam since 2026-10-20 row T4] Ship with one logger or two? — options: one | two — recommend: one — context: notes.md",
-    "- [answered T9-A1 2026-10-22 @Sam] Ship with one logger or two? — options: one | two — recommend: one — context: notes.md — answer: one",
+    "- [ask T9-A1: decide @Sam since 2026-10-20 row T4] Ship with one logger or two? — options: one | two — recommend: one — context: https://team.example.com/notes",
+    "- [answered T9-A1 2026-10-22 @Sam] Ship with one logger or two? — options: one | two — recommend: one — context: https://team.example.com/notes — answer: one",
   );
 
   it("coded ask: same code, new date and answer, every other line untouched, still one answered line", () => {
@@ -51,7 +51,7 @@ describe("changeAnswer (pure): the [answered] line is rewritten in place", () =>
     const before = answered.split("\n");
     const after = e.text.split("\n");
     expect(after).toHaveLength(before.length);
-    expect(after[e.line]).toBe("- [answered T9-A1 2026-10-24 @Sam] Ship with one logger or two? — options: one | two — recommend: one — context: notes.md — answer: two");
+    expect(after[e.line]).toBe("- [answered T9-A1 2026-10-24 @Sam] Ship with one logger or two? — options: one | two — recommend: one — context: https://team.example.com/notes — answer: two");
     expect(after.filter((l, i) => l !== before[i])).toHaveLength(1);
     expect(after.filter((l) => l.includes("[answered"))).toHaveLength(1);
   });
@@ -180,7 +180,7 @@ describe("API: POST /owner-responses/:id/change", () => {
     const today = new Date().toISOString().slice(0, 10);
     const text = read("docs/spines/root.md");
     expect(text.split("\n").filter((l) => l.includes("[answered"))).toEqual([
-      `- [answered T9-A1 ${today} @Sam] Ship with one logger or two? — options: one | two — recommend: one — context: notes.md — answer: two`,
+      `- [answered T9-A1 ${today} @Sam] Ship with one logger or two? — options: one | two — recommend: one — context: https://team.example.com/notes — answer: two`,
     ]);
     expect(git(origin, "show", "main:docs/spines/root.md")).toBe(text.trim());
     expect(git(origin, "log", "-1", "--format=%s", "main")).toBe("Answer T9-A1 changed: new answer (Sam, via console)");
@@ -211,7 +211,7 @@ describe("API: POST /owner-responses/:id/change", () => {
     expect(ch.status).toBe(201);
     const lines = read("docs/spines/root.md").split("\n").filter((l) => l.includes("[answered"));
     expect(lines).toHaveLength(1);
-    expect(lines[0]).toMatch(/^- \[answered T9-A2 \d{4}-\d{2}-\d{2} @Sam\] Deploy T5 in place of the old reader\? — recommend: yes — context: notes\.md — answer: DENIED - wait for the audit$/);
+    expect(lines[0]).toMatch(/^- \[answered T9-A2 \d{4}-\d{2}-\d{2} @Sam\] Deploy T5 in place of the old reader\? — recommend: yes — context: https:\/\/team\.example\.com\/notes — answer: DENIED - wait for the audit$/);
   });
 
   it("refuses with a plain reason when the owner already acted (done marker, or the line deleted); nothing written", async () => {

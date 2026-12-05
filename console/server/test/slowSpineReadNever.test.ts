@@ -21,8 +21,8 @@ Status: active
 
 ## Waiting on
 
-- [ask M5-A1: decide @Sam since 2026-10-24 row M5] Import authed cookies? — options: yes | no — recommend: yes — unblocks: M5 — context: notes.md
-- [ask M5-A2: decide @Sam since 2026-10-24 row M5] Which exit node? — options: home | vps — recommend: home — unblocks: M5 — context: notes.md
+- [ask M5-A1: decide @Sam since 2026-10-24 row M5] Import authed cookies? — options: yes | no — recommend: yes — unblocks: M5 — context: https://team.example.com/notes
+- [ask M5-A2: decide @Sam since 2026-10-24 row M5] Which exit node? — options: home | vps — recommend: home — unblocks: M5 — context: https://team.example.com/notes
 `;
 // What the doc parse alone saw of the code repo after a restart: none of the asks (they sit in spines.py's view).
 const BARE = `# EPIC: home_repo

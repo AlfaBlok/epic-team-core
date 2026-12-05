@@ -70,9 +70,9 @@ Waiting on: Sam: E909-A2, E909-A3, E909-A5
 
 ## Waiting on
 
-- [ask E909-A2: approve @Sam since 2026-10-20] You approve: one scoreboard on your home? — context: Why: you see the red lines at a glance
-- [ask E909-A3: approve @Sam since 2026-10-20] You approve: a weekly tester mail? — context: Why: testers come back
-- [ask E909-A5: approve @Sam since 2026-10-20] You approve: a third product? — context: Why: more data
+- [ask E909-A2: approve @Sam since 2026-10-20] You approve: one scoreboard on your home? — context: Why: you see the red lines at a glance — details: https://team.example.com/x
+- [ask E909-A3: approve @Sam since 2026-10-20] You approve: a weekly tester mail? — context: Why: testers come back — details: https://team.example.com/x
+- [ask E909-A5: approve @Sam since 2026-10-20] You approve: a third product? — context: Why: more data — details: https://team.example.com/x
 
 ${LEDGER}`;
 
