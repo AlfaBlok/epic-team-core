@@ -97,6 +97,8 @@ type UrgentInput = {
   face?: { ready?: { why?: string } | null; source?: string; deadline?: { at: string } | null; title?: string } | null;
   inboxSince?: string;
   createdAt?: string;
+  /** E948-S263: a quiet line of a held card carries its place (server review/kept.ts). */
+  kept?: { urgent?: boolean; decision?: boolean } | null;
 };
 
 const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
@@ -158,7 +160,7 @@ const TIME_BOUND_OUTAGE = /\b(?:outage|is down|went down)\b/i;
 export const saysBroken = (title?: string | null) => !!title && (TIME_BOUND_OUTAGE.test(title) || BROKEN.test(title));
 /** 1: labelled urgent, a deadline today or tomorrow (a past day's deadline is not), an outage or a payment. */
 export function isTimeBound(i: UrgentInput, now = Date.now()): boolean {
-  if (i.face?.ready?.why === "urgent") return true;
+  if (i.face?.ready?.why === "urgent" || i.kept?.urgent) return true;
   const at = Date.parse(i.face?.deadline?.at ?? "");
   if (Number.isFinite(at) && at >= dayOf(now) && at < dayOf(now) + 2 * DAY_MS) return true;
   // the card's own title only: a row title holds the brief ("nothing charged"), not what is due
@@ -229,7 +231,13 @@ export const isUrgentReview = (i: UrgentInput) => !!urgentWhy(i);
  */
 type RedInput = Omit<UrgentInput, "face"> & { face?: (Pick<CardFace, "decision" | "options" | "next"> & { ready?: { why?: string } | null; source?: string }) | null };
 export const countsRed = (i: RedInput) =>
-  isDecisionCard(i.face) || isUrgentReview(i);
+  isDecisionItem(i) || isUrgentReview(i);
+/**
+ * E948-S263 (the owner 6 Dec: the held Milan phone card asked him to pick a phone, yet "Decisions" showed 0): a card asks him
+ * a choice by its face, or, as a quiet line of a held card (no face), by the mark the server put on it.
+ */
+export const isDecisionItem = (i: { face?: Pick<CardFace, "decision" | "options" | "next"> | null; kept?: { decision?: boolean } | null }) =>
+  isDecisionCard(i.face) || (!i.face && !!i.kept?.decision);
 
 /** E948-S103: the review cards split as the Inbox shows them: decisions and Urgent wait on him (red), the rest is finished work (green). */
 export function splitDecisions<T extends RedInput>(cards: T[] | undefined): { decisions: T[]; review: T[] } {

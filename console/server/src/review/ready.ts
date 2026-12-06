@@ -40,6 +40,19 @@ export function askedOutput(words: string[]): boolean {
 export const SMALL_SURE = "small sure change";
 export const URGENT = /\burgent(ly)?\b|\bas a matter of urgency\b/i;
 /**
+ * E948-S263 (the owner, chat 6 Dec ~19:10Z: "shouldnt this be in proper urgent???"): he asked for a new phone "As top
+ * priority" and the card sat under Done. His top priority is urgent: in his words (the card's source, the words quoted in
+ * the row's title) and as the team's label in front of the row's title ("One-off, TOP PRIORITY: …").
+ */
+export const TOP_PRIORITY = /\b(?:top|highest|first|number one)[- ]priority\b|\bas (?:a |the )?priority\b|\basap\b|\bas soon as possible\b/i;
+/** the quoted words in a row's title cell ("…" or “…”): his own words, never the team's paraphrase. */
+export const quotedWords = (text: string): string => [...(text ?? "").matchAll(/"([^"]{3,})"|“([^”]{3,})”/g)].map((m) => m[1] ?? m[2]).join(" \n ");
+/** the row's title labels it top priority before its first colon ("One-off, TOP PRIORITY: …"). */
+export const TOP_PRIORITY_LABEL = /^[^:"“]{0,60}\b(?:top|highest)[- ]priority\b[^:"“]{0,20}:/i;
+/** the card's source or the row's title says his top priority (E948-S263). */
+export const saysTopPriority = (titleCell: string, source = ""): boolean =>
+  TOP_PRIORITY.test(source) || TOP_PRIORITY.test(quotedWords(titleCell)) || TOP_PRIORITY_LABEL.test(titleCell ?? "");
+/**
  * E948-S168 (the owner, 22 Nov 05:09Z, on the Adeje card titled "Urgent."): "If something is being marked urgent, why is it
  * not actually labeled urgent properly?". A title that opens with the word Urgent (`Urgent.`, `URGENT:`, `**Urgent** -`)
  * is the team's label for his urgent note, never the card's title: the card goes in Urgent and the word is cut off.
@@ -68,7 +81,7 @@ export function readyOf(o: {
   words: string[];
   /** the card's `source:` alone (his words: urgent counts there). */
   source?: string;
-  /** E948-S168: the card or its row is labelled urgent (an `Urgent.` title, the card's `label: urgent`). */
+  /** E948-S168: the card or its row is labelled urgent (an `Urgent.` title, the card's `label: urgent`; E948-S263: his top priority). */
   labelled?: boolean;
   evidence: { url: string; label?: string };
 }): CardReady | undefined {

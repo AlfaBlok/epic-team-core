@@ -1,5 +1,6 @@
 import type { DB } from "../db.js";
 import { ownerName } from "../identity.js";
+import { asksChoice, asksNext, KEEPS } from "./cardKind.js";
 import { CLOSED_BY_PRESS } from "./rows.js";
 
 /**
@@ -37,6 +38,27 @@ export interface KeptMark {
   subject: string;
   /** false: he was never shown a version, so only the quiet line shows. */
   shown: boolean;
+  /**
+   * E948-S263 (the owner, chat 6 Dec ~19:10Z, on the held Milan phone card he asked for "As top priority", drawn under Done
+   * while Decisions showed 0: "shouldnt this be in proper urgent???"): a quiet line has no face, so it carries where the held
+   * card belongs: in Urgent when the card is urgent, in Decisions when it asks him a choice. Never the card's own words.
+   */
+  urgent?: boolean;
+  decision?: boolean;
+}
+
+/** a button that only sends words back (web lib/cardKind FEEDBACK_OPTION). */
+const FEEDBACK_OPTION = /^[^:]*:\s*(?:say|tell|change|give|write|send)\b|^(?:change it|not quite|tell us)\b/i;
+/** the held card is urgent (its `ready` says urgent: labelled, his urgent words or his top priority). */
+export const heldUrgent = (face: KeepItem["face"]): boolean => face?.ready?.why === "urgent";
+/** the held card asks him a choice (as web lib/cardKind `isDecisionCard`, keep the two alike). */
+export function heldDecision(face: KeepItem["face"]): boolean {
+  if (!face) return false;
+  const own = (face.options ?? []).filter((o) => /^[^:]{1,30}:\s*\S/.test(o));
+  const real = own.filter((o) => !FEEDBACK_OPTION.test(o.trim()));
+  if (own.length >= 2 && real.length >= 2) return true;
+  if (own.length >= 2) return asksNext(face.decision) || (asksChoice(face.decision) && !real.some((r) => KEEPS.test(r)));
+  return asksChoice(face.decision);
 }
 
 /** a gate hold past this is late (red), and inbox_census names it to its owner. */
@@ -119,7 +141,7 @@ export interface KeepItem {
   backlogSince?: string;
   test?: boolean;
   kind?: string;
-  face?: { about?: string; name?: string; title?: string; source?: string };
+  face?: { about?: string; name?: string; title?: string; source?: string; ready?: { why?: string } | null; decision?: string; options?: string[] };
   inboxSince?: string;
   createdAt?: string;
   kept?: KeptMark;
@@ -233,7 +255,8 @@ export function keep<T extends KeepItem>(d: KeepDeps, shown: T[], all: T[]): T[]
       if (!hisAsk(`${i.title} ${i.summary ?? ""} ${i.face?.source ?? ""}`)) continue;
       quiet.run(W, i.id, i.repo, i.path, i.ref, at, subjectOf(i), T);
       const since = r?.held_at ?? at;
-      out.push(quietLine(i, mark("checking", since, subjectOf(i), false)));
+      const m = mark("checking", since, subjectOf(i), false);
+      out.push(quietLine(i, { ...m, ...(heldUrgent(i.face) ? { urgent: true } : {}), ...(heldDecision(i.face) ? { decision: true } : {}) }));
     }
     // quiet lines of rows that went back to work before he ever saw a version
     for (const r of rows) {

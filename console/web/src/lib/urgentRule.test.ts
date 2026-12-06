@@ -65,3 +65,18 @@ describe("one urgent rule, capped", () => {
     expect(hisIdeaNote(c)).toBe("Your idea, 26 Nov");
   });
 });
+
+// E948-S263 (his chat 6 Dec ~19:10Z: "shouldnt this be in proper urgent???"): a held card's quiet line has no face; the
+// server's mark puts it in Urgent when it is urgent and in Decisions when it asks him a choice, never under Done.
+describe("a held card's quiet line keeps its place (E948-S263)", () => {
+  const quiet = (kept: { urgent?: boolean; decision?: boolean }) => ({ id: `q${k++}`, title: "Milan phone", face: null, kept, inboxSince: "2026-11-26T10:00:00Z" });
+  it("an urgent one sits in Urgent and counts red", () => {
+    const q = quiet({ urgent: true, decision: true });
+    expect(pickUrgent([q], NOW).get(q)).toBe("urgent");
+    expect(countsRed(stampUrgent([q], NOW)[0])).toBe(true);
+  });
+  it("a decision one counts in Decisions, a plain one stays under Done", () => {
+    expect(splitDecisions([quiet({ decision: true })]).decisions).toHaveLength(1);
+    expect(splitDecisions([quiet({})]).review).toHaveLength(1);
+  });
+});

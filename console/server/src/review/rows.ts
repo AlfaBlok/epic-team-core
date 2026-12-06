@@ -19,7 +19,7 @@ import { activeMark, noteMarksOf, type NoteMark } from "./noteMarks.js";
 import { pageNotesFor, pageNotesOf, type PageNote } from "./pageNotes.js";
 import { cardFor, goalSentenceOf, plainName, plainNamesOf, projectOf, repoCards, screenshotPath, targetGoals, treeOf, type CardFace, type TargetGoal, type Sibling } from "./face.js";
 import { ownerName } from "../identity.js";
-import { askedOutput, cutUrgentLead, readyOf, SMALL_SURE } from "./ready.js";
+import { askedOutput, cutUrgentLead, readyOf, saysTopPriority, SMALL_SURE } from "./ready.js";
 import { aboutOf } from "../inbox/about.js";
 import { ticketIndex } from "../tickets/ticketIndex.js";
 
@@ -731,7 +731,7 @@ export function computeReviewRows(store: Pick<Store, "listMilestones">, reposRoo
                 ...(card.deadline ? { deadline: card.deadline } : {}),
                 // something he waits on (a deadline, urgent, his "send me…", or the card's `ready:`) leads his inbox
                 ...(() => {
-                  const ready = readyOf({ ready: card.ready, deadline: card.deadline, words: [titleCell, card.source ?? ""], source: card.source ?? "", labelled: !!card.urgent || cutUrgentLead(card.title ?? "").urgent || cutUrgentLead(titleCell).urgent, evidence: { url: card.evidenceUrl ?? "", label: evidenceLabelOf(card) } });
+                  const ready = readyOf({ ready: card.ready, deadline: card.deadline, words: [titleCell, card.source ?? ""], source: card.source ?? "", labelled: !!card.urgent || cutUrgentLead(card.title ?? "").urgent || cutUrgentLead(titleCell).urgent || saysTopPriority(titleCell, card.source ?? ""), evidence: { url: card.evidenceUrl ?? "", label: evidenceLabelOf(card) } });
                   return ready ? { ready } : {};
                 })(),
                 openInGoal: siblings
@@ -782,6 +782,9 @@ export function computeReviewRows(store: Pick<Store, "listMilestones">, reposRoo
             if (problems.length) return { kind: "needs-rewriting", reason: "card needs rewriting", problems };
             // E948-S62: did he get what he asked for, and does it look right at 390 and 1280: else back to its worker
             const q = qcVerdict({ row: r.id, required: qcRequired(g.dir), qc, cardText: cardRaw });
+            // E948-S263 (the owner, vn_be418165 6 Dec 19:09Z: "Urgent is urgent. It doesn't matter what it is."): the check
+            // never holds a card he called urgent or top priority; it reaches his Urgent section at once, still checked
+            if (q && face?.ready?.why === "urgent") return { kind: "card" };
             if (q) return q;
             return { kind: "card" };
           })();

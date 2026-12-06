@@ -199,6 +199,9 @@ export interface KeptMark {
   late: boolean;
   subject: string;
   shown: boolean;
+  /** E948-S263: a quiet line of a held card that is urgent (it sits in Urgent) or asks him a choice (Decisions). */
+  urgent?: boolean;
+  decision?: boolean;
 }
 
 /** what a held post's card shows (server review/posts.ts). */

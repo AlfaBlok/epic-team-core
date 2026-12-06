@@ -9,7 +9,7 @@ import { proseLines, stripInline } from "../adapters/markdown.js";
 import { IMPROVEMENT_QUESTION, isImprovementLabel, type Improvement } from "./improvement.js";
 import { isPriorityLabel, OBJECTIVE_SEG, priorityAskRule } from "./priorityAsk.js";
 import { DEFAULT_OWNER, ownerPatterns } from "../tenancy/owner.js";
-import { URGENT_LEAD } from "../review/ready.js";
+import { quotedWords, TOP_PRIORITY, URGENT_LEAD } from "../review/ready.js";
 import { unglueAboutText } from "./about.js";
 import { deployerName, homeRepo, mainHost, opsRepo, ownerName, sites } from "../identity.js";
 
@@ -546,7 +546,7 @@ export const LABEL_SEG = /^\s*label\s*:\s*(.+?)\s*$/i;
 /** the same field as it sits on a line, for spines.py, which glues an unknown field to the one before it. */
 export const LABEL_ON_LINE = /\s+(?:—|--)\s+label\s*:\s*needs\s+mac\s+agent\b[^—]*?(?=\s+(?:—|--)\s+|$)/i;
 /** `label: urgent` (also `top of inbox` or `pressing`): the card leads his inbox (E948-S155). */
-export const isUrgentLabel = (v: string) => /^(?:urgent|top of inbox|pressing)$/i.test(stripInline(v).trim());
+export const isUrgentLabel = (v: string) => /^(?:urgent|top of inbox|pressing|top[- ]priority)$/i.test(stripInline(v).trim());
 /** the urgent label as it sits on a line, glued by spines.py to the field before it. */
 export const URGENT_ON_LINE = /\s+(?:—|--|-)\s+label\s*:\s*(?:urgent|top of inbox|pressing)\s*(?=\s+(?:—|--|-)\s+|$)/i;
 export const isMacLabel = (v: string) => /^needs\s+mac\s+agent$/i.test(stripInline(v).trim());
@@ -830,6 +830,9 @@ function parseAskLine(raw: string, i: number, specRel: string, repoDir: string |
     if (URGENT_ON_LINE.test(ask.question)) ask.urgent = true;
     // E948-S168: an ask that opens with "Urgent." (the desk's mark for his urgent note) is an urgent ask too
     if (URGENT_LEAD.test(stripInline(ask.question))) ask.urgent = true;
+    // E948-S263 (the owner, vn_be418165 6 Dec: "Urgent is urgent. It doesn't matter what it is."): an ask that quotes his
+    // top priority ("As top priority we need …") sits in Urgent too
+    if (TOP_PRIORITY.test(quotedWords(stripInline(ask.question)))) ask.urgent = true;
     return ask;
 }
 

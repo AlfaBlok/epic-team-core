@@ -18,7 +18,7 @@ import { KEPT_LINE, onPress, PressUndone } from "@/lib/press";
 import { showClosed, useClosedNote, type BackResult } from "@/lib/afterClose";
 import { cardBody, cardHeading } from "@/lib/askLead";
 import { reviewQuestion } from "@/lib/pending";
-import { CARD_WORD, choiceDefaults, countsRed, FEEDBACK_OPTION, hisIdeaNote, isDecisionCard, isUrgentReview, leadsFirst, leadsSection } from "@/lib/cardKind";
+import { CARD_WORD, choiceDefaults, countsRed, FEEDBACK_OPTION, hisIdeaNote, isDecisionCard, isDecisionItem, isUrgentReview, leadsFirst, leadsSection } from "@/lib/cardKind";
 import { LeadLines } from "@/components/readyFirst";
 import { useMinuteClock } from "@/components/deadlineFirst";
 import { cn } from "@/lib/utils";
@@ -350,11 +350,11 @@ export function InboxUrgent() {
 
 /** E948-S103: the Inbox's Decisions bucket, the review cards that wait on his choice, counted red as waiting on him. */
 export function InboxDecisions() {
-  return <WaitingForReview fold="decisions" closedGoals={false} only={(i) => isDecisionCard(i.face) && !isUrgentReview(i)} title={DECISIONS_SECTION} testId="inbox-decisions" tone="needs-you" empty="No decision waits on you." snoozedList="none" />;
+  return <WaitingForReview fold="decisions" closedGoals={false} only={(i) => isDecisionItem(i) && !isUrgentReview(i)} title={DECISIONS_SECTION} testId="inbox-decisions" tone="needs-you" empty="No decision waits on you." snoozedList="none" />;
 }
 /** E948-S103: Done, waiting for your review keeps only finished work he marks done (a ready or deadline card leads it,). */
 export function InboxDoneForReview() {
-  return <WaitingForReview fold="review" closedGoals={false} only={(i) => !isDecisionCard(i.face) && !isUrgentReview(i)} snoozedList="none" />;
+  return <WaitingForReview fold="review" closedGoals={false} only={(i) => !isDecisionItem(i) && !isUrgentReview(i)} snoozedList="none" />;
 }
 
 /**
