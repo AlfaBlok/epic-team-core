@@ -58,6 +58,11 @@ import { ABOUT_FROM, aboutProblem, NO_ABOUT, NO_ABOUT_FIX, URGENT_WATCH_CARD } f
  *    carries a link to the provider's own page where he creates or copies it (a site that is not ours: our steps page
  *    alone does not count). His yes on E948-S256's card, 6 Dec: "Should a key box ask also link where you get the key?"
  *    (keyLinkProblem).
+ * 18. (E948-S261, every open ask) One question, one card, even when two runs write it at once: a second line of the same
+ *    code, or a second ask on the same row with the same question while the first is open, joins the first (held, its
+ *    reason names the code it joins); a new ask close to one written within the hour waits for the meaning judge's ruling
+ *    (15 minutes at most) before it reaches him (inbox/joinAsk.ts, applied in inbox/waiting.ts). His chat 6 Dec, ch_ec6acf4c:
+ *    "Cards missing, duplicate cards, non sensical cards. It's a mess."
  * 5b. (do asks raised from BROWSER_PROMPT_FROM, merged into rule 5) A `do` ask whose step happens in his own
  *    signed-in browser (a web link and a sign-in, his Chrome or his account) says so and carries `— browser: <one plain
  *    prompt for Claude in Chrome>`: what to open (its link), what to do, where to put the result; never a terminal line,

@@ -2,6 +2,7 @@ import { askGateProblem, URGENT_ANSWER_RE, type HeldAsk } from "./askGate.js";
 import { createDryRunReader, dryRunNote, dryRunOverdue, dryRunProblem } from "./askDryRun.js";
 import { sameOpenProblem, sameQuestion } from "./duplicate.js";
 import { citesRef, meaningCall, nearest, sameMeaningProblem } from "./sameMeaning.js";
+import { joinOf, joinProblem, type JoinAsk } from "./joinAsk.js";
 import { createAskLogReader, repeatProblem, sizeProblem, topicsIn, type PriorAnswer } from "./askRepeat.js";
 import { execFile } from "../spawnHost.js";
 import { activeMark, noteMarksOf, type NoteMark } from "../review/noteMarks.js";
@@ -771,6 +772,31 @@ export async function waitingAndHeld(d: WaitingDeps, m: Milestone): Promise<{ it
         const mine = [a.question, a.contextText, a.why, a.recommend].filter(Boolean).join(" ");
         return nearest(a.question, older, (o) => o.a.question).find((o) => !citesRef(mine, o.a.code) && meaningCall(o.a.question, a.question, { a: `${repo.name} ${o.a.code}`, b: `${repo.name} ${a.code ?? a.question.slice(0, 40)}` }) === "same")?.a;
       };
+      // E948-S261: every ask of his in the tree with when its line was written, so a second ask joins the first (joinAsk.ts).
+      const joinAsks = new Map<LocatedAsk, JoinAsk>();
+      for (const [rel, asks] of Object.entries(tree.asks ?? {}))
+        for (const x of asks) {
+          if (!isJordis(x, who) || x.supersededBy) continue;
+          const t = await sinceAt(rel, x.line);
+          joinAsks.set(x, {
+            code: x.code,
+            row: x.row,
+            question: x.question,
+            state: x.state === "open" && x.doneAt === undefined ? "open" : x.state,
+            at: `${rel}:${String(x.line ?? 0).padStart(6, "0")}`,
+            ...(t ? { writtenAt: Date.parse(t) } : {}),
+            more: [x.contextText, x.why, x.recommend].filter(Boolean).join(" "),
+          });
+        }
+      const joinAll = [...joinAsks.values()];
+      const joinFor = (a: LocatedAsk) => {
+        const me = joinAsks.get(a);
+        if (!me) return undefined;
+        const j = joinOf(me, joinAll, (o) => meaningCall(o.question, a.question, { a: `${repo.name} ${o.code}`, b: `${repo.name} ${a.code ?? a.question.slice(0, 40)}` }));
+        // a pair still waiting for its ruling: the list is read again once the judge has had its minute
+        if (j?.why === "pending") expiresAt = Math.min(expiresAt ?? Infinity, Date.now() + 60_000, j.releaseAt ?? Infinity);
+        return j ? joinProblem(j) : undefined;
+      };
       for (const [rel, asks] of Object.entries(tree.asks ?? {})) {
         const v = nodeByPath.get(rel);
         if (!v || isClosed(v.node)) continue;
@@ -799,6 +825,7 @@ export async function waitingAndHeld(d: WaitingDeps, m: Milestone): Promise<{ it
                 const m = olderSameMeaning(a, rel);
                 return m ? sameMeaningProblem(m.code!, m.since) : undefined;
               })() ??
+              (urgentAnswer ? undefined : joinFor(a)) ??
               sizeProblem(a))
             : undefined;
           // E948-S154: a dry-run hold lasts 2 hours at most: then the ask reaches him, its card marked by one line.

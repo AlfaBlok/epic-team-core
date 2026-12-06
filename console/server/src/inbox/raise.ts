@@ -7,6 +7,7 @@ import type { DB } from "../db.js";
 import type { Milestone, Store } from "../store.js";
 import { DEFAULT_OWNER, ownerOf } from "../tenancy/owner.js";
 import { askKindOf, parseAsks } from "./asks.js";
+import { sameQuestion } from "./duplicate.js";
 import { ABOUT_ON_LINE, aboutOf } from "./about.js";
 import { addToWaitingField, appendUnderWaiting, dropFromWaitingField, oneLine, replacementIn, sameText, type SpineWrite, type SpineWriter } from "./spineWrite.js";
 
@@ -148,7 +149,10 @@ export async function raiseAsk(d: RaiseDeps, m: Milestone, a: RaisedAsk, rel?: s
     // the file's past ask lines (a freed code is never reused), read once the checkout is open
     prepare: async () => void (past = await pastAskLines(repo.path, path)),
     edit: (text, date) => {
-      const dup = parseAsks(text).find((x) => x.state === "open" && sameText(x.question) === sameText(oneLine(a.question)));
+      // E948-S261: and a second ask on the same row in nearly the same words joins the open one (the row waits on its code)
+      const dup = parseAsks(text).find(
+        (x) => x.state === "open" && (sameText(x.question) === sameText(oneLine(a.question)) || (!!a.row && !!x.row && x.row.toUpperCase() === a.row.toUpperCase() && sameQuestion(x.question, oneLine(a.question)))),
+      );
       if (dup) {
         already = dup.code ?? undefined;
         code = dup.code ?? "";
