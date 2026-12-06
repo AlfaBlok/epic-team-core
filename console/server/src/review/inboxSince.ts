@@ -251,3 +251,26 @@ export const resetInboxSince = () => {
   lastAt.clear();
   fileRows.clear();
 };
+
+/** a review gate hold lasts at most this long (review/kept.ts HELD_LATE_MS, inbox/askDryRun.ts HOLD_LIMIT_MS). */
+const HOLD_LIMIT_MS = 30 * 60_000;
+
+/**
+ * (the owner, 6 Dec 22:20Z, vn_19b527e5: "I'm interested in how old has it been on the inbox for. Not when was it
+ * originally dispatched, but how long has it been in the inbox for"): the moment a card actually reached his inbox, the
+ * time its age counts from. `entered` is when its row turned `review` (inboxSince); a card then waits for its check
+ * (`gatePassed`, the passing quality check's time), at most the 30 minute hold; a card he snoozed comes back when the
+ * snooze ends (`snoozeEnd`, ISO or a day, which ends at that day's start, as asks.ts snoozedNow). With no `entered`, the
+ * check's time. ISO, or undefined when nothing is known.
+ */
+export function reachedInboxAt(o: { entered?: string; gatePassed?: string; snoozeEnd?: string; now?: number }): string | undefined {
+  const t = (s?: string) => (s ? Date.parse(/^\d{4}-\d{2}-\d{2}$/.test(s) ? `${s}T00:00:00Z` : s) : NaN);
+  const entered = t(o.entered);
+  const gate = t(o.gatePassed);
+  let at = Number.isFinite(entered) ? entered : gate;
+  if (!Number.isFinite(at)) return undefined;
+  if (Number.isFinite(entered) && Number.isFinite(gate) && gate > entered) at = Math.min(gate, entered + HOLD_LIMIT_MS);
+  const back = t(o.snoozeEnd);
+  if (Number.isFinite(back) && back <= (o.now ?? Date.now()) && back > at) at = back;
+  return new Date(at).toISOString();
+}

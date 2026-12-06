@@ -91,7 +91,9 @@ export function RelTime({ iso, now, className }: { iso?: string | null; now?: nu
  * the full date and time on hover. ONE component for every card: CardMeta draws it right after the kind word, so it sits
  * in the same spot on every card in every place (Inbox, an objective's Inbox and Board, red lines, Mac, posts); lists
  * (the slim inbox, the Board) draw it first on each line. Ink, not grey, so it reads at a glance. A date-only value (an
- * old ask line) counts calendar days ("today", "3 d old").
+ * old ask line) counts calendar days ("today", "3 d in inbox"). (vn_19b527e5: "how long has it been in the inbox
+ * for"): the words say what they count ("3 h in inbox", was "3 h old"), from when the card reached his inbox (a review
+ * card's inboxAt: after its check and after a snooze he set), never from when its work was dispatched.
  */
 export function cardAgeWords(iso: string | null | undefined, now: Date = new Date()): string {
   if (!iso) return "";
@@ -107,13 +109,13 @@ export function cardAgeWords(iso: string | null | undefined, now: Date = new Dat
     min = Math.max(0, Math.floor((now.getTime() - t) / 60_000));
   }
   if (min < 1) return "just now";
-  if (min < 60) return `${min} min old`;
-  if (min < 1440) return `${Math.floor(min / 60)} h old`;
+  if (min < 60) return `${min} min in inbox`;
+  if (min < 1440) return `${Math.floor(min / 60)} h in inbox`;
   const days = Math.floor(min / 1440);
-  if (days < 14) return `${days} d old`;
-  if (days < 60) return `${Math.floor(days / 7)} wk old`;
-  if (days < 365) return `${Math.floor(days / 30)} mo old`;
-  return `${Math.floor(days / 365)} yr old`;
+  if (days < 14) return `${days} d in inbox`;
+  if (days < 60) return `${Math.floor(days / 7)} wk in inbox`;
+  if (days < 365) return `${Math.floor(days / 30)} mo in inbox`;
+  return `${Math.floor(days / 365)} yr in inbox`;
 }
 
 export function CardAge({ iso, className, what = "issued" }: { iso?: string | null; className?: string; what?: string }) {

@@ -133,6 +133,8 @@ export interface ReviewItem {
   createdAt: string;
   /** when the card reached the owner's inbox (ISO, to the minute); a restamp never moves it. */
   inboxSince?: string;
+  /** when it actually reached his inbox (after its check, after a snooze he set): the age on the card. */
+  inboxAt?: string;
   decidedAt?: string;
   feedback?: string;
   relaunchRunId?: string;

@@ -1,4 +1,4 @@
-import { askGateProblem, type HeldAsk } from "./askGate.js";
+import { askGateProblem, nothingToCheckProblem, type HeldAsk } from "./askGate.js";
 import { createDryRunReader, dryRunNote, dryRunOverdue, dryRunProblem } from "./askDryRun.js";
 import { sameOpenProblem, sameQuestion } from "./duplicate.js";
 import { citesRef, meaningCall, nearest, sameMeaningProblem } from "./sameMeaning.js";
@@ -20,6 +20,7 @@ import { scanTreeOff, refKey, unblockRefs, waitingOnLineRefs, waitingOnTextLine,
 import { citesRows, jordiLine, laterStep, openForJordi, rowHasAsk, rowLabel, rowTitle, waitsElsewhere } from "./freeText.js";
 import { DEFAULT_OWNER, ownerPatterns, type OwnerInfo } from "../tenancy/owner.js";
 import { decideChoices } from "./decideChoices.js";
+import { cardLink, onHisList } from "./cardLink.js";
 import { advisories, snoozedNow, citedAskCodes, isJordis, missingFields, rowMatches, stripJordi, type AskKind, type LocatedAsk, type SecretTarget } from "./asks.js";
 
 
@@ -156,6 +157,11 @@ export interface WaitingItem {
   secret?: SecretTarget;
   /** environmentId = the T3 environment of threadId when known (link t3code://threads/<env>/<thread>). */
   contextLinks: { label: string; url: string; threadId?: string; environmentId?: string }[];
+  /**
+   * E948-S269: the one page the card opens (inbox/cardLink.ts), on every face it has: the full card, the short status row,
+   * the voice. Every open item he sees carries one; one without it is held (waitingAndHeld's floor).
+   */
+  link?: string;
   owner: Owner;
   /** ISO time: Needs the owner createdAt, else when the line last changed (git blame), else a `since:` value. */
   since?: string;
@@ -909,6 +915,12 @@ export async function waitingAndHeld(d: WaitingDeps, m: Milestone): Promise<{ it
             // a provide ask naming where the key goes gets a private paste box on its card.
             ...(a.secret ? { secret: a.secret } : {}),
             contextLinks: [...contextLink(a), ...link(rel, a.line, `${rel}${a.line !== undefined ? `:${a.line + 1}` : ""} · Waiting on`)],
+            // E948-S269: the card's one page, read from the ask's own words (its recommend line too, which the card's
+            // recommendation replaces with the picked option)
+            ...((): { link?: string } => {
+              const l = cardLink({ question: a.question, contextText: a.contextText ?? undefined, options: a.options, recommendation: a.recommend ?? undefined, impact: a.impact ?? undefined, steps: a.steps ?? undefined, whyYou: a.why ?? undefined, risk: a.risk ?? undefined, ...(stepsLink ? { stepsLink } : {}), contextLinks: contextLink(a) });
+              return l ? { link: l } : {};
+            })(),
             owner: ownerAt(rel),
             // an open ask's date-only `since` gets its hour from git (the commit that added the coded line,
             // else the line's last change) when that falls on the same day.
@@ -1118,6 +1130,21 @@ export async function waitingAndHeld(d: WaitingDeps, m: Milestone): Promise<{ it
   // a card with no ask line he snoozed: the console keeps the date (inbox/consoleSnooze.ts)
   const kept = d.store.consoleSnoozes?.();
   if (kept?.size) for (const it of out) if (it.source === "heuristic" && !it.snoozedUntil && kept.has(it.id)) it.snoozedUntil = kept.get(it.id)!;
+  // E948-S269, the floor every item passes on its way to him (an ask, an ask raised through the API, a free-text line, one
+  // released past its dry-run hold): it carries the one page it opens, or it is held as "nothing to check" and its owner
+  // told the way every hold is. No kind and no timer skips it (the owner, 6 Dec: "never i don't never want to see a card
+  // that that has no URL with it").
+  for (let i = out.length - 1; i >= 0; i--) {
+    const it = out[i]!;
+    const link = it.link ?? cardLink(it);
+    if (link) {
+      it.link = link;
+      continue;
+    }
+    if (!onHisList(it)) continue;
+    held.push({ ...(it.code ? { code: it.code } : {}), repo: it.repo ?? m.repo, path: it.path ?? m.path ?? "", ...(it.line !== undefined ? { line: it.line } : {}), question: it.question || it.title, reason: nothingToCheckProblem([])!, ...(it.since ? { since: it.since } : {}) });
+    out.splice(i, 1);
+  }
   return { items: out, held };
 }
 

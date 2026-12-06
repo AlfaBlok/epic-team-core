@@ -15,7 +15,7 @@ import { SNOOZE_UNTIL, snoozedNow, snoozeMinute } from "../inbox/asks.js";
 import { byMilestonePriority, storeRanks } from "../inbox/priority.js";
 import type { PriorityLookup } from "../inbox/jordiPriority.js";
 import { resolveRepo } from "../adapters/repos.js";
-import { inboxSince, inboxSinceOf, keepInboxSinceIn } from "./inboxSince.js";
+import { inboxSince, inboxSinceOf, keepInboxSinceIn, reachedInboxAt } from "./inboxSince.js";
 import type { SpineWrite, SpineWriter } from "../inbox/spineWrite.js";
 import { serverTimingOf, timeWrites } from "../inbox/spineWrite.js";
 import type { ReadModelHost } from "../readModel/host.js";
@@ -113,6 +113,11 @@ export interface ReviewItem {
    * into `review` (or `done` unmarked); a restamp never moves it. Absent until git has answered (the card shows createdAt).
    */
   inboxSince?: string;
+  /**
+   * when the card actually reached his inbox, the time its age shows from: inboxSince, then its passing quality
+   * check (at most the 30 minute hold), then the end of a snooze he set (review/inboxSince.ts reachedInboxAt).
+   */
+  inboxAt?: string;
   links: ReviewLink[];
   snoozedUntil?: string;
   /** the row was in review before the list read the spine and never reached the owner: the folded backlog list only. */
@@ -655,9 +660,15 @@ export function createReview(db: DB, o: ReviewOptions) {
       o.inboxSince,
       answeredIds(),
     );
+    const rowOf = new Map(rs.map((r) => [r.id, r]));
+    const nowMs = now().getTime();
     for (const i of items) {
       const at = since.get(i.id);
       if (at) i.inboxSince = at;
+      if (f.ages === false) continue;
+      const qc = i.face?.qc;
+      const inboxAt = reachedInboxAt({ entered: i.inboxSince, gatePassed: qc?.pass ? qc.checkedAt : undefined, snoozeEnd: rowOf.get(i.id)?.snoozedUntil, now: nowMs });
+      if (inboxAt) i.inboxAt = inboxAt;
     }
     const q = f.state ?? "review";
     if (q === "all") return [...items, ...(await postCards())];

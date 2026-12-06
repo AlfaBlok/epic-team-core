@@ -280,6 +280,8 @@ export interface WaitingItem {
   /** E996-S29 (client): the codes of the other open asks that store this same key; this card holds their one box. */
   sameKey?: string[];
   contextLinks: { label: string; url: string; threadId?: string; environmentId?: string }[];
+  /** E948-S269: the one page the card opens (server inbox/cardLink.ts); every open card he sees has one. */
+  link?: string;
   owner: WaitingOwner;
   since?: string;
   decidable: boolean;

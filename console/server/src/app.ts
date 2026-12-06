@@ -3515,6 +3515,8 @@ export function createApp(
         title: i.title,
         ...(titles.has(i.milestoneId) ? { where: titles.get(i.milestoneId) } : {}),
         ...(i.question && i.question !== i.title ? { question: i.question } : {}),
+        // E948-S269: the card's one page, as on his screen (never a spine on GitHub)
+        ...(i.url && !/github\.com\/[^\s]+\.md\b/i.test(i.url) ? { link: { label: "The page", url: i.url } } : {}),
         milestoneId: i.milestoneId,
         // only an ask he answers with his words or a yes; a monitor alert, a stalled goal or a mark goes to the desk.
         buttons: i.kind === "ask" || i.kind === "needs_jordi" ? askButtons(i.ask, i.question ?? i.title) : [],

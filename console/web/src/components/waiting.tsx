@@ -1713,7 +1713,8 @@ export function goLink(item: WaitingItem): { href: string; label: string; image?
   const l = (item.contextLinks ?? []).find((x) => !x.threadId && !/github\.com\/.+\/blob\//.test(x.url));
   if (l) return { href: l.url, label: choice ? faceLabel(item, l.url) : "Open", ...(IMAGE_URL.test(l.url) ? { image: true } : {}) };
   // a link in the ask's words (its question, context prose, options, recommendation): on the face, never only in "more"
-  const any = faceLinks(item)[0];
+  // E948-S269: else the one link the server read for the card (inbox/cardLink.ts), so no card he sees is without one
+  const any = faceLinks(item)[0] ?? item.link;
   if (!any) return undefined;
   return { href: any, label: faceLabel(item, any), ...(IMAGE_URL.test(any) ? { image: true } : {}) };
 }
@@ -2366,6 +2367,12 @@ function StatusItemBody({ item, milestone }: { item: PendingItem; milestone?: st
         <p className="mt-1 text-sm leading-relaxed text-muted-foreground" data-testid="status-item-why">
           Why: {asked.why}
         </p>
+      )}
+      {/* E948-S269 (his screenshot of 6 Dec: a short row with its question and nothing to open): the card's one page, on its face. */}
+      {item.url && !/github\.com\/[^\s]+\.md\b/i.test(item.url) && (
+        <a className={CARD_LINK} href={item.url} target="_blank" rel="noreferrer" data-testid="status-item-link">
+          {faceLabel({ ask: item.ask }, item.url)} ↗
+        </a>
       )}
       {/* every Blocked card gives its info (what waits on the owner), not only the ready stamp. */}
       {item.detail && <p className="mt-1 text-sm leading-relaxed text-foreground/85" data-testid="status-item-detail">{item.detail}</p>}

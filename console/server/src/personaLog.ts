@@ -27,6 +27,8 @@ export interface PersonaStep {
   row: string | null;
   from: string | null;
   did: string;
+  /** one plain sentence, what was done and why, no codes (scripts/persona_log.py plain). */
+  plain?: string;
   why: string;
   asked: boolean;
   outcome: string;

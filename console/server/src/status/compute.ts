@@ -196,12 +196,13 @@ export function pendingItems(waiting: WaitingItem[], o: { responded?: Set<string
     }
     if (w.source === "heuristic" && !o.responded?.has(w.id)) {
       // open for the owner with no coded ask (answered from the console: an answered item, like an ask).
-      const url = w.contextLinks.find((l) => !l.threadId)?.url;
+      const url = w.link ?? w.contextLinks.find((l) => !l.threadId)?.url;
       out.push({ ...base, kind: "free_text_ask", state: "open", title: w.title || w.question, ...(w.path ? { path: w.path } : {}), ...(w.line !== undefined ? { line: w.line } : {}), ...(url ? { url } : {}), ...(w.detail ? { detail: w.detail } : {}), ...(w.askOutside ? { askOutside: w.askOutside } : {}) });
       continue;
     }
     const answeredNow = w.state === "answered" || (w.state === "open" && o.responded?.has(w.id));
-    if (w.state === "open" && !answeredNow) out.push({ ...base, kind: w.source === "needs_jordi" ? "needs_jordi" : "ask", state: "open", title: w.title || w.question, ...(w.question ? { question: w.question } : {}) });
+    // E948-S269: the short status row carries the card's one link (his screenshot of 6 Dec: a row with the question only).
+    if (w.state === "open" && !answeredNow) out.push({ ...base, kind: w.source === "needs_jordi" ? "needs_jordi" : "ask", state: "open", title: w.title || w.question, ...(w.question ? { question: w.question } : {}), ...(w.link ? { url: w.link } : {}) });
     else if (answeredNow && w.doneAt === undefined) {
       const persona = o.persona ?? "nobody scheduled";
       out.push({ ...base, kind: "answered", state: "answered", persona, title: `Answer received, waiting for ${persona} to act${w.code ? ` (${w.code})` : ""}` });

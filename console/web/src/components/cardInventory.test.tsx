@@ -498,6 +498,6 @@ describe("every card shows its age in the same spot", () => {
       if (NO_TIME.has(c.component)) return expect(age).toBeNull();
       expect(age, "no age on the card").toBeTruthy();
       expect(kind?.nextElementSibling, "the age is not right after the kind word").toBe(age);
-      expect(age!.textContent).toMatch(/^(just now|today|\d+ (min|h|d|wk|mo|yr) old)$/);
+      expect(age!.textContent).toMatch(/^(just now|today|\d+ (min|h|d|wk|mo|yr) in inbox)$/);
     });
 });

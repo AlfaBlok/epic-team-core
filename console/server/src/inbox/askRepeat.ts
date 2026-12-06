@@ -204,7 +204,11 @@ export function fyiRepeatOf(a: RepeatAsk, answered: PriorAnswer[], today = new D
 }
 
 /** rule 9: why this open ask must not reach the owner (it repeats one he answered); undefined when it is new. */
-export function repeatProblem(a: RepeatAsk, answered: PriorAnswer[]): string | undefined {
+export function repeatProblem(a: RepeatAsk, given: PriorAnswer[]): string | undefined {
+  // E948-S269: a closed ask whose closing line names this ask ("re-raised as HD-A125 with its own page") points forward to
+  // it: it is not his answer to it (HD-A125, the house questions on their own page, was held as already answered by HD-A124).
+  const code = a.code;
+  const answered = code ? given.filter((p) => !new RegExp(String.raw`\b${code.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\b`).test(p.answer ?? "")) : given;
   const hit = repeatOf(a, answered);
   if (!hit) {
     const f = fyiRepeatOf(a, answered);

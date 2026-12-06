@@ -24,7 +24,7 @@ const put = (dir: string, rel: string, text: string) => {
   fs.writeFileSync(path.join(dir, rel), text);
 };
 
-const ASK = "- [ask PLAN-6-A1: decide @Sam since 2026-10-24 row S4] Should `health.memo.example.com` be public? — options: yes | no — recommend: no — unblocks: S4";
+const ASK = "- [ask PLAN-6-A1: decide @Sam since 2026-10-24 row S4] Should `health.memo.example.com` be public? — options: yes | no — recommend: no — unblocks: S4 — context: https://memo.example.com/health";
 /** `actedOn`: the trailing segment the real the memory service line carries (the card reads it into the question; the settle matches by code). */
 const ANSWERED = (done = "", actedOn = "") =>
   `- [answered PLAN-6-A1 2026-10-25 @Sam${done}] Should \`health.memo.example.com\` be public? — answer: no, internal only${actedOn}`;

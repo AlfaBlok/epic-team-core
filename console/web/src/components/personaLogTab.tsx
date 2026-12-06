@@ -18,6 +18,30 @@ const when = (at: string) => {
   return Number.isNaN(d.getTime()) ? at : d.toLocaleString(undefined, { weekday: "short", hour: "2-digit", minute: "2-digit" });
 };
 
+/** codes his eyes never meet: ticket and ask codes, run, note and milestone ids, shas, paths, bracketed notes. */
+const CODE = /\b(?:[A-Z]{1,4}\d*-[A-Z]{1,2}\d+[a-z]?|run_[\w-]+|vn_[0-9a-f]+|ms_[\w-]+|call_[0-9a-f]+|e-[0-9a-f]{6}|(?=[0-9a-f]*\d)[0-9a-f]{7,40})\b|\[[^\]]*\]|\S+\/\S+\.(?:py|ts|tsx|md|json|jsonl|sh)\b/g;
+export function withoutCodes(text: string): string {
+  return text
+    .replace(CODE, "")
+    .replace(/\(\s*[,;:·]*\s*\)/g, "")
+    .replace(/\s+([,;:.)])/g, "$1")
+    .replace(/([(:,;])\s*[,;:]+/g, "$1")
+    .replace(/\s{2,}/g, " ")
+    .replace(/^[\s,;:·-]+/, "")
+    .trim();
+}
+/**
+ * The step in plain words. The owner on the Log tab, 6 Dec: "Impossible to understand. It uses a lot of
+ * codes, and it's just impossible to understand for a human." The plain sentence the log carries, else the report with
+ * its codes taken out; the report itself, its ticket and task only in the hover.
+ */
+export function stepWords(s: PersonaStep): string {
+  return s.plain || withoutCodes(s.did) || s.did;
+}
+export function stepHover(s: PersonaStep): string {
+  return [s.row && `Ticket ${s.row}`, s.from && `Task: ${s.from}`, `Report: ${s.did}`].filter(Boolean).join("\n");
+}
+
 export function PersonaLogTab({ wheel }: { wheel: string }) {
   const { data, error, loading } = useQuery(() => api.getPersonaLog(wheel), [wheel]);
   const [all, setAll] = useState(false);
@@ -58,17 +82,12 @@ export function PersonaLogTab({ wheel }: { wheel: string }) {
               <p className="flex flex-wrap items-baseline gap-x-2 text-xs text-muted-foreground">
                 <span>{when(s.at)}</span>
                 <span className="font-medium text-foreground">{s.persona}</span>
-                {s.row && <span>{s.row}</span>}
                 <span>{s.asked ? "on your ask" : "the team chose"}</span>
               </p>
-              <p className="min-w-0 break-words text-sm">{s.did}</p>
-              {(s.from || s.kr) && (
-                <p className="min-w-0 break-words text-xs text-muted-foreground">
-                  {s.from && <>From: {s.from}</>}
-                  {s.from && s.kr && " · "}
-                  {s.kr && <>Toward: {s.kr}</>}
-                </p>
-              )}
+              <p className="min-w-0 break-words text-sm" title={stepHover(s)} data-testid="persona-step-words">
+                {stepWords(s)}
+              </p>
+              {s.kr && <p className="min-w-0 break-words text-xs text-muted-foreground">Toward: {withoutCodes(s.kr)}</p>}
               {!s.asked && <StepLabelButtons step={s} onTap={(l) => void tap(s, l)} />}
             </li>
           ))}
@@ -161,8 +180,10 @@ export function StepLabelQueue({ wheel, target = 10 }: { wheel: string; target?:
           <p className="text-xs text-muted-foreground">
             {when(next.at)} · <span className="font-medium text-foreground">{next.persona}</span> chose this
           </p>
-          <p className="min-w-0 break-words text-sm">{next.did}</p>
-          {next.kr && <p className="min-w-0 break-words text-xs text-muted-foreground">Toward: {next.kr}</p>}
+          <p className="min-w-0 break-words text-sm" title={stepHover(next)} data-testid="persona-step-words">
+            {stepWords(next)}
+          </p>
+          {next.kr && <p className="min-w-0 break-words text-xs text-muted-foreground">Toward: {withoutCodes(next.kr)}</p>}
           <StepLabelButtons
             step={next}
             onTap={(l) => {

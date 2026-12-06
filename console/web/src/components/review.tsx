@@ -1122,7 +1122,7 @@ function ReviewCardBody({ closedRefs, band, ...card }: CardProps & { closedRefs?
   return (
     <article className={CARD_FRAME} data-card-shell="review" data-testid="review-card" data-review-id={item.id} data-row={item.ref}>
       {/* vn_7c5aa36e, vn_4d2a86f9: its age right after the kind word, from when it reached his inbox, as on every card */}
-      <CardMeta about={face.about ?? aboutFrom(face.title)} kind={isDecisionCard(face) ? CARD_WORD.decision : CARD_WORD.review} kindTestId="review-kind-word" since={item.inboxSince ?? item.createdAt} data-testid="review-crumb">
+      <CardMeta about={face.about ?? aboutFrom(face.title)} kind={isDecisionCard(face) ? CARD_WORD.decision : CARD_WORD.review} kindTestId="review-kind-word" since={item.inboxAt ?? item.inboxSince ?? item.createdAt} data-testid="review-crumb">
         {face.project.url ? <A href={face.project.url}>{face.project.name}</A> : <span>{face.project.name}</span>}
         {/* on a phone the long objective tag wraps inside the card, never past its edge */}
         {/* E948-S168: an urgent card says Urgent in its meta line, never only "High priority" */}
@@ -1475,7 +1475,7 @@ function ReviewCardBody({ closedRefs, band, ...card }: CardProps & { closedRefs?
 function OldCard({ item }: { item: Listed }) {
   return (
     <CardShell as="article" kind="review" data-testid="review-card" data-review-id={item.id} data-row={item.ref}>
-      <CardMeta kind="Review" about={aboutFrom(item.title)} since={item.inboxSince ?? item.createdAt}>
+      <CardMeta kind="Review" about={aboutFrom(item.title)} since={item.inboxAt ?? item.inboxSince ?? item.createdAt}>
         {milestoneLabel(item.milestoneTitle) && <span>{milestoneLabel(item.milestoneTitle)}</span>}
       </CardMeta>
       <div className={CARD_TITLE}>
@@ -1580,7 +1580,7 @@ function PostReviewCardBody(card: CardProps) {
     <CardShell as="article" kind="post" data-testid="review-card" data-review-id={item.id} data-kind="post">
       {/* E948-S60: the one shell: the kind word first, then the project and the campaign, like every card. */}
       {/* how long: from the commit that made it held; an old server's day-only date reads in days */}
-      <CardMeta about={aboutFrom(p.kind === "outreach" ? p.thread?.title : undefined, p.title, p.campaign)} kind={p.kind === "outreach" ? "Reply" : "Post"} since={item.inboxSince ?? item.createdAt?.replace(/T00:00:00(?:\.000)?Z$/, "")} data-testid="review-crumb">
+      <CardMeta about={aboutFrom(p.kind === "outreach" ? p.thread?.title : undefined, p.title, p.campaign)} kind={p.kind === "outreach" ? "Reply" : "Post"} since={item.inboxAt ?? item.inboxSince ?? item.createdAt?.replace(/T00:00:00(?:\.000)?Z$/, "")} data-testid="review-crumb">
         {p.project.url ? <A href={p.project.url}>{p.project.name}</A> : <span>{p.project.name}</span>}
         {campaignHref ? <A href={campaignHref}>{p.campaign}</A> : <span>{p.campaign}</span>}
         <span>waiting for you</span>

@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api } from "@/api";
-import { logTabWheel, PersonaLogTab, StepLabelQueue } from "./personaLogTab";
+import { logTabWheel, PersonaLogTab, StepLabelQueue, withoutCodes } from "./personaLogTab";
 
 // the owner, 24 Nov 05:11Z: "I want to see a list of all the things that happened that I didn't necessarily
 // articulate ... we should be able to label, was this ... a correct one or an incorrect one?"
@@ -25,6 +25,25 @@ describe("a wheel's Log tab", () => {
     expect(screen.getAllByTestId("persona-step")[1]!.getAttribute("data-label")).toBe("incorrect");
     fireEvent.click(screen.getByRole("tab", { name: /Every step/ }));
     expect(screen.getAllByTestId("persona-step")).toHaveLength(3);
+  });
+
+  // his answer to the labelling ask, 6 Dec: "Impossible to understand. It uses a lot of codes, and it's
+  // just impossible to understand for a human." Each step reads as one plain sentence; codes only in the hover.
+  it("shows each step's plain sentence, never a code, and keeps the report in the hover", async () => {
+    const plain = { ...step("p", false), did: "E907-S67 landed (worker run_00000001): 9 of 11 held Mac tickets pass", plain: "Fixed nine of eleven blocked Mac tasks." };
+    const raw = { ...step("q", false), did: "HD-S904 started on seat13 (run_00000002), page docs/status/x/page.md live at 1a2b3c4d" };
+    vi.spyOn(api, "getPersonaLog").mockResolvedValue({ wheel: "w", days: 7, file: "docs/persona-log", steps: [plain, raw], counts: { steps: 2, unasked: 2, correct: 0, incorrect: 0, unlabelled: 2 } });
+    render(<PersonaLogTab wheel="w" />);
+    const words = await screen.findAllByTestId("persona-step-words");
+    expect(words[0]!.textContent).toBe("Fixed nine of eleven blocked Mac tasks.");
+    expect(words[0]!.getAttribute("title")).toContain("E907-S67");
+    expect(words[1]!.textContent).toBe("started on seat13, page live at");
+    const shown = screen.getByTestId("persona-log-steps").textContent ?? "";
+    expect(shown).not.toMatch(/E\d+-S\d+|HD-S|run_|E907/);
+  });
+
+  it("takes codes out of a line without eating words", () => {
+    expect(withoutCodes("Wrote the decade plan (E907-S350, vn_00000000) [console: x]")).toBe("Wrote the decade plan");
   });
 
   // an ask that points at the Log tab: the card labels the steps in place, one at a time.
