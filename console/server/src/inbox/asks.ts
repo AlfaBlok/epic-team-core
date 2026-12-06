@@ -992,6 +992,11 @@ export function unglueLabel<T extends HumanAsk>(a: T): T {
   return MAC_QUESTION.test(out.question) ? { ...out, macAgent: true } : out;
 }
 
+/** E948-S255: a field of spines.py's ask still holds a field written with " - " (one FLAT_SEP before a field key). */
+const FLAT_ONE = new RegExp(FLAT_SEP.source, "i");
+const FLAT_KEYS = ["question", "recommend", "contextText", "impact", "risk", "why", "steps", "unblocks", "effort", "answer", "about"] as const;
+const flatGlued = (a: HumanAsk) => FLAT_KEYS.some((k) => typeof a[k] === "string" && FLAT_ONE.test(a[k] as string));
+
 const fileCache = new Map<string, { key: string; asks: LocatedAsk[] }>();
 const v2Cache = new WeakMap<object, Map<string, { key: string; asks: LocatedAsk[] }>>();
 
@@ -1078,6 +1083,9 @@ export function asksFor(repoDir: string, rel: string, spinesWaitingOn?: unknown)
           // the same for a priority ask: its objective and plain fields from the file.
           ...(twin?.putFirst ? { putFirst: twin.putFirst, question: twin.question, unblocks: twin.unblocks, recommend: twin.recommend, context: twin.context, contextText: twin.contextText, impact: twin.impact, risk: twin.risk, why: twin.why, answer: a.answer ?? twin.answer } : {}),
           ...(twin?.improvement ? { improvement: twin.improvement, question: twin.question, unblocks: twin.unblocks, recommend: twin.recommend, context: twin.context, contextText: twin.contextText, impact: twin.impact, risk: twin.risk, why: twin.why, answer: a.answer ?? twin.answer } : {}),
+          // E948-S255: spines.py glues a field written with " - " (`— label: urgent - about: …`) onto the one before it, so its
+          // words trailed the card's body: the markdown twin reads them apart. The id keeps spines.py's question.
+          ...(twin && flatGlued(a) ? { question: twin.question, idQuestion: a.question, unblocks: twin.unblocks, recommend: twin.recommend, contextText: twin.contextText ?? a.contextText, impact: twin.impact, risk: twin.risk, why: twin.why, ...(twin.whyAll ? { whyAll: twin.whyAll } : {}), effort: twin.effort, ...(twin.options.length ? { options: twin.options } : {}), ...(twin.about ? { about: twin.about } : {}), ...(twin.aboutAll ? { aboutAll: twin.aboutAll } : {}), ...(a.state === "answered" || twin.state === "answered" ? { answer: twin.answer ?? a.answer } : {}) } : {}),
         };
       });
     // a skill that does not know `[feedback …]` yet skips the line (its tag is no form it reads): the twin keeps it.

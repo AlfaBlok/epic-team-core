@@ -2,6 +2,10 @@ import { describe, expect, it } from "vitest";
 import { parseAsks, flatFieldsApart } from "../src/inbox/asks.js";
 import { askItemId, askLegacyId } from "../src/inbox/waiting.js";
 import { askLine } from "../src/inbox/raise.js";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { asksFor } from "../src/inbox/asks.js";
 
 /**
  * E948-S255: the 4 Dec urgent-ask lines wrote ` — label: urgent - about: …` (a plain dash before `about:`), so the card's
@@ -57,5 +61,23 @@ describe("E948-S255 a field written with a plain dash is still a field", () => {
     const line = askLine("X-A1", { question: q, askedBy: "the Team desk (urgent ask watch)", kind: "decide" }, "2026-12-06");
     expect(line).toContain("— label: urgent — about: Phone in Amsterdam — options:");
     expect(line).not.toMatch(/\s-\s(?:label|about|options):/);
+  });
+
+  it("the production path: spines.py glues `- about:` into the question; the file's own line reads it apart, the id stays", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "console-e948s255-"));
+    try {
+      fs.writeFileSync(path.join(dir, "EPIC.md"), spine(HD_A118));
+      // the entry as spines.py --json printed it for this line (2026-12-06)
+      const entry = {"code": "T9-A118", "who": "Sam", "ask": "decide", "question": "Urgent. The answer to your urgent ask: He booked Chiara Lodge, Via Podgora 28, Mestre: tonight's route from Treviso airport (T9-S170). What changed: you had the notice that it arrived; this is the answer. The result: http://host1.example.com:9204/slovenia/#tonight-mestre . Live: http://host1.example.com:9204/slovenia/#tonight-mestre FIRST, before you board: message Chiara Lodge yourself. Its check-in ends at 20:00 and you reach the door about 20:40. A guest review says late check-in is a paid extra. Ask: is someone there to let you in, or is there a self check-in or key box code; is there a late fee; which door or bell. Booking.com app, phone +39 041 929348, or info@example.com. A ready message is on the page. Google lists an airport shuttle: ask its price in the same message if you want it. Route: ATVO bus 351 from the airport 20:00, at Mestre FS (railway station stop, Viale Stazione) 20:30, EUR 12. Then walk 480 m, 7 min: Via Piave, Via Col di… — label: urgent - about: He booked Chiara Lodge, Via Podgora 28, Mestre: tonight's route from Treviso airport (T9-S170)", "steps": null, "options": ["Got it: nothing more to do", "Not enough: say what you still need"], "recommend": null, "unblocks": null, "effort": null, "context": "raised by the Team desk (urgent ask watch) through the console API; the console wrote this line — about: The answer to your urgent ask", "impact": null, "risk": null, "why": null, "since": "2026-12-05", "row": null, "state": "open", "answer": null, "outcome": null, "superseded_by": null};
+      const [a] = asksFor(dir, "EPIC.md", [entry]);
+      expect(a!.question).not.toMatch(FIELD_WORDS);
+      expect(a!.question.endsWith("Via Col di…")).toBe(true);
+      expect(a!.idQuestion).toBe(entry.question);
+      expect(a!.urgent).toBe(true);
+      expect(a!.options.length).toBe(2);
+      expect(a!.line).toBe(4);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
