@@ -35,6 +35,7 @@ import type { Attachments } from "../desk/attachments.js";
 import { hostOf, ownerName, ownerPattern, sites } from "../identity.js";
 import { stripInline } from "../adapters/markdown.js";
 import { createAskLogReader } from "../inbox/askRepeat.js";
+import { queuedLine, type QueueRow, type Queued } from "./queueNow.js";
 import { BAD_QUESTION_LABEL, badQuestionBrief, badQuestionWords } from "../inbox/badQuestion.js";
 import { DUPLICATE_LABEL, duplicateWords, traceDuplicate, traceLine, type DupCandidate } from "../inbox/duplicate.js";
 
@@ -133,6 +134,10 @@ export interface ReviewItem {
   sha?: string;
   /** After Complete: the follow-up rows written (ready = started, draft = parked). */
   followupRows?: FollowupRow[];
+  /** the worker the console queued for the row his press made ready (relaunch). */
+  queued?: { ref: string; runId: string };
+  /** the workers the console queued for the follow-ups his press started. */
+  queuedRows?: { ref: string; runId: string }[];
   /** E948-S206: his press reached a card whose row had moved on (folded into a sibling): where it went, in plain words. */
   movedOn?: { ref: string; title?: string; line: string };
   /** after Complete of a card with switches, what was switched on (rows in their goals) and off (dismissed). */
@@ -402,6 +407,8 @@ export interface ReviewOptions {
   /** The read model's world for this request (app.ts viewWorld). */
   world?: () => string;
   cycle?: RelaunchCycle;
+  /** queue one worker for a row his press made ready (review/queueNow.ts queueNow); the wake is the fallback. */
+  queue?: (m: { id: string }, r: QueueRow) => Promise<Queued | undefined>;
   live?: LiveCheckDeps;
   /** A checkout the console just wrote: drop what was read from it (app.ts dropSpines). */
   wrote?: (dir: string) => void;
@@ -859,8 +866,12 @@ export function createReview(db: DB, o: ReviewOptions) {
     if (!w.ok) return landMoved(id, r, w.result, pressed);
     o.readModel?.patch({ kind: "review", id, op: "closed" });
     const done: ReviewItem = { ...item, state: "approved", status: `done (approved by ${by} ${new Date().toISOString().slice(0, 10)})`, ...(w.write.sha ? { sha: w.write.sha } : {}), followupRows: made };
-    const started = [...made.filter((m) => m.status === "ready"), ...released.map((ref) => ({ ref, title: `(was waiting on ${r.ref}, now ready)` }))];
+    const ready = [...made.filter((m) => m.status === "ready"), ...released.map((ref) => ({ ref, title: `(was waiting on ${r.ref}, now ready)` }))];
     const waits = made.filter((m) => m.status === "waiting");
+    // each follow-up he started gets its worker queued now; the wake only dispatches what could not be queued
+    const queuedRows = await queueRows(r, made.filter((m) => m.status === "ready").map((m) => ({ ref: m.ref, title: m.title, path: r.path, why: "followup" as const, ...(w.write.sha ? { sha: w.write.sha } : {}) })));
+    if (queuedRows.length) done.queuedRows = queuedRows;
+    const started = ready.filter((m) => !queuedRows.some((q) => q.ref === m.ref));
     const target = relaunchTarget(r);
     if ((started.length || waits.length) && target && o.cycle) {
       try {
@@ -870,6 +881,7 @@ export function createReview(db: DB, o: ReviewOptions) {
             instructions: (
               `${by} closed ${r.ref} ("${r.title}") and started its follow-ups.` +
               (started.length ? ` Ready rows in ${r.path}${w.write.sha ? ` (commit ${w.write.sha})` : ""}, dispatch them: ${started.map((m) => `${m.ref} ${m.title}`).join("; ")}.` : "") +
+              queuedLine(queuedRows) +
               (waits.length ? ` ${waitingLine(waits)}` : "")
             ).slice(0, RELAUNCH_MAX),
             instructionsBy: by,
@@ -1022,10 +1034,17 @@ export function createReview(db: DB, o: ReviewOptions) {
       switched: { on: [...started.map((x) => ({ ref: x.ref, goal: x.goal, title: x.title })), ...newGoals.map((x) => ({ ref: x.goal, goal: x.goal, title: x.title }))], off: offs },
     };
     const waits = made.filter((m) => m.status === "waiting");
+    // each row he switched on gets its worker queued now; the wake only dispatches what could not be queued
+    const queuedRows = await queueRows(r, [
+      ...made.filter((m) => m.status === "ready").map((m) => ({ ref: m.ref, title: m.title, path: r.path, why: "followup" as const, sha: w.sha })),
+      ...started.map((x) => ({ ref: x.ref, title: x.title, path: x.rel, why: "followup" as const, sha: w.sha })),
+    ]);
+    if (queuedRows.length) done.queuedRows = queuedRows;
+    const isQueued = (ref: string) => queuedRows.some((q) => q.ref === ref);
     const wake = [
-      ...made.filter((m) => m.status === "ready").map((m) => `${m.ref} ${m.title} (in ${r.path})`),
+      ...made.filter((m) => m.status === "ready" && !isQueued(m.ref)).map((m) => `${m.ref} ${m.title} (in ${r.path})`),
       ...released.map((ref) => `${ref} (was waiting on ${r.ref}, now ready, in ${r.path})`),
-      ...started.map((x) => `${x.ref} ${x.title} (in ${x.rel})`),
+      ...started.filter((x) => !isQueued(x.ref)).map((x) => `${x.ref} ${x.title} (in ${x.rel})`),
       ...newGoals.map((x) => `the new goal ${x.goal} ${x.title} (${x.rel}, now ready: dispatch a Delivery Manager on it)`),
     ];
     const target = relaunchTarget(r);
@@ -1037,6 +1056,7 @@ export function createReview(db: DB, o: ReviewOptions) {
             instructions: (
               `${by} closed ${r.ref} ("${r.title}").` +
               (wake.length ? ` Switched on: ${wake.join("; ")}. The console wrote them as ready rows (commit ${w.sha}): dispatch them.` : "") +
+              queuedLine(queuedRows) +
               (waits.length ? ` ${waitingLine(waits)}` : "")
             ).slice(0, RELAUNCH_MAX),
             instructionsBy: by,
@@ -1150,6 +1170,22 @@ export function createReview(db: DB, o: ReviewOptions) {
     return (as.find((a) => isDm(store.getPersona(a.personaId)?.name)) ?? as[0])?.id;
   }
 
+  /**
+   * (the owner, 6 Dec: "If I ask for something, it should be queued right away"): the rows his press made ready get their
+   * worker queued now, through the console's one work queue. Returns the rows queued; a TEST row (the daily press
+   * test's) or a failure queues nothing, and the caller's Delivery manager wake is the fallback for what is left.
+   */
+  async function queueRows(r: ReviewRow, rows: Omit<QueueRow, "repo">[]): Promise<{ ref: string; runId: string }[]> {
+    if (!o.queue || !r.milestoneId || r.test) return [];
+    const out: { ref: string; runId: string }[] = [];
+    for (const x of rows) {
+      const q = await o.queue({ id: r.milestoneId }, { ...x, repo: r.repo }).catch((e: unknown) => ({ error: String((e as Error)?.message ?? e) }));
+      if (q && "runId" in q) out.push({ ref: x.ref, runId: q.runId });
+      else if (q) console.warn(`press: queueing ${x.ref} failed, its Delivery manager is woken instead: ${q.error}`);
+    }
+    return out;
+  }
+
   async function relaunch(id: string, feedback: string): Promise<ActionResult> {
     if (parsePostCardId(id)) return postAction(o.posts?.(), (p) => p.relaunch(id, feedback));
     const r = fresh(id);
@@ -1185,6 +1221,9 @@ export function createReview(db: DB, o: ReviewOptions) {
     if (!w.ok) return landMoved(id, r, w.result, pressed);
     o.readModel?.patch({ kind: "review", id, op: "closed" });
     const done: ReviewItem = { ...item, state: "relaunched", ...(w.write.sha ? { sha: w.write.sha } : {}) };
+    // his press queues the next round's worker now; the Delivery manager is woken only when that fails
+    const queued = await queueRows(r, [{ ref: r.ref, title: r.title, path: r.path, why: "relaunched", words: feedback, iteration: (r.iteration ?? 1) + 1, ...(w.write.sha ? { sha: w.write.sha } : {}) }]);
+    if (queued.length) return { item: { ...done, queued: queued[0] } };
     try {
       await wakeSoon(o.cycle.runNowRequest(target, { instructions: relaunchBrief(item, feedback, w.write.sha).slice(0, RELAUNCH_MAX), instructionsBy: by }, `review:${id}:${w.write.sha ?? ""}`), `relaunch ${r.ref}`);
     } catch (e) {

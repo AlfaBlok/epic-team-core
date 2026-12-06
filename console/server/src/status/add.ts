@@ -14,6 +14,7 @@ import { deskOnly, deskQuote, notJordi, setStatus } from "./mark.js";
 import { ownerName } from "../identity.js";
 import { highestRowNumber, repoRowIds } from "./rowIds.js";
 import { editRowStatus } from "../review/rows.js";
+import type { QueueRow, Queued } from "../review/queueNow.js";
 
 const exec = promisify(execFile);
 
@@ -217,6 +218,9 @@ export interface AddOptions {
   /** how long the Add's answer waits for that wake (default 3 s): past it the wake goes on in the background and the
    *  answer leaves `wake` out. A wake waits on the agent host (a slow or failing thread call): an Add once took 136 s. */
   wakeWaitMs?: number;
+  /** queue one worker for a ready row of his the moment it is written (review/queueNow.ts queueNow). When it
+   *  queues, the Delivery manager is not woken for that row; when it fails, the wake above is the fallback. */
+  queue?: (m: Milestone, r: QueueRow) => Promise<Queued | undefined>;
   /** EpicSpine skill dir (scripts/spine_new.py, validate_spine.py); without it a child epic cannot be added. */
   skillDir?: string;
   python?: string;
@@ -328,8 +332,10 @@ export function mountTreeAdd(api: Hono, o: AddOptions) {
     return { owner: true, via: "Team desk", quote: deskQuote(ask.text), ...(ask.request ? { request: ask.request } : {}) };
   };
   const err = (c: Context, status: 400 | 404 | 409 | 502, code: string, message: string) => c.json({ error: { code, message } }, status);
-  const delivery = (id: string) => {
+  const delivery = (id: string, queued?: unknown) => {
     const d = o.delivery?.(id);
+    // a row the console queued is delivered whatever the goal's manager state: its worker is in the queue already
+    if (d && queued) return { delivery: { delivered: true, ...(d.persona ? { persona: d.persona } : {}), ...(d.assignmentId ? { assignmentId: d.assignmentId } : {}) } };
     return d ? { delivery: d, ...(d.notice ? { notice: d.notice } : {}) } : {};
   };
   api.post("/milestones/:id/tree/add", async (c) => {
@@ -357,9 +363,22 @@ export function mountTreeAdd(api: Hono, o: AddOptions) {
     const asker = await askerOf(header, input);
     const ready = asker.owner && !input.draft;
     const draftWhy = !asker.owner ? asker.why : input.draft ? `${ownerName()} chose “just register it”` : undefined;
-    const after = async (ids: string, where: string) => {
+    const after = async (ids: string, where: string, row?: { ref: string; why: "added" | "placed"; sha?: string }) => {
       if (!ready) return {};
-      const started = o.wake?.(m, `${ownerName()} added ${ids} under ${where} from the console, ready on his ask (L-37): plan and dispatch it in this wake.`);
+      // his ready row gets its worker queued now, in any world, whatever its Delivery manager's state
+      let queued: { row: string; runId: string; replayed: boolean } | undefined;
+      let queueError: string | undefined;
+      if (row && o.queue) {
+        const words = (asker as { quote?: string }).quote ?? input.chat ?? undefined;
+        const q = await o.queue(m, { ref: row.ref, title: input.title, path: where, repo: m.repo, why: row.why, ...(words ? { words } : {}), ...(row.sha ? { sha: row.sha } : {}) }).catch((e: unknown) => ({ error: String((e as Error)?.message ?? e) }));
+        if (q && "runId" in q) queued = { row: row.ref, runId: q.runId, replayed: q.replayed };
+        else if (q) {
+          queueError = q.error;
+          console.warn(`tree add: queueing ${row.ref} failed, waking its Delivery manager instead: ${q.error}`);
+        }
+      }
+      if (queued) return { queued };
+      const started = o.wake?.(m, `${ownerName()} added ${ids} under ${where} from the console, ready on his ask (L-37): plan and dispatch it in this wake.${queueError ? ` The console could not queue its worker itself (${queueError.slice(0, 200)}): dispatch it now.` : ""}`);
       if (!started) return {};
       // the spine is written: answer now and let a slow wake finish in the background (its outcome is logged)
       let timer: NodeJS.Timeout | undefined;
@@ -406,7 +425,8 @@ export function mountTreeAdd(api: Hono, o: AddOptions) {
       if (w.status !== "written") return fail(w);
       o.invalidate(repoDir);
       o.onAdded?.({ repoDir, path: heldRel, kind: "row", id: ref, title: input.title }, (n) => c.req.header(n));
-      return c.json({ kind: input.kind, placed: ref, path: heldRel, why: judged.why, ready: readied, ...(w.sha ? { sha: w.sha } : {}), ...(readied ? await after(ref, heldRel) : {}), ...delivery(m.id) }, 200);
+      const done = readied ? await after(ref, heldRel, { ref, why: "placed", ...(w.sha ? { sha: w.sha } : {}) }) : {};
+      return c.json({ kind: input.kind, placed: ref, path: heldRel, why: judged.why, ready: readied, ...(w.sha ? { sha: w.sha } : {}), ...done, ...delivery(m.id, (done as { queued?: unknown }).queued) }, 200);
     }
     // a ticket in his review is no home for new words either: no worker picks it up, so they get a ready follow-up
     const afterState = judged?.after && /^(in[ _-]?)?review\b/i.test(judged.status ?? "") ? "in his review" : "closed";
@@ -498,8 +518,9 @@ export function mountTreeAdd(api: Hono, o: AddOptions) {
     if (w.status !== "written") return fail(w);
     o.invalidate(repoDir);
     o.onAdded?.({ repoDir, path: target, kind: input.kind, ...(id ? { id } : {}), title: input.title }, (n) => c.req.header(n));
+    const done = await after(rowId ? `${id} (row ${rowId})` : id, target, input.kind === "row" || rowId ? { ref: rowId || id, why: "added", ...(w.sha ? { sha: w.sha } : {}) } : undefined);
     return c.json(
-      { kind: input.kind, path: target, ...(id ? { id } : {}), ...(rowId ? { rowId } : {}), ready, ...(draftWhy ? { draftWhy } : {}), ...(w.sha ? { sha: w.sha } : {}), ...(await after(rowId ? `${id} (row ${rowId})` : id, target)), ...delivery(m.id) },
+      { kind: input.kind, path: target, ...(id ? { id } : {}), ...(rowId ? { rowId } : {}), ready, ...(draftWhy ? { draftWhy } : {}), ...(w.sha ? { sha: w.sha } : {}), ...done, ...delivery(m.id, (done as { queued?: unknown }).queued) },
       201,
     );
   };

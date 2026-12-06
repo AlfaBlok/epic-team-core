@@ -189,6 +189,7 @@ import { createAfterClose, mountAfterClose } from "./review/afterClose.js";
 import { heldCard, heldRowBrief } from "./press/heldRow.js";
 import { createSentBack, mountSentBack } from "./review/sentBack.js";
 import { createPickup, PICKUP_TICK_MS, type Pickup } from "./review/pickup.js";
+import { goalOf, queueNow, type QueueRow } from "./review/queueNow.js";
 import type { WorkerLaunchInput } from "./cycle/workerLaunch.js";
 import { computeReviewRows, rowClaimIn, TEST_REPO, TEST_ROW, type ReviewPayload } from "./review/rows.js";
 import { createPressTest, PRESS_TEST_RUN, pressTestHome, type PressTest, type ListLeak } from "./press/dailyTest.js";
@@ -2026,8 +2027,12 @@ export function createApp(
   let settleApproved: ((r: { ref: string; repo: string; path: string; title: string; by: string; sha?: string }) => void) | undefined;
   // the asks log, bound once it is made (below): a duplicate tap on a review card writes into it
   let askLogRef: { duplicate: (d: { ref: string; repo: string; row: string; what: string; words: string; at?: string }) => Promise<unknown>; bad: (d: { ref: string; repo?: string; row?: string; team?: string; what: string; words?: string; kind: "card" | "ask"; at?: string }) => Promise<unknown> } | undefined;
+  // (the owner, 6 Dec: "If I ask for something, it should be queued right away"): a ready row of his gets its worker queued the
+  // moment it is written (his Add, the desk's placing, his card press), through the one work queue, in any world.
+  const queueHis = cycle.enabled ? (m: { id: string }, r: QueueRow) => queueNow({ store, launch: (aid, i) => cycle.launchPickup(aid, i) }, m, r) : undefined;
   const review = createReview(db, {
     store,
+    ...(queueHis ? { queue: queueHis } : {}),
     posts: () => postReview,
     postsHere: () => postInboxOf.postsHere(viewWorld()), // no post approvals on a team inbox paired with a social one
     onApproved: () => settleApproved,
@@ -2096,6 +2101,22 @@ export function createApp(
     ...(cycle.enabled ? { launch: (aid: string, i: WorkerLaunchInput) => cycle.launchPickup(aid, i), wake: (aid: string, o: { instructions: string; instructionsBy: string }, key: string) => cycle.runNowRequest(aid, o, key) } : {}),
   });
   pickupRef.current = pickup;
+  // the ticket index's net (its timer, every 10 min) queues a ready ask of his that still has no worker here,
+  // the same queue a ready Add uses at once (never a Delivery manager wake, never a second worker for the row).
+  api.post("/his-asks/queue", async (c) => {
+    const scope = currentAuth()?.scope;
+    if (scope && scope !== DEFAULT_TENANT) return c.json({ error: { code: "not_found", message: "not found" } }, 404); // the home console's net only
+    if (!queueHis) return c.json({ error: { code: "cycle_off", message: "the console cycle is off here: nothing can be queued" } }, 503);
+    const b = (await c.req.json().catch(() => undefined)) as Record<string, unknown> | undefined;
+    const str = (k: string, max: number) => (typeof b?.[k] === "string" ? (b[k] as string).trim().slice(0, max) : "");
+    const repo = str("repo", 200), spine = str("spine", 300), row = str("row", 80), title = str("title", 300), words = str("words", 1500);
+    if (!repo || !spine || !row || !title) return c.json({ error: { code: "validation_error", message: "repo, spine, row and title are required" } }, 400);
+    const all = createStore(db);
+    const m = goalOf(all, repo, spine) ?? { id: "" };
+    const q = await queueNow({ store: all, launch: (aid, i) => cycle.launchPickup(aid, i) }, m, { ref: row, title, path: spine, repo, why: "added", ...(words ? { words } : {}) });
+    if (!q) return c.json({ error: { code: "cycle_off", message: "the console cycle is off here" } }, 503);
+    return "runId" in q ? c.json(q, q.replayed ? 200 : 201) : c.json({ error: { code: "queue_failed", message: q.error } }, 502);
+  });
   api.get("/pickup", (c) => c.json({ afterMin: pickup.afterMin, everyMs: PICKUP_TICK_MS, last: pickup.last() ?? null, waiting: pickup.waiting() }));
   const pickupMs = opts.pickupMs ?? (opts.passive || process.env.VITEST || process.env.CONSOLE_STAGING === "1" || process.env.CONSOLE_PICKUP === "0" ? 0 : PICKUP_TICK_MS);
   if (pickupMs > 0 && cycle.enabled) {
@@ -4834,6 +4855,7 @@ export function createApp(
       return saidRequest(await milestoneChats.chatFor(callerId).jordiMessages(), chat);
     },
     wake: (m, instructions) => wakeDeliveryManager({ store, cycle, homeThread: (id) => cycle.getLink(id)?.threadId }, m, instructions),
+    ...(queueHis ? { queue: queueHis } : {}),
     // An Add the desk makes is its placement (the delivered note follows it); the owner's own Add on the page is not.
     onAdded: (a, header) => {
       if ((header("x-console-run") ?? "").trim().toLowerCase() !== "team-desk") return;

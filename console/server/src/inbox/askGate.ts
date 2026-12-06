@@ -3,7 +3,7 @@ import { phantomRefProblem } from "./phantomRefs.js";
 import { decideButtonsProblem, decideChoices } from "./decideChoices.js";
 import { untappableProblem } from "./untappable.js";
 import { outageProblem } from "./outageAsk.js";
-import { ABOUT_FROM, aboutProblem, NO_ABOUT, NO_ABOUT_FIX } from "./about.js";
+import { ABOUT_FROM, aboutProblem, NO_ABOUT, NO_ABOUT_FIX, URGENT_WATCH_CARD } from "./about.js";
 /**
  * the gate every ask to the owner passes, where it is
  * raised (POST /needs-owner) and where the console reads it from a spine (inbox/waiting.ts). An ask that fails is never
@@ -287,6 +287,8 @@ export function browserPromptProblem(a: GateAsk): string | undefined {
 export function aboutLineProblem(a: GateAsk): string | undefined {
   if (a.state && a.state !== "open") return undefined;
   if (!a.since || a.since < ABOUT_FROM) return undefined;
+  // E948-S255: a card of the urgent-ask watch reads "your urgent ask" as its About (aboutOf), whatever topic its line names
+  if (a.question && URGENT_WATCH_CARD.test(a.question)) return undefined;
   const p = aboutProblem(a.about);
   if (!p) return undefined;
   return p === NO_ABOUT ? `${NO_ABOUT}: ${NO_ABOUT_FIX}` : `${NO_ABOUT}: ${p}; ${NO_ABOUT_FIX}`;

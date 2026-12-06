@@ -79,7 +79,7 @@ export interface RaisedAsk {
  * E948-S155: a caller that writes its fields with " - " ("… - context: … - impact: … - label: urgent") gets them as the
  * line's own fields (" — "), so the card shows each in its place and reads its label; before, the whole card was one question.
  */
-const FLAT_FIELD = /\s+-\s+(?=(?:context|details|impact|risks?|recommend(?:ation)?|options?|steps?|unblocks?|effort|label|why\s+[\w ]{1,20}?)\s*:)/gi;
+const FLAT_FIELD = /\s+[-–]\s+(?=(?:context|details|impact|risks?|recommend(?:ation)?|options?|steps?|unblocks?|effort|label|about|answer|why\s+[\w ]{1,20}?)\s*:)/gi;
 export const fieldsApart = (question: string) => question.replace(FLAT_FIELD, " — ");
 
 /** The ask line (human-asks v6 grammar; `approve` when an action is proposed, else the kind the question says, else `decide`). */

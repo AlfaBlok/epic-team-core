@@ -823,11 +823,11 @@ export async function waitingAndHeld(d: WaitingDeps, m: Milestone): Promise<{ it
           const stepsLink = a.stepsLink ? contextLink({ ...a, context: a.stepsLink, contextLabel: "runbook" })[0] : undefined;
           const choices = decideChoices(a);
           const readerNote = overdueNote ?? (!fyi && a.state === "open" && a.line !== undefined ? dryRunNote(linesOf(rel)?.[a.line], dryRunsOf(d.reposRoot)) : undefined);
-          const noteMark = a.state === "open" && a.code ? activeMark(marksOf(rel), a.code, a.question) : undefined;
+          const noteMark = a.state === "open" && a.code ? activeMark(marksOf(rel), a.code, a.idQuestion ?? a.question) : undefined;
           // E948-S182: one card per repo and code. A second record of the code at another path keeps the live line's;
           // two live lines of one code (a real duplicate) or a code twice in one file keep their path ids.
-          let id = askItemId(repo.name, rel, a.row, a.question, a.code);
-          const legacyId = askLegacyId(repo.name, rel, a.row, a.question);
+          let id = askItemId(repo.name, rel, a.row, a.idQuestion ?? a.question, a.code);
+          const legacyId = askLegacyId(repo.name, rel, a.row, a.idQuestion ?? a.question);
           const twin = a.code ? out.findIndex((x) => x.id === id) : -1;
           if (twin >= 0) {
             const keep = samePairKeep(out[twin]!, { path: rel }, (p) => askLineIn(repo.path, p, a.code!));

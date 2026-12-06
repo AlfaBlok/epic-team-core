@@ -513,7 +513,7 @@ export function peopleOfTag(tag: string): Pick<HumanAsk, "approveBy" | "aware" |
 const ESCALATED_SEG = /^\s*escalated\s*:\s*(.*)$/i;
 
 /** HumanAsk plus where it sits in the file (0-based line; undefined when it came from spines.py and was not found). */
-export type LocatedAsk = HumanAsk & { line?: number; contextLabel?: string; /** Runbook link inside `steps:` (resolved like context). */ stepsLink?: string };
+export type LocatedAsk = HumanAsk & { line?: number; contextLabel?: string; /** E948-S255: the question as the line read before its flat fields were read apart; ids are made from it. */ idQuestion?: string; /** Runbook link inside `steps:` (resolved like context). */ stepsLink?: string };
 
 const TAG = /^\s*[-*]\s+\[(ask|answered|feedback)\b([^\]]*)\]\s*(.*)$/i;
 const SEGMENT = /\s+(?:—|--)\s+/;
@@ -659,8 +659,32 @@ export function parseAsks(markdown: string, specRel = "", repoDir?: string): Loc
       return;
     }
     if (!level) return;
+    // E948-S255: a field written with " - " or " – " (`… — label: urgent - about: …`, the 4 Dec urgent-ask lines) is a field
+    // too, so its words never trail the card's body. The id keeps the question as the line read before (an answer stays on it).
+    const ask = parseAskLine(line, i, specRel, repoDir, true);
+    if (!ask) return;
+    if (line.replace(FLAT_SEP, " — ") !== line) {
+      const was = parseAskLine(line, i, specRel, repoDir, false);
+      if (was && was.question !== ask.question) ask.idQuestion = was.question;
+    }
+    if (ask.question) out.push(ask);
+  });
+  return out;
+}
+
+/**
+ * E948-S255: " - " or " – " before one of the line's own field keys is a field separator (" — "). Only before a key, so
+ * a dash in his words ("Brussels - Venice") stays.
+ */
+export const FLAT_SEP = /\s+[-–]\s+(?=(?:label|about|options?|recommend(?:s|ation)?|context|details|answer|feedback|steps?|unblocks?|effort|impact|risks?|secret|browser|snoozed(?:\s+until)?|objective|escalated|why(?:\s+@?[\w.-]+)?)\s*:)/gi;
+/** the line with its flat separators made the line's own (" — "). */
+export const flatFieldsApart = (line: string) => line.replace(FLAT_SEP, " — ");
+
+/** One `[ask …]`, `[answered …]` or `[feedback …]` line (null when it is none); `flat` reads " - <field>:" as a field. */
+function parseAskLine(raw: string, i: number, specRel: string, repoDir: string | undefined, flat: boolean): LocatedAsk | null {
+    const line = flat ? flatFieldsApart(raw) : raw;
     const m = TAG.exec(line);
-    if (!m) return;
+    if (!m) return null;
     // a `[feedback …]` line reads like an answered one (same tag shape), flagged, its words in `feedback:`.
     const feedback = m[1].toLowerCase() === "feedback";
     const answered = feedback || m[1].toLowerCase() === "answered";
@@ -806,9 +830,7 @@ export function parseAsks(markdown: string, specRel = "", repoDir?: string): Loc
     if (URGENT_ON_LINE.test(ask.question)) ask.urgent = true;
     // E948-S168: an ask that opens with "Urgent." (the desk's mark for his urgent note) is an urgent ask too
     if (URGENT_LEAD.test(stripInline(ask.question))) ask.urgent = true;
-    if (ask.question) out.push(ask);
-  });
-  return out;
+    return ask;
 }
 
 /**

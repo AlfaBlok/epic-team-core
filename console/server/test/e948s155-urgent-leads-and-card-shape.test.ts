@@ -19,8 +19,9 @@ describe("E948-S155 an urgent card leads his inbox", () => {
     const [a] = parseAsks(`## Waiting on\n${URGENT_LINE}\n`, "docs/spines/e.md");
     expect(a?.code).toBe("E907-A19");
     expect(a?.urgent).toBe(true);
-    // the words stay: the card's id is made from its question
-    expect(a?.question).toMatch(/label: urgent/);
+    // E948-S255: the words leave the body; the card's id is made from the question as the line read before
+    expect(a?.question).not.toMatch(/label: urgent/);
+    expect(a?.idQuestion).toMatch(/label: urgent/);
   });
 
   it("reads it from its own field, and from a field spines.py glued it to", () => {

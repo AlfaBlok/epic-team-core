@@ -1,0 +1,123 @@
+import type { Milestone, Store } from "../store.js";
+import type { WorkerLaunchInput } from "../cycle/workerLaunch.js";
+import { isDm } from "../inbox/waiting.js";
+import { homeRepo, ownerName } from "../identity.js";
+import { TEST_REPO, TEST_ROW } from "./rows.js";
+
+/**
+ * (the owner, 6 Dec, on the card that asked whether 30 minutes was right): "If I ask for something, it should
+ * be queued right away. Don't know what the 30min is about?"
+ *
+ * The moment a ready row carrying his request appears (his Add on the console, the desk placing his words, his card
+ * press sending a card back or starting its follow-ups), the console itself hands one worker run for that row to its
+ * one work queue (cycle.launchPickup → launchWorker), in any world, whatever the world's Delivery Manager state: the
+ * run hangs under that world's Delivery Manager (on or off), else its first assignment, else the home world's.
+ *
+ * Never two workers for one row: launchWorker answers the run already queued or running for the same row in the same
+ * goal, and the worker's claim (spines.py --claim, exit 3) refuses a second one a manager started some other way.
+ * A failure here falls back to the old path (the Delivery Manager wake); the ticket index's timer is the net under both.
+ */
+
+export type QueueWhy = "added" | "placed" | "relaunched" | "followup";
+
+export interface QueueRow {
+  ref: string;
+  title: string;
+  /** the spine file, repo-relative. */
+  path: string;
+  /** the repo (owner/name or name). */
+  repo: string;
+  why: QueueWhy;
+  /** his words, when the press or Add carried them. */
+  words?: string;
+  /** the commit that wrote the row (keys the run: a repeat of the same write answers the same run). */
+  sha?: string;
+  iteration?: number;
+}
+
+export type Queued = { runId: string; replayed: boolean; assignmentId: string } | { error: string };
+
+export interface QueueDeps {
+  store: Pick<Store, "listAssignments" | "listPersonas" | "listMilestones">;
+  /** cycle.launchPickup: one worker run for the assignment into the work queue. */
+  launch?: (assignmentId: string, i: WorkerLaunchInput) => Promise<{ run: { id: string }; replayed: boolean }>;
+  now?: () => Date;
+}
+
+/** a TEST row (a test repo, a T9xx row or a TEST title): queued like his, with a brief that only proves the queue. */
+export const isTestRow = (r: Pick<QueueRow, "repo" | "ref" | "title">) =>
+  TEST_REPO.test(r.repo.split("/").pop() ?? "") || TEST_ROW.test(r.ref) || /^TEST\b/i.test(r.title.trim());
+
+const repoName = (x: string) => {
+  const n = x.split("/").pop() ?? x;
+  return n === "epic-team" ? homeRepo() : n;
+};
+/** the same repo, by name (the code repo answers to both its names). */
+export const sameRepo = (a: string, b: string) => repoName(a) === repoName(b);
+
+/** the assignment the worker hangs under: the goal's Delivery Manager (switched on or off), else its first assignment, else the home world's Delivery Manager. */
+export function queueAssignment(store: QueueDeps["store"], m: Pick<Milestone, "id">): string | undefined {
+  const personas = new Map(store.listPersonas().map((p) => [p.id, p]));
+  const dmOf = (id: string) => {
+    const as = store.listAssignments({ milestoneId: id });
+    return (as.find((a) => a.enabled && isDm(personas.get(a.personaId)?.name)) ?? as.find((a) => isDm(personas.get(a.personaId)?.name)) ?? as[0])?.id;
+  };
+  const own = m.id ? dmOf(m.id) : undefined;
+  if (own) return own;
+  const home = store.listMilestones({ includeSettled: false }).filter((x) => sameRepo(x.repo, homeRepo()));
+  const root = home.find((x) => /(^|\/)root\.md$/.test(x.path ?? "")) ?? home[0];
+  return root ? dmOf(root.id) : undefined;
+}
+
+/** the worker's brief (the console adds the ticket context, his newest words, the worker rules and the report protocol). */
+export function queueBrief(r: QueueRow, owner: string = ownerName()): string {
+  const repo = r.repo.split("/").pop()!;
+  if (isTestRow(r))
+    return [
+      `You are a Ticket worker on the TEST row ${r.ref} in ${r.repo}, spine ${r.path}. Your console run id is <child run id>.`,
+      "This row only proves that the console queues a worker the moment a ready row is added. There is nothing to build.",
+      `PATCH your run now with outcome "idle" and summary "${r.ref} TEST row: queue proof, nothing to build", then stop. Never edit the repo.`,
+    ].join("\n");
+  const how: Record<QueueWhy, string> = {
+    added: `${owner} asked for this and the console added it as a ready row. The console queued you the moment it was added, so nobody has to wake a manager first.`,
+    placed: `${owner}'s words were placed on this row and it is ready again on his ask. The console queued you the moment it was placed.`,
+    relaunched: `${owner} sent this card back${r.iteration ? ` (iteration ${r.iteration})` : ""}. The console queued you the moment he pressed.`,
+    followup: `${owner} closed a card and started this row as its follow-up. The console queued you the moment he pressed.`,
+  };
+  return [
+    `You are a Ticket worker on row ${r.ref} in ${r.repo}, spine ${r.path}. Bound epic: ${r.path}. Your console run id is <child run id>.`,
+    how[r.why],
+    r.words ? `His words: "${r.words.replace(/\s+/g, " ").trim().slice(0, 1500)}"` : "",
+    `Before you plan, read the row, every note he left on it (\`python3 ~/github/${homeRepo()}/scripts/card_notes.py words ${r.ref} --repo ${repo}=<your checkout>\`) and its card docs/cards/${r.ref}.md when there is one. His newest word wins.`,
+    "Claim the row first; if someone else holds it, stop and say who in your run summary.",
+    `Done = live where ${owner} uses it, then the row back to \`review\` with its card and the live link, so it returns to his inbox. Never close, fold or park a row he sent back yourself.`,
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
+const minute = (d: Date) => d.toISOString().replace(/[^0-9]/g, "").slice(0, 12);
+
+/** the goal a row's spine belongs to: the one whose spine it is, else the repo's root goal, else its first. */
+export function goalOf(store: QueueDeps["store"], repo: string, spine: string): Pick<Milestone, "id"> | undefined {
+  const mine = store.listMilestones({ includeSettled: false }).filter((x) => sameRepo(x.repo, repo));
+  return mine.find((x) => x.path === spine) ?? mine.find((x) => /(^|\/)root\.md$/.test(x.path ?? "")) ?? mine[0];
+}
+
+/** queue one worker for the row now. undefined = the cycle is off here (nothing to queue with). */
+export async function queueNow(d: QueueDeps, m: Pick<Milestone, "id">, r: QueueRow): Promise<Queued | undefined> {
+  if (!d.launch) return undefined;
+  const assignmentId = queueAssignment(d.store, m);
+  if (!assignmentId) return { error: `no assignment on this goal or the home world to hang ${r.ref}'s worker under` };
+  const key = `${r.ref}-now-${(r.sha ?? "").slice(0, 12) || minute(d.now?.() ?? new Date())}`.slice(0, 120);
+  try {
+    const { run, replayed } = await d.launch(assignmentId, { ticket: r.ref, title: r.title.slice(0, 200), brief: queueBrief(r), clientRequestId: key });
+    return { runId: run.id, replayed, assignmentId };
+  } catch (e) {
+    return { error: ((e as Error)?.message ?? String(e)).slice(0, 300) };
+  }
+}
+
+/** the line a Delivery Manager wake reads when the console already queued the rows: leave them. */
+export const queuedLine = (refs: { ref: string; runId: string }[]) =>
+  refs.length ? ` The console already queued a worker for ${refs.map((x) => `${x.ref} (run ${x.runId})`).join(", ")}: leave ${refs.length === 1 ? "it" : "them"}, never dispatch a second worker.` : "";
