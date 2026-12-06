@@ -148,13 +148,22 @@ export function isHisIdeaToday(i: UrgentInput, now = Date.now()): boolean {
 
 /** an outage or a payment, read from the card's title. */
 const TIME_BOUND = /\b(?:outage|is down|went down|(?:payment|invoice|bill|renewal|rent|tax)s? (?:is |are )?(?:due|overdue|failed|declined|bounced)|(?:card|payment) (?:was )?declined|expires? (?:today|tomorrow))\b/i;
+/**
+ * (the owner 6 Dec 11:26Z, vn_0c14d1ed: "How can it be more urgent? It's broken, you know? The service is
+ * broken. It cannot save new memories because it has no room"): a card that says a service of his is broken ("stop
+ * saving", "is broken", "out of space") is time bound: it sits in Urgent, on top, and every time filter keeps it.
+ */
+const BROKEN = /\b(?:(?:is|are|was|got) broken|stops? (?:saving|working|sending|posting|loading|answering)|stopped (?:saving|working|sending|posting|loading|answering)|can(?:not|'t) (?:save|send|load|post|log in)|no (?:room|space) left|out of (?:space|disk|storage|room)|(?:disk|storage) (?:is )?full)\b/i;
+const TIME_BOUND_OUTAGE = /\b(?:outage|is down|went down)\b/i;
+export const saysBroken = (title?: string | null) => !!title && (TIME_BOUND_OUTAGE.test(title) || BROKEN.test(title));
 /** 1: labelled urgent, a deadline today or tomorrow (a past day's deadline is not), an outage or a payment. */
 export function isTimeBound(i: UrgentInput, now = Date.now()): boolean {
   if (i.face?.ready?.why === "urgent") return true;
   const at = Date.parse(i.face?.deadline?.at ?? "");
   if (Number.isFinite(at) && at >= dayOf(now) && at < dayOf(now) + 2 * DAY_MS) return true;
   // the card's own title only: a row title holds the brief ("nothing charged"), not what is due
-  return TIME_BOUND.test(i.face?.title ?? i.title ?? "");
+  const title = i.face?.title ?? i.title ?? "";
+  return TIME_BOUND.test(title) || saysBroken(title);
 }
 
 /** 2: a press of his from today. */

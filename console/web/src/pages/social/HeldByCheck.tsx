@@ -38,7 +38,7 @@ export function HeldByCheck({ campaign }: { campaign?: string | null }) {
 }
 
 const SITE: Record<string, string> = { x: "X", reddit: "Reddit", linkedin: "LinkedIn", tiktok: "TikTok", youtube: "YouTube", instagram: "Instagram", facebook: "Facebook" };
-const KIND: Record<string, string> = { wrong_product: "Wrong product", wrong_account: "Wrong account", wrong_fact: "Wrong fact", reply_link: "Link in a reply", off_campaign: "Off campaign" };
+const KIND: Record<string, string> = { wrong_product: "Wrong product", wrong_account: "Wrong account", wrong_fact: "Wrong fact", reply_link: "Link in a reply", off_campaign: "Off campaign", private_name: "Names a person", unclear: "A stranger cannot follow" };
 
 /** "post" / "reply" / "message" from the act name (social_post, x_reply, reddit_dm_reply …). */
 export const heldWhat = (action: string) => (/dm|message/.test(action) ? "Message" : /reply|comment/.test(action) ? "Reply" : "Post");

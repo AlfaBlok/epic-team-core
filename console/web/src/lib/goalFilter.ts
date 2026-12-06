@@ -3,6 +3,7 @@ import type { OwnerPriority } from "@/api/inbox-types";
 import type { ScorecardNode, ScorecardsBody } from "@/api/pursuit-types";
 import { useSharedQuery } from "@/lib/data";
 import { listGoalSets } from "@/lib/goalSetsRead";
+import { saysBroken } from "@/lib/cardKind";
 
 /**
  * (the owner 26 Nov 00:02Z, vn_b5b6f567: "whatever ... has a pill, is contributing to a pill count, I would like
@@ -18,7 +19,18 @@ import { listGoalSets } from "@/lib/goalSetsRead";
  */
 export const OTHER_GOAL = "Other";
 export type Goal = { name: string; rank: number };
-export type GoalInput = { milestoneId?: string | null; goalKey?: string; ownerPriority?: OwnerPriority | null };
+export type GoalInput = {
+  milestoneId?: string | null;
+  goalKey?: string;
+  ownerPriority?: OwnerPriority | null;
+  /** when the card reached his inbox (the time filter): a review card's `inboxSince` or `createdAt`, an ask's `since`. */
+  inboxSince?: string | null;
+  createdAt?: string | null;
+  since?: string | null;
+  /** its title, so a broken service is told apart (it always shows, whatever the time filter). */
+  title?: string;
+  face?: { title?: string | null } | null;
+};
 
 const LAST = Number.MAX_SAFE_INTEGER;
 
@@ -90,6 +102,39 @@ export function keepGoals(have: ReadonlySet<string>) {
 export const showAllGoals = () => void (only && set(null));
 export const useShownGoals = (): ReadonlySet<string> | null => useSyncExternalStore(subscribe, () => only, () => only);
 
+/**
+ * (the owner 6 Dec 11:26Z, vn_0c14d1ed: "make the inbox, like, show only the last four hours ... Just like we
+ * have a filter ... you can choose the topic. Can we choose, like, in the last two hours"): a time window beside the goal
+ * labels. `null` shows every card; 2 or 4 shows only the cards that reached the inbox in that many hours. A card about a
+ * broken service always shows ("How can it be more urgent? It's broken"), and so does a card with no time (never lost).
+ * For this visit to the Inbox only, like the goals.
+ */
+export const WINDOWS = [2, 4] as const;
+export type Window = (typeof WINDOWS)[number];
+let within: Window | null = null;
+const setWithin = (next: Window | null) => {
+  within = next;
+  for (const l of listeners) l();
+};
+/** a tap on a time label: it turns that window on, or off when it is on already. */
+export const tapWindow = (h: Window) => setWithin(within === h ? null : h);
+export const showAllTimes = () => void (within && setWithin(null));
+export const useWindow = (): Window | null => useSyncExternalStore(subscribe, () => within, () => within);
+
+export const isBrokenService = (i: GoalInput) => saysBroken(i.face?.title ?? i.title);
+
+/** when the card reached the inbox (ms), or undefined. */
+export function cardTime(i: GoalInput): number | undefined {
+  const t = Date.parse(i.inboxSince ?? i.since ?? i.createdAt ?? "");
+  return Number.isFinite(t) ? t : undefined;
+}
+/** does this card fall in the window: no window, a broken service, no time known, or it came in the last `h` hours. */
+export function inWindow(i: GoalInput, h: Window | null, now = Date.now()): boolean {
+  if (!h || isBrokenService(i)) return true;
+  const t = cardTime(i);
+  return t === undefined || t >= now - h * 3_600_000;
+}
+
 /** the same goal sets fetch the menu reads. */
 export function useGoalIndex(): GoalIndex {
   const { data } = useSharedQuery<ScorecardsBody>("sb:scorecards", listGoalSets, { tag: "inbox" });
@@ -97,9 +142,10 @@ export function useGoalIndex(): GoalIndex {
   return useMemo(() => goalIndex(nodes), [nodes]);
 }
 
-/** does this card show: every goal is on, or its goal is one he turned on. Every pill and section reads it. */
+/** does this card show: its goal is on (every goal, or one he turned on) and it falls in the time window. Every pill and section reads it. */
 export function useGoalShown(): (i: GoalInput) => boolean {
   const on = useShownGoals();
+  const h = useWindow();
   const idx = useGoalIndex();
-  return useCallback((i: GoalInput) => !on || on.has(goalOf(i, idx).name), [on, idx]);
+  return useCallback((i: GoalInput) => (!on || on.has(goalOf(i, idx).name)) && inWindow(i, h), [on, h, idx]);
 }

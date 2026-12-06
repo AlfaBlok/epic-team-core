@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { useBlocked, useReviewCards, useStatusBatch } from "@/lib/inbox";
 import { useProject } from "@/lib/project";
-import { goalsOf, keepGoals, showAllGoals, tapGoal, useGoalIndex, useShownGoals } from "@/lib/goalFilter";
+import { goalsOf, inWindow, keepGoals, showAllGoals, showAllTimes, tapGoal, tapWindow, useGoalIndex, useShownGoals, useWindow, WINDOWS } from "@/lib/goalFilter";
 import { cn } from "@/lib/utils";
 
 /**
@@ -9,6 +9,8 @@ import { cn } from "@/lib/utils";
  * the cards the red and green pills count (no empty goal), so it changes as cards come and go. Every goal is on at
  * first; the first tap shows that goal alone, each further tap turns a goal on or off, Show all puts every goal back
  * (his chat of 26 Nov). Every section and every pill follows. Leaving the Inbox shows every goal again.
+ * (the owner 6 Dec, vn_0c14d1ed: "show only the last four hours ... like you can choose the topic. Can we choose,
+ * like, in the last two hours"): Last 2 h and Last 4 h lead the same row; a tap turns one on, a second tap shows every time again.
  */
 export function InboxGoalLabels() {
   const { keep } = useProject();
@@ -18,15 +20,16 @@ export function InboxGoalLabels() {
   const reviews = useReviewCards({ keep }).cards;
   const idx = useGoalIndex();
   const shownGoals = useShownGoals();
-  const goals = goalsOf([...blocked, ...(reviews ?? [])], idx);
-  useEffect(() => () => void showAllGoals(), []);
+  const win = useWindow();
+  // the labels count only the cards of the time window he picked
+  const goals = goalsOf([...blocked, ...(reviews ?? [])].filter((i) => inWindow(i, win)), idx);
+  useEffect(() => () => (showAllGoals(), showAllTimes()), []);
   // a goal he turned on whose cards all left the inbox is dropped; none left, every goal is on again
   const names = goals.map((g) => g.name).join("\n");
   useEffect(() => {
     if (!statuses || statuses.loading || !reviews) return;
     keepGoals(new Set(names.split("\n")));
   }, [names, shownGoals, statuses, reviews]);
-  if (goals.length < 2) return null;
   return (
     // one row: on a phone it scrolls sideways (never a screen of labels above the cards), on a laptop it wraps
     <nav
@@ -34,12 +37,30 @@ export function InboxGoalLabels() {
       aria-label="Goals"
       data-testid="inbox-goals"
     >
-      {shownGoals && (
+      {WINDOWS.map((h) => (
+        <button
+          key={h}
+          type="button"
+          onClick={() => tapWindow(h)}
+          aria-pressed={win === h}
+          title={win === h ? "Show every time" : `Show only what came in the last ${h} hours`}
+          data-testid="inbox-window"
+          data-window={h}
+          className={cn(
+            "inline-flex min-h-8 shrink-0 items-center whitespace-nowrap rounded-full border px-3 text-[13px] tabular-nums transition-colors",
+            win === h ? "border-foreground bg-foreground text-background" : "border-border bg-transparent text-muted-foreground hover:text-foreground",
+          )}
+        >
+          Last {h} h
+        </button>
+      ))}
+      {goals.length >= 2 && <span aria-hidden className="mx-1 h-5 w-px shrink-0 bg-border" />}
+      {goals.length >= 2 && shownGoals && (
         <button type="button" onClick={() => showAllGoals()} className="min-h-8 shrink-0 px-1 text-xs text-muted-foreground underline underline-offset-4 hover:text-foreground" data-testid="inbox-goals-all">
           Show all
         </button>
       )}
-      {goals.map((g) => {
+      {goals.length >= 2 && goals.map((g) => {
         const on = !shownGoals || shownGoals.has(g.name);
         return (
           <button

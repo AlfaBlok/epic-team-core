@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { api, type InboxSearchResult, type WaitingItem } from "@/api";
-import { useGoalShown, useShownGoals, type GoalInput } from "@/lib/goalFilter";
+import { useGoalShown, useShownGoals, useWindow, type GoalInput } from "@/lib/goalFilter";
 
 /**
  * the owner, 2026-11-12 21:17Z: a search box on top of the Inbox; typing a word filters every section
@@ -27,7 +27,7 @@ export interface InboxSearchState {
   hits?: Set<string>;
   /** done items the Inbox's list does not hold (older than its window), as rows for Answered. */
   rows: WaitingItem[];
-  /** he picked goals with the goal labels above the Inbox (not every goal is on). */
+  /** he picked goals with the goal labels above the Inbox (not every goal is on), or a time window. */
   goals: boolean;
   /** a card stays when the search names it (or none is on) and its goal is not hidden: every section reads it. */
   keeps: (i: { id: string } & GoalInput) => boolean;
@@ -67,7 +67,9 @@ export function InboxSearchProvider({ children }: { children: ReactNode }) {
   const trimmed = text.trim();
   const active = trimmed.length >= SEARCH_MIN;
   const shown = useGoalShown();
-  const goals = useShownGoals() !== null;
+  const picked = useShownGoals();
+  const win = useWindow();
+  const goals = picked !== null || win !== null;
   useEffect(() => {
     if (!active) {
       setQ("");
