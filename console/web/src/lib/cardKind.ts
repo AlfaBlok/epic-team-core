@@ -80,6 +80,7 @@ export const CARD_WORD = { decision: "Decision", review: "Review" } as const;
  *   2. he pushed it himself today: a press of his from today (first, again, frustrated)                    `pressed`
  *   3. his own words dated today started it                                                                `his-idea`
  * and Urgent holds at most a handful of them: 5 cards or 15 percent of the inbox, whichever is smaller (`urgentCap`;
+ * a card he labelled urgent is never cut: "Urgent is urgent", 6 Dec, E948-S263;
  * the inbox is his open review cards and asks, and an urgent ask already in Urgent takes a place first),
  * time-bound first, then today's presses, then today's ideas, in his objective order. The rest stay in their own
  * sections. `stampUrgent` picks them once over the whole inbox (lib/inbox useReviewCards) and every reader reads the
@@ -158,9 +159,11 @@ const TIME_BOUND = /\b(?:outage|is down|went down|(?:payment|invoice|bill|renewa
 const BROKEN = /\b(?:(?:is|are|was|got) broken|stops? (?:saving|working|sending|posting|loading|answering)|stopped (?:saving|working|sending|posting|loading|answering)|can(?:not|'t) (?:save|send|load|post|log in)|no (?:room|space) left|out of (?:space|disk|storage|room)|(?:disk|storage) (?:is )?full)\b/i;
 const TIME_BOUND_OUTAGE = /\b(?:outage|is down|went down)\b/i;
 export const saysBroken = (title?: string | null) => !!title && (TIME_BOUND_OUTAGE.test(title) || BROKEN.test(title));
+/** he labelled it urgent (the card's `ready` says urgent: an Urgent title or label, his urgent words, his top priority), or its held line says so. */
+export const isLabelledUrgent = (i: UrgentInput) => i.face?.ready?.why === "urgent" || !!i.kept?.urgent;
 /** 1: labelled urgent, a deadline today or tomorrow (a past day's deadline is not), an outage or a payment. */
 export function isTimeBound(i: UrgentInput, now = Date.now()): boolean {
-  if (i.face?.ready?.why === "urgent" || i.kept?.urgent) return true;
+  if (isLabelledUrgent(i)) return true;
   const at = Date.parse(i.face?.deadline?.at ?? "");
   if (Number.isFinite(at) && at >= dayOf(now) && at < dayOf(now) + 2 * DAY_MS) return true;
   // the card's own title only: a row title holds the brief ("nothing charged"), not what is due
@@ -195,9 +198,14 @@ export function pickUrgent<T extends UrgentInput>(cards: T[], now = Date.now(), 
   const obj = (c: T) => c.ownerPriority?.objective?.n ?? Number.MAX_SAFE_INTEGER;
   const since = (c: T) => -(Date.parse(c.inboxSince ?? c.createdAt ?? "") || 0);
   cand.sort((a, b) => RANK[a.why] - RANK[b.why] || due(a.c) - due(b.c) || obj(a.c) - obj(b.c) || since(a.c) - since(b.c) || a.k - b.k);
-  // the cap is over his whole inbox (review cards and open asks), and urgent asks already in Urgent take their places first
-  const room = Math.max(0, urgentCap(cards.length + (o.asks ?? 0)) - (o.urgentAsks ?? 0));
-  return new Map(cand.slice(0, room).map((x) => [x.c, x.why]));
+  // E948-S263 (the owner 6 Dec, vn_be418165: "Urgent is urgent. It doesn't matter what it is."; his Milan phone card,
+  // labelled top priority, fell out of Urgent when a newer urgent line took the one place): a card he labelled urgent
+  // always sits in Urgent. The cap (26 Nov: "we cant have 80pct of inbox be urgent") keeps only what the rule infers.
+  const labelled = cand.filter((x) => isLabelledUrgent(x.c));
+  const inferred = cand.filter((x) => !isLabelledUrgent(x.c));
+  // the cap is over his whole inbox (review cards and open asks), and urgent asks and labelled cards take their places first
+  const room = Math.max(0, urgentCap(cards.length + (o.asks ?? 0)) - (o.urgentAsks ?? 0) - labelled.length);
+  return new Map([...labelled, ...inferred.slice(0, room)].map((x) => [x.c, x.why]));
 }
 
 /** every card with its `urgent` stamp, picked once over the whole inbox it is given. */

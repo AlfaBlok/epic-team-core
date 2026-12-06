@@ -60,6 +60,19 @@ describe("one urgent rule, capped", () => {
     expect(review.length).toBe(54);
     expect(stamped.filter(countsRed).length).toBe(5);
   });
+  it("a card he labelled urgent always sits in Urgent, past the cap (6 Dec: Urgent is urgent)", () => {
+    // 10 cards: the cap is 1. Two labelled urgent and a press today: both labelled stay, the press waits
+    const milan = card({ n: 13, urgent: true, since: "2026-11-26T09:00:00Z" });
+    const newer = card({ n: 13, urgent: true, since: "2026-11-26T11:00:00Z" });
+    const pressed = card({ n: 0, pressed: "2026-11-26T09:00:00Z" });
+    const rest = Array.from({ length: 7 }, (_, n) => card({ n }));
+    const red = stampUrgent([milan, newer, pressed, ...rest], NOW).filter((c) => urgentWhy(c)).map((c) => c.id);
+    expect(red.sort()).toEqual([milan.id, newer.id].sort());
+    // a held quiet line he labelled urgent counts as labelled too
+    const held = { id: "held", title: "Milan phone options", kept: { urgent: true }, inboxSince: "2026-11-26T12:00:00Z" };
+    const red2 = stampUrgent([milan, held, ...rest], NOW).filter((c) => urgentWhy(c)).map((c) => c.id);
+    expect(red2.sort()).toEqual([milan.id, "held"].sort());
+  });
   it("the tag says why", () => {
     const [c] = stampUrgent([card({ n: 9, source: 'Your note, 26 Nov: "x"' })], NOW);
     expect(hisIdeaNote(c)).toBe("Your idea, 26 Nov");
