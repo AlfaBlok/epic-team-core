@@ -29,6 +29,27 @@ export function AsksThisWeek() {
   );
 }
 
+/**
+ *his Bad question presses this week, on a team's page (the team is its milestone's name): "N bad questions
+ * this week (last week M)". Nothing shows while the team has none this week or last.
+ */
+export function BadQuestionsThisWeek({ team }: { team: string }) {
+  const { data } = useQuery(() => api.askLogSummary(), []);
+  const weeks = data?.badQuestions?.byWeek;
+  if (!data || !weeks) return null;
+  const nOf = (week: string | undefined) => (week ? (weeks.find((w) => w.week === week)?.teams.find((t) => t.team === team)?.n ?? 0) : 0);
+  const prevWeek = new Date(Date.parse(`${data.thisWeek.week}T12:00:00Z`) - 7 * 86_400_000).toISOString().slice(0, 10);
+  const n = nOf(data.thisWeek.week);
+  const prev = nOf(prevWeek);
+  if (!n && !prev) return null;
+  return (
+    <p className="mt-2 text-sm text-muted-foreground" data-testid="bad-questions-this-week" title="Cards from this team you sent back with Bad question: each went back to its owner to rewrite or drop">
+      <span className="font-semibold tabular-nums text-foreground">{n}</span> bad question{n === 1 ? "" : "s"} this week
+      <span> (last week {prev})</span>
+    </p>
+  );
+}
+
 const TAPPED = "askVerdicts";
 const tappedOf = (): Record<string, string> => {
   try {

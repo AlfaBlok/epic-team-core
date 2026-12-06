@@ -131,7 +131,7 @@ describe("rule 11: every ask links to where he acts (E948-S85)", () => {
   it("lets through a link or a bare site; a key box, a Mac list ticket or an answer on the card alone is nothing to check (E948-S256)", () => {
     expect(open("do", "http://host1.example.com:9196/t/E907-S3/ : say yes once on your Mac — why Sam: only you hold your vault", "2026-11-14")).toBeUndefined();
     expect(open("do", "Sign in to x.com once — why Sam: the server browser hit the phone check", "2026-11-14")).toBeUndefined();
-    expect(open("provide", "The Stripe key — why Sam: only the account owner can make it — secret: memo STRIPE_SECRET_KEY", "2026-11-14")).toMatch(/^nothing to check: it shows Sam only text/);
+    expect(open("provide", "The Stripe key — why Sam: only the account owner can make it — secret: memo STRIPE_SECRET_KEY", "2026-11-14")).toMatch(/^key box without its key page: /);
     expect(open("do", "Move the five logins on your Mac — why Sam: only you hold your vault — label: needs Mac agent", "2026-11-14")).toMatch(/^nothing to check/);
     expect(open("provide", "You talk: for five minutes, by voice note, what does alignment mean to you? — why Sam: only you can say what it means to you", "2026-11-14")).toMatch(/^nothing to check/);
   });

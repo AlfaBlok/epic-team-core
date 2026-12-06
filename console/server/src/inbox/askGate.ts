@@ -1,4 +1,4 @@
-import { ownerName, ownerPattern, socialProduct } from "../identity.js";
+import { hostOf, ownerName, ownerPattern, sites, socialProduct } from "../identity.js";
 import { phantomRefProblem } from "./phantomRefs.js";
 import { decideButtonsProblem, decideChoices } from "./decideChoices.js";
 import { untappableProblem } from "./untappable.js";
@@ -54,6 +54,10 @@ import { ABOUT_FROM, aboutProblem, NO_ABOUT, NO_ABOUT_FIX } from "./about.js";
  *    words, 8 or fewer ("your reply to Dad"), which opens his card as `About: …`; else held as "card needs rewriting: no
  *    About line". Older asks show a derived one (inbox/about.ts). His vn_106f5727: "can you not just put ... somewhere
  *    there that says what's the topic ... I keep saying this, can you please do it".
+ * 17. (E948-S260, every open ask whatever its date) A key box links where he gets the key: a `secret: <app> <NAME>` ask
+ *    carries a link to the provider's own page where he creates or copies it (a site that is not ours: our steps page
+ *    alone does not count). His yes on E948-S256's card, 6 Dec: "Should a key box ask also link where you get the key?"
+ *    (keyLinkProblem).
  * 5b. (do asks raised from BROWSER_PROMPT_FROM, merged into rule 5) A `do` ask whose step happens in his own
  *    signed-in browser (a web link and a sign-in, his Chrome or his account) says so and carries `— browser: <one plain
  *    prompt for Claude in Chrome>`: what to open (its link), what to do, where to put the result; never a terminal line,
@@ -226,8 +230,9 @@ export function askGateProblem(a: GateAsk): string | undefined {
   if (a.state && a.state !== "open") return undefined;
   // 11. no link to where he acts: held whatever its date, after the other rules' reasons (E948-S85).
   // 14. a duplicate of the one GitHub sign-in alarm comes first: rewriting it would not make it his.
+  // 17. (E948-S260) a key box links where he gets the key, the provider's own page, before rule 16's plainer reason.
   // 16. (E948-S256) nothing to check: every open ask shows a link or a picture, after the other rules' more precise reasons.
-  return outageProblem(a) ?? wordsOrButtonsProblem(a) ?? linkProblem(a) ?? browserPromptProblem(a) ?? choiceLinkProblem(a) ?? tappableProblem(a) ?? aboutLineProblem(a) ?? askNothingToCheck(a);
+  return outageProblem(a) ?? wordsOrButtonsProblem(a) ?? linkProblem(a) ?? browserPromptProblem(a) ?? choiceLinkProblem(a) ?? tappableProblem(a) ?? aboutLineProblem(a) ?? keyLinkProblem(a) ?? askNothingToCheck(a);
 }
 
 /** The step happens in his own signed-in browser: his sign-in, his Chrome or browser, his account on a site. */
@@ -407,6 +412,41 @@ export function askNothingToCheck(a: GateAsk): string | undefined {
   if (a.state && a.state !== "open") return undefined;
   if (webLinks(a).length || docLinkOf(a)) return undefined;
   return nothingToCheckProblem([]);
+}
+
+/** The hold's first words for rule 17 (E948-S260). */
+export const NO_KEY_PAGE = "key box without its key page";
+/** The domains of our own sites (the console, the social product, customer sites), the tailnet and GitHub: never where a key is made. */
+function ownDomains(): string[] {
+  const s = sites();
+  const hosts = [s.teamUrl, s.socialUrl, ...s.customerHosts.split(/\s+/).map((p) => p.split("=")[0] ?? "")].map((u) => hostOf(u.includes("://") ? u : `https://${u}`)).filter((h) => !!h && h.includes("."));
+  const parent = (h: string) => { const parts = h.split("."); return parts.length > 2 ? parts.slice(-2).join(".") : h; };
+  return [...new Set([...hosts, ...hosts.map(parent), "ts.net", "github.com", "githubusercontent.com", "localhost"])];
+}
+/** Whether a link is the provider's own page: a web address on a site that is not ours (nor an IP or the tailnet). */
+export function isProviderPage(link: string): boolean {
+  if (!isWebPlace(link)) return false;
+  const h = hostOf(/^https?:\/\//i.test(link) ? link : `https://${link}`);
+  if (!h || /^\d{1,3}(?:\.\d{1,3}){3}$/.test(h)) return false;
+  return !ownDomains().some((d) => h === d || h.endsWith(`.${d}`));
+}
+
+/**
+ * 17. (E948-S260, his yes on E948-S256's card: "Should a key box ask also link where you get the key?" "Yes: go ahead") A
+ * `secret: <app> <NAME>` ask links the page where he creates or copies that key: the provider's own API keys page
+ * (dashboard.stripe.com/apikeys, ads.google.com/aw/apicenter), a site that is not ours. Our steps page alone does not
+ * carry it: the card itself shows where he gets the key. Every open key ask, whatever its date; undefined otherwise.
+ */
+export function keyLinkProblem(a: GateAsk): string | undefined {
+  if (a.state && a.state !== "open") return undefined;
+  if (!a.secret) return undefined;
+  if (webLinks(a).some(isProviderPage)) return undefined;
+  const name = typeof a.secret === "object" && a.secret && "name" in a.secret ? ` for ${String((a.secret as { name: unknown }).name)}` : "";
+  return (
+    `${NO_KEY_PAGE}: its key box${name} does not link where ${ownerName()} gets the key: put the provider's own page where he creates or copies it ` +
+    `in the ask (a full https link like https://dashboard.stripe.com/apikeys; our own pages, a steps page alone or a spine do not count) ` +
+    `(his yes on the card "Should a key box ask also link where you get the key?", 6 Dec)`
+  );
 }
 
 function wordsOrButtonsProblem(a: GateAsk): string | undefined {

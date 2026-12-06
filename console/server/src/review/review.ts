@@ -35,6 +35,7 @@ import type { Attachments } from "../desk/attachments.js";
 import { hostOf, ownerName, ownerPattern, sites } from "../identity.js";
 import { stripInline } from "../adapters/markdown.js";
 import { createAskLogReader } from "../inbox/askRepeat.js";
+import { BAD_QUESTION_LABEL, badQuestionBrief, badQuestionWords } from "../inbox/badQuestion.js";
 import { DUPLICATE_LABEL, duplicateWords, traceDuplicate, traceLine, type DupCandidate } from "../inbox/duplicate.js";
 
 /**
@@ -428,6 +429,8 @@ export interface ReviewOptions {
   onApproved?: () => ((r: { ref: string; repo: string; path: string; title: string; by: string; sha?: string }) => void) | undefined;
   /** E948-S139: a card he closed as Duplicate or already answered goes into the ask gate's repeat memory (the asks log, late-bound). */
   onDuplicate?: () => ((r: { ref: string; repo: string; row: string; what: string; words: string; at: string }) => Promise<unknown> | void) | undefined;
+  /**his Bad question press on a card, counted per team per week on the asks log (late-bound). */
+  onBadQuestion?: () => ((r: { ref: string; repo?: string; row?: string; team?: string; what: string; words?: string; kind: "card" | "ask"; at?: string }) => Promise<unknown> | void) | undefined;
 }
 
 /** a press write skips `git fetch` when its checkout fetched or pushed this recently (as an ask's Snooze). */
@@ -1195,7 +1198,8 @@ export function createReview(db: DB, o: ReviewOptions) {
    * Deny: the third outcome next to Approve and Feedback. The row closes as `superseded (denied by the owner <date>: <why>)`
    * (closed, never done); a held post is not posted (Don't post). Nobody is woken: there is no next round.
    */
-  async function deny(id: string, reason: string, opts: { duplicate?: boolean } = {}): Promise<ActionResult> {
+  async function deny(id: string, reason: string, opts: { duplicate?: boolean; badQuestion?: boolean } = {}): Promise<ActionResult> {
+    if (opts.badQuestion && !parsePostCardId(id)) return badQuestion(id, reason);
     if (parsePostCardId(id)) return postAction(o.posts?.(), (p) => p.deny(id));
     if (opts.duplicate) return duplicate(id, reason);
     const r = fresh(id);
@@ -1287,6 +1291,65 @@ export function createReview(db: DB, o: ReviewOptions) {
       }
     }
     return { item: { ...item, state: "denied", status: `superseded (denied by ${by} ${date.slice(0, 10)}: ${words})`, ...(w.write.sha ? { sha: w.write.sha } : {}) } };
+  }
+
+  /**
+   *Bad question on a review card: never an answer, never done. The row goes back to its owner
+   * (`active (iteration N, relaunched by <owner> <date>: bad question: rewrite this card or drop it…)`, so Bring it back
+   * still works), a Decisions line `[bad question <date> @<owner>]` keeps his press, the milestone's Delivery manager is
+   * woken with the card's text and his reason, and the press is counted per team per week on the asks log.
+   */
+  async function badQuestion(id: string, reason: string): Promise<ActionResult> {
+    const r = fresh(id);
+    const pressed = { what: BAD_QUESTION_LABEL, ...(reason.trim() ? { words: reason.trim() } : {}) };
+    if (!r) return landMoved(id, undefined, { error: 404, code: "not_found", message: "no row in review with that id (the spine moved on)" }, pressed);
+    const gate = notACard(r);
+    if (gate) return gate;
+    const item = toItem(r);
+    const by = who();
+    const words = badQuestionWords(reason);
+    const what = [r.face?.title ?? r.title, r.face?.decision].filter(Boolean).join(" ");
+    const w = await writeRow(
+      r,
+      (date) => relaunchCell(r.ref, date, words, by, (r.iteration ?? 1) + 1),
+      `Review ${r.ref}: bad question (${by}, via console)`,
+      `${by} pressed ${BAD_QUESTION_LABEL} on "${r.title}" in his inbox: row ${r.ref} in ${r.path} goes back to its owner to rewrite or drop. It is not an answer and not done.${reason.trim() ? `\n\nHis words: ${reason.trim()}` : ""}`,
+      true,
+      (text, date) =>
+        addDecisionRow(text, {
+          date,
+          outcome: "sent back",
+          decision: `[bad question ${date} @${by}] ${r.ref}: ${by} pressed ${BAD_QUESTION_LABEL} on its card${reason.trim() ? `: "${reason.trim()}"` : ""}`,
+          summary: `not an answer: its owner rewrites the card so he can judge it in seconds, or drops the row`,
+          evidence: "console inbox button",
+          revisit: "when its owner acts",
+        }) ?? text,
+    );
+    if (!w.ok) return landMoved(id, r, w.result, pressed);
+    o.readModel?.patch({ kind: "review", id, op: "closed" });
+    const at = new Date().toISOString();
+    const team = r.milestoneId ? store.getMilestone(r.milestoneId)?.title : undefined;
+    try {
+      await o.onBadQuestion?.()?.({ ref: r.ref, repo: r.repo, row: r.ref, ...(team ? { team } : {}), what: r.test && !/^\W*TEST\b/.test(what) ? `TEST ${what}` : what, ...(reason.trim() ? { words: reason.trim() } : {}), kind: "card", at });
+    } catch {
+      /* the press is in the spine (status cell and Decisions line); only the weekly count misses it */
+    }
+    const target = r.test ? undefined : relaunchTarget(r);
+    if (target && o.cycle) {
+      try {
+        await wakeSoon(
+          o.cycle.runNowRequest(
+            target,
+            { instructions: badQuestionBrief({ by, ref: r.ref, title: r.title, text: what, path: r.path, ...(w.write.sha ? { sha: w.write.sha } : {}), reason }).slice(0, RELAUNCH_MAX), instructionsBy: by },
+            `review-bad:${id}:${w.write.sha ?? ""}`,
+          ),
+          `bad question ${r.ref}`,
+        );
+      } catch {
+        /* the row is back with its owner in the spine; the next Delivery manager wake reads it */
+      }
+    }
+    return { item: { ...item, state: "relaunched", status: `active (relaunched by ${by} ${at.slice(0, 10)}: ${words})`, ...(w.write.sha ? { sha: w.write.sha } : {}) } };
   }
 
   /** a post card's Schedule or New iteration, through the social writer; the card leaves the list at once. */
@@ -1476,7 +1539,7 @@ const completeIn = z
 /** `attachments` = ids of files he uploaded first (POST /api/chat/attachments); their links follow his words. */
 const cardFiles = z.array(z.string().trim().max(40)).max(ATTACH_MAX_PER_MESSAGE).optional();
 const relaunchIn = z.object({ feedback: z.string().trim().max(RELAUNCH_MAX).default(""), attachments: cardFiles }).strict().refine((b) => !!b.feedback || !!b.attachments?.length);
-const denyIn = z.object({ reason: z.string().trim().max(RELAUNCH_MAX).default(""), attachments: cardFiles, /** E948-S139 Duplicate or already answered */ duplicate: z.boolean().optional() }).strict();
+const denyIn = z.object({ reason: z.string().trim().max(RELAUNCH_MAX).default(""), attachments: cardFiles, /** E948-S139 Duplicate or already answered */ duplicate: z.boolean().optional(), /**Bad question */ badQuestion: z.boolean().optional() }).strict();
 
 export const HINT_MESSAGE =
   "nothing is stored here any more: the review list is read from the spine. Set the row's Status to `review` and put the live link in its Latest Evidence cell; the console re-read the spines.";
@@ -1636,7 +1699,7 @@ export function mountReview(
       return c.json({ error: f.error }, f.status);
     }
     const id = c.req.param("id");
-    const r = isMergedId(id) ? await fanOut(id, (mid) => review.deny(mid, reason, { duplicate: p.data.duplicate === true })) : await review.deny(id, reason, { duplicate: p.data.duplicate === true });
+    const r = isMergedId(id) ? await fanOut(id, (mid) => review.deny(mid, reason, { duplicate: p.data.duplicate === true, badQuestion: p.data.badQuestion === true })) : await review.deny(id, reason, { duplicate: p.data.duplicate === true, badQuestion: p.data.badQuestion === true });
     if ("error" in r) return c.json(fail(r), r.error);
     return c.json(r.item);
   });

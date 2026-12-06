@@ -829,7 +829,7 @@ function PressProgress({ lines }: { lines: Progress[] }) {
 type CardProps = { item: Listed; onDone?: () => void; onFailed?: (why: string) => void; failed?: string; /** Bring it back put the card back in the list */ onBack?: () => void };
 
 /** what the floating note says a review card's press did. */
-const SAID: Record<string, string> = { close: "Closed", decline: "Declined", changes: "Changes sent to the team", duplicate: ACTION.duplicate.said };
+const SAID: Record<string, string> = { close: "Closed", decline: "Declined", changes: "Changes sent to the team", duplicate: ACTION.duplicate.said, bad: ACTION.bad.said };
 /** the row a review card is on (its spine), for Add a last thought and Bring it back; undefined when unknown. */
 const cardOf = (item: ReviewItem): ClosedCardRef | undefined =>
   item.repo && item.path && item.ref ? { kind: "review", repo: item.repo, path: item.path, ref: item.ref, ...(item.milestoneId ? { milestoneId: item.milestoneId } : {}) } : undefined;
@@ -1398,6 +1398,12 @@ function ReviewCardBody({ closedRefs, band, ...card }: CardProps & { closedRefs?
         {item.state === "review" && (
           <CardButton variant="outline" {...props("duplicate")} onClick={() => void act("duplicate", () => api.duplicateReviewItem(item.id, feedback.trim())).then((ok) => ok && setFeedback(""))} title={ACTION.duplicate.hint} data-testid="card-duplicate">
             {ACTION.duplicate.label}
+          </CardButton>
+        )}
+        {/*Bad question on every card (never a held post's): it goes back to its owner to rewrite or drop, never an answer. */}
+        {item.state === "review" && !item.id.startsWith("post~") && (
+          <CardButton variant="outline" {...props("bad")} onClick={() => void act("bad", () => api.badQuestionReviewItem(item.id, feedback.trim())).then((ok) => ok && setFeedback(""))} title={ACTION.bad.hint} data-testid="card-bad-question">
+            {ACTION.bad.label}
           </CardButton>
         )}
         {/* E948-S83 iteration 2: Park on every card, beside its own buttons (a month, nothing decided, brought back any time). */}

@@ -31,7 +31,10 @@ export type AskEntryKind = "ask" | "mac" | "steps" | "card";
 export type AskVerdict = "clear" | "confusing";
 
 export interface AskEvent {
-  ev: "open" | "try" | "close" | "verdict" | "dryrun";
+  /** `bad`: his Bad question press on a card or ask, counted per team per week; never an answer. */
+  ev: "open" | "try" | "close" | "verdict" | "dryrun" | "bad";
+  /** bad: the team the card came from (its milestone's name, else its repo). */
+  team?: string;
   /** the ask code (E907-A3), the Mac ticket's row (E907-S3) or `steps:<page id>`. */
   id: string;
   /** ISO UTC. */
@@ -292,7 +295,7 @@ export function settledEvents(logged: AskEvent[], asks: WaitingLike[], now: stri
 export function keyOf(e: AskEvent): string {
   if (e.ev === "open" || e.ev === "close") return `${e.ev}\0${e.id}`;
   if (e.ev === "dryrun") return `${e.ev}\0${e.id}\0${e.verdict}\0${e.reason ?? ""}`;
-  if (e.ev === "verdict") return `${e.ev}\0${e.id}\0${e.by}\0${e.at}`;
+  if (e.ev === "verdict" || e.ev === "bad") return `${e.ev}\0${e.id}\0${e.by ?? ""}\0${e.at}`;
   return `${e.ev}\0${e.id}\0${e.at}\0${e.how ?? ""}`;
 }
 
@@ -413,9 +416,31 @@ export function fold(events: AskEvent[], now = new Date().toISOString(), from = 
   const thisWeek = weekOf(now);
   if (!weeks.has(thisWeek)) weeks.set(thisWeek, { week: thisWeek, asked: 0, done: 0, confusing: 0, clear: 0 });
   const byWeek = [...weeks.values()].sort((a, b) => a.week.localeCompare(b.week));
-  return { thisWeek: { week: thisWeek, asked: weeks.get(thisWeek)!.asked }, byWeek, carriedIn, from, open: list.filter((r) => r.state === "open").length, rows: list };
+  const bad = badQuestions(events, now);
+  return { thisWeek: { week: thisWeek, asked: weeks.get(thisWeek)!.asked }, byWeek, badQuestions: bad, carriedIn, from, open: list.filter((r) => r.state === "open").length, rows: list };
 }
 export type AskLogView = ReturnType<typeof fold>;
+
+/**
+ *his Bad question presses per team per week (one `bad` event each; a TEST card's press is left out).
+ * `byWeek` lists each week's teams, most first; `thisWeek` is this week's total.
+ */
+export function badQuestions(events: AskEvent[], now = new Date().toISOString()) {
+  const weeks = new Map<string, Map<string, number>>();
+  for (const e of events) {
+    if (e.ev !== "bad" || isTestAsk(e.what, e.repo)) continue;
+    const w = weekOf(e.at);
+    const teams = weeks.get(w) ?? new Map<string, number>();
+    const team = e.team?.trim() || e.repo || "no team";
+    teams.set(team, (teams.get(team) ?? 0) + 1);
+    weeks.set(w, teams);
+  }
+  const byWeek = [...weeks.entries()]
+    .sort((a, b) => a[0].localeCompare(b[0]))
+    .map(([week, teams]) => ({ week, total: [...teams.values()].reduce((a, b) => a + b, 0), teams: [...teams.entries()].map(([team, n]) => ({ team, n })).sort((a, b) => b.n - a.n || a.team.localeCompare(b.team)) }));
+  const w = weekOf(now);
+  return { thisWeek: byWeek.find((x) => x.week === w)?.total ?? 0, byWeek };
+}
 
 export function readDryRuns(dir: string): DryRunLike[] {
   try {
@@ -531,6 +556,15 @@ export function createAskLog(d: AskLogDeps) {
       `asks log duplicate ${c.ref}`,
     );
   }
+  /**his Bad question press on a card or ask: one `bad` event, counted per team per week. */
+  async function bad(c: { ref: string; repo?: string; row?: string; team?: string; what: string; words?: string; kind: "card" | "ask"; at?: string }) {
+    const at = c.at ?? now();
+    const id = c.kind === "card" ? `card:${c.repo ?? ""}:${c.ref}` : c.ref;
+    return write(
+      [{ ev: "bad", id, at, kind: c.kind === "card" ? "card" : "ask", by: "tap", what: short(c.what, 300), ...(c.row ? { row: c.row } : {}), ...(c.repo ? { repo: c.repo } : {}), ...(c.team ? { team: short(c.team, 80) } : {}), ...(c.words ? { words: short(c.words, 300) } : {}), src: "console" }],
+      `asks log bad question ${c.ref}`,
+    );
+  }
   let timer: NodeJS.Timeout | undefined;
   let running = false;
   const tick = () => {
@@ -550,6 +584,7 @@ export function createAskLog(d: AskLogDeps) {
     sweep,
     verdict,
     duplicate,
+    bad,
     start(everyMs: number) {
       if (timer || everyMs <= 0) return;
       setTimeout(tick, 60_000).unref();
@@ -568,7 +603,7 @@ export function mountAskLog(api: Hono, log: () => AskLog | undefined) {
     const l = log();
     if (!l) return c.json({ error: { code: "off", message: "the asks log is off on this console" } }, 503);
     const v = l.view();
-    if (c.req.query("summary") === "1") return c.json({ thisWeek: v.thisWeek, byWeek: v.byWeek, open: v.open, ...("page" in v ? { page: v.page } : {}) });
+    if (c.req.query("summary") === "1") return c.json({ thisWeek: v.thisWeek, byWeek: v.byWeek, badQuestions: v.badQuestions, open: v.open, ...("page" in v ? { page: v.page } : {}) });
     return c.json(v);
   });
   api.post("/asks/:id/verdict", async (c) => {

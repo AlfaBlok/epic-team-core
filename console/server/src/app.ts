@@ -2025,7 +2025,7 @@ export function createApp(
   // a card the owner approved closes the open asks it clearly settles (bound once the inbox is mounted, below)
   let settleApproved: ((r: { ref: string; repo: string; path: string; title: string; by: string; sha?: string }) => void) | undefined;
   // the asks log, bound once it is made (below): a duplicate tap on a review card writes into it
-  let askLogRef: { duplicate: (d: { ref: string; repo: string; row: string; what: string; words: string; at?: string }) => Promise<unknown> } | undefined;
+  let askLogRef: { duplicate: (d: { ref: string; repo: string; row: string; what: string; words: string; at?: string }) => Promise<unknown>; bad: (d: { ref: string; repo?: string; row?: string; team?: string; what: string; words?: string; kind: "card" | "ask"; at?: string }) => Promise<unknown> } | undefined;
   const review = createReview(db, {
     store,
     posts: () => postReview,
@@ -2033,6 +2033,8 @@ export function createApp(
     onApproved: () => settleApproved,
     // E948-S139: a card closed as Duplicate or already answered goes into the ask gate's repeat memory (the asks log)
     onDuplicate: () => (d) => askLogRef?.duplicate(d),
+    //a Bad question press on a card is counted per team per week on the asks log
+    onBadQuestion: () => (d) => askLogRef?.bad(d),
     reposRoot: read.reposRoot,
     writer: spine,
     ...(readModel ? { readModel } : {}),
@@ -2841,6 +2843,8 @@ export function createApp(
     ...(opts.answers?.ack ? { answerAck: opts.answers.ack } : {}), ...(opts.answers?.retryMs ? { answerRetryMs: opts.answers.retryMs } : {}),
     onAnswerJob: (id, s) => presses.answerJob(id, s), // an answer's press follows its job
     onAnswerUndone: (id) => void presses.undoRef(id, "brought back before it was written"),
+    //a Bad question press on an ask is counted per team per week on the asks log
+    onBadQuestion: (d) => askLogRef?.bad(d),
     // one answer closes many (index.ts turns it on; true = the model check on the console's OpenAI key)
     ...(!opts.settle ? {} : { settle: opts.settle === true ? { judge: textJudge } : opts.settle }),
     // his yes on an improvement request hands it to the builder world's desk (inbox/improvement.ts)

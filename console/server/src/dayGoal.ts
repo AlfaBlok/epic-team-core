@@ -173,6 +173,10 @@ export const sayDate = (iso: string) => {
   return `${DOW[d.getUTCDay()]} ${d.getUTCDate()} ${MON[d.getUTCMonth()]}`;
 };
 
+/** the owner's note ("Where is the card I asked for?"): the day goal never parks his own asks. */
+export const hisAsksFirst = (owner: string) =>
+  `${owner}'s own asks come first, above this goal too: a ready row that carries his ask (his words on it, or ${owner}'s ask, L-37) with no worker is dispatched in this wake even when it moves no item; \`today: none\` is never a reason to leave it waiting.`;
+
 /**
  * the wake's first lines: today's goal, read before the Read first block (every persona, every wake, home world).
  * "" when no goal is set for today.
@@ -188,6 +192,8 @@ export function dayGoalBlock(doc: DayGoalDoc | undefined, owner: string, script 
     ...(c.words ? [`His words${c.source ? ` (${c.source})` : ""}: "${c.words.slice(0, 240)}"`] : []),
     ...(c.carriedFrom ? [`Carried from ${sayDate(c.carriedFrom)}: still open.`] : []),
     `This is what the whole team does today, above key results and every other row: before your usual step, say in your report which item your step moves (\`today: <n>\`) or \`today: none\` and why. An item done: tick it with \`python3 ${script} tick <n>\`. He sets, ticks or closes it on Home or by telling the desk (\`${script} set|tick|close|carry\`); at day end its open items carry to tomorrow.`,
+    // his ask sat ready for hours behind a wake that only said `today: none`
+    hisAsksFirst(owner),
   ].join("\n");
 }
 

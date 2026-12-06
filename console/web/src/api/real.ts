@@ -619,6 +619,7 @@ export function createRealClient(): ApiClient {
     completeReviewItem: (id, pick) => press("POST", `/review-items/${encodeURIComponent(id)}/complete`, pick, { undo: !id.startsWith("post~") }),
     relaunchReviewItem: (id, feedback, attachments) => press("POST", `/review-items/${encodeURIComponent(id)}/relaunch`, { feedback, ...(attachments?.length ? { attachments } : {}) }, { undo: !id.startsWith("post~") }),
     duplicateReviewItem: (id, note) => press("POST", `/review-items/${encodeURIComponent(id)}/deny`, { reason: note, duplicate: true }, { undo: !id.startsWith("post~") }),
+    badQuestionReviewItem: (id, note) => press("POST", `/review-items/${encodeURIComponent(id)}/deny`, { reason: note, badQuestion: true }, { undo: true }),
     denyReviewItem: (id, reason, attachments) => press("POST", `/review-items/${encodeURIComponent(id)}/deny`, { reason, ...(attachments?.length ? { attachments } : {}) }, { undo: !id.startsWith("post~") }),
     undoPress: (id) => call("POST", `/presses/${encodeURIComponent(id)}/undo`),
     listAnsweredPresses: () => call("GET", "/presses/answered"),

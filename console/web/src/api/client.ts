@@ -746,6 +746,8 @@ export interface ApiClient {
   denyReviewItem(id: string, reason: string, attachments?: string[]): Promise<ReviewItem>;
   /** Duplicate or already answered: the row closes with those words (and his note), its owner is told which card it repeats. */
   duplicateReviewItem(id: string, note: string): Promise<ReviewItem>;
+  /**Bad question: the card leaves his inbox, its row goes back to its owner to rewrite or drop (never an answer), counted per team. */
+  badQuestionReviewItem(id: string, note: string): Promise<ReviewItem>;
 
   /** who is calling and their world (`tenant.skin`); optional so older fakes still type-check. */
   getMe?(): Promise<Me>;

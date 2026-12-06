@@ -49,6 +49,7 @@ import { CampaignProvider, campaignsByMilestone, repoLevelIds, useCampaigns } fr
 import { CampaignForceReview, PipelinePage } from "@/pages/social/Pipeline";
 import { HistoryPage } from "@/pages/social/History";
 import { BriefDirectionsTab, CampaignActions } from "@/pages/social/CampaignTabs";
+import { BadQuestionsThisWeek } from "@/components/askLog";
 import { Empty, ErrorBox, Field, Loading, OutcomeBadge, PageHeader, RelTime, StatusBadge, ThreadLink } from "@/components/common";
 import { FreshnessLine } from "@/components/freshness";
 import { FocusPinButton } from "@/components/focusPin";
@@ -483,6 +484,8 @@ function MilestoneScreen() {
         description={five ? undefined : meta}
       />
       {!five && <MilestoneStrip status={status} waitingHref={tabHref("waiting", node)} />}
+      {/*the cards from this team he sent back with Bad question, this week and last. */}
+      <BadQuestionsThisWeek team={m.title} />
       {/* a campaign is tracked by its name and its one goal: the goal, the number toward it, what waits on the owner. */}
       {card?.goal && <CampaignGoalBlock card={card} />}
       {/* per channel the account, its sign-in, cadence, objective, metric and the summed counts with the trend. */}

@@ -18,6 +18,10 @@ export const ACTION = {
   // E948-S139 (the owner, 24 Nov 20:37Z): "Give me a button. That's it Duplicate or already answered". One tap closes the
   // card as answered with these words (and the note box, when he wrote in it); the team traces which card it repeats.
   duplicate: { label: "Duplicate or already answered", hint: "It closes. The team finds the card it repeats and stops asking.", said: "Closed as a duplicate", words: "duplicate or already answered" },
+  // The owner's note on a card, 6 Dec 01:55Z: "I want a button to signal bad question. I don't get this card".
+  // One press takes the card off his inbox, sends it back to its owner to rewrite or drop (never an answer, never done),
+  // with his words from the note box when he wrote or said some, and is counted per team per week.
+  bad: { label: "Bad question", hint: "It leaves your inbox. Its owner rewrites it or drops it. Words in the box go with it.", said: "Sent back as a bad question", words: "bad question" },
   decline: { label: "Decline", hint: "It closes as a no. A reason is optional.", placeholder: "Why not? (optional) Your words are kept with it." },
 } as const;
 
@@ -39,3 +43,6 @@ export function pressProps(p: Pressing | undefined, key: string, disabled = fals
     disabled: disabled || !!p,
   };
 }
+
+/** what a Bad question press sends (the console's inbox/badQuestion.ts badQuestionWords): its words, then his reason. */
+export const badQuestionWords = (reason?: string) => `${ACTION.bad.words}: rewrite this card or drop it${reason?.trim() ? `. His words: ${reason.trim()}` : ""}`;

@@ -1835,6 +1835,13 @@ const mockMail = () => ({
       emit();
       return ok(i);
     },
+    async badQuestionReviewItem(id: string, note: string) {
+      const i = reviewItems.find((x) => x.id === id && x.state === "review");
+      if (!i) throw new Error("not in review");
+      Object.assign(i, { state: "relaunched", feedback: note.trim() ? `bad question: rewrite this card or drop it. His words: ${note.trim()}` : "bad question: rewrite this card or drop it", decidedAt: new Date().toISOString() });
+      emit();
+      return ok(i);
+    },
     async duplicateReviewItem(id: string, note: string) {
       const i = reviewItems.find((x) => x.id === id && x.state === "review");
       if (!i) throw new Error("not in review");

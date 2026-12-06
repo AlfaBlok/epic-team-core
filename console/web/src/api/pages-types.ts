@@ -130,6 +130,8 @@ export interface XStatsBody {
 export interface AskLogSummary {
   thisWeek: { week: string; asked: number };
   byWeek: { week: string; asked: number; done: number; confusing: number; clear: number }[];
+  /**his Bad question presses per team per week (the team is the card's milestone name, else its repo). */
+  badQuestions?: { thisWeek: number; byWeek: { week: string; total: number; teams: { team: string; n: number }[] }[] };
   open: number;
   /** the log page (on the page shell). */
   page?: string;

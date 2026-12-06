@@ -453,7 +453,7 @@ describe("spines.py waiting_on: v1 JSON falls back to the markdown, v2 JSON is t
   it("E996-S29: a key ask labelled needs Mac agent stays in the inbox list with its box (T9-A10 sat folded under Needs Mac agent)", async () => {
     const spines = structuredClone(SPINES_EPIC4) as any;
     const node = spines.nodes.find((n: any) => n.path === EPIC4);
-    const v2 = { steps: null, effort: null, options: [], recommend: null, context: "https://team.example.com/keys", since: "2026-10-21", row: null, state: "open", answer: null, who: "Sam" };
+    const v2 = { steps: null, effort: null, options: [], recommend: null, context: "https://dash.cloudflare.com/profile/api-tokens", since: "2026-10-21", row: null, state: "open", answer: null, who: "Sam" };
     node.waiting_on = [
       { ...v2, code: "T9-A10", ask: "provide", question: "Create one Cloudflare key", unblocks: "the deploy — secret: acme CLOUDFLARE_WORKERS_TOKEN — label: needs Mac agent" },
       { ...v2, code: "T9-A11", ask: "do", question: "Open the Mac list", unblocks: "the laptop step — label: needs Mac agent" },

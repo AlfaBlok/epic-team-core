@@ -30,7 +30,7 @@ import { WordsBox } from "@/components/WordsBox";
 import { CardFeedback, FeedbackBlock, RowPair, type FeedbackTarget } from "@/components/cardFeedback";
 import { CARD_TITLE, CardMeta, CardShell } from "@/components/cardShell";
 import { GrantWriteAction, waitingAnchor } from "@/components/unblock";
-import { ACTION, PRESS } from "@/components/cardActions";
+import { ACTION, PRESS, badQuestionWords } from "@/components/cardActions";
 import { LimitControl, ListPane, limitList, useListLimit } from "@/components/listPane";
 import { FoldSection, SkeletonCards, SortControl, sortSection, useSectionOpen, useSectionSort } from "@/components/homeSection";
 import { pendingAction, statusQuestion } from "@/lib/pending";
@@ -1231,7 +1231,7 @@ function WaitingCardBody({
         ...(reached ? { slot: `ask:${item.id}` } : {}),
         said: res.alreadyAnswered
           ? alreadyAnsweredLine(res)
-          : action === "duplicate" ? ACTION.duplicate.said : kind === "approve" ? "Approved" : kind === "deny" ? "Declined" : kind === "feedback" ? "Changes sent to the team" : "Answered",
+          : action === "duplicate" ? ACTION.duplicate.said : action === "bad" ? ACTION.bad.said : kind === "approve" ? "Approved" : kind === "deny" ? "Declined" : kind === "feedback" ? "Changes sent to the team" : "Answered",
         title: item.question || item.title,
         ...(item.source === "ask" && item.repo && item.path && item.code ? { card: { kind: "ask" as const, repo: item.repo, path: item.path, ref: item.code, ...(item.milestoneId ? { milestoneId: item.milestoneId } : {}) } } : {}),
         back: async () => {
@@ -1644,6 +1644,8 @@ function WaitingCardBody({
                     ) : null}
                     {/* E948-S139: one tap closes any ask as a duplicate or already answered; the note box goes with it. */}
                     {!editing && item.state === "open" && !item.secret && second("duplicate", ACTION.duplicate.label, () => void respond("duplicate", "answer", withNote(ACTION.duplicate.words)), "card-duplicate")}
+                    {/*Bad question on every ask: sent as feedback (never an answer), its row goes back to its owner. */}
+                    {!editing && item.state === "open" && !item.secret && second("bad", ACTION.bad.label, () => void respond("bad", "feedback", badQuestionWords(answer)), "card-bad-question")}
                     {/* E948-S83 iteration 2: Park beside the card's own buttons (a month on its spine line, nothing decided). */}
                     {canSnooze && (
                       <RowPair>
@@ -2393,6 +2395,7 @@ function StatusItemBody({ item, milestone }: { item: PendingItem; milestone?: st
               )
             )}
             {(item.kind === "ask" || item.kind === "needs_jordi") && <StatusDuplicate item={item} question={asked.question} />}
+            {(item.kind === "ask" || item.kind === "needs_jordi") && <StatusBadQuestion item={item} question={asked.question} />}
           </>
         }
       />
@@ -2521,6 +2524,32 @@ function StatusDuplicate({ item, question }: { item: PendingItem; question: stri
     <>
       <CardButton variant="outline" onClick={() => void press()} disabled={busy} title={ACTION.duplicate.hint} data-testid="card-duplicate">
         {busy && <Loader2 className="animate-spin" />} {ACTION.duplicate.label}
+      </CardButton>
+      {error && <span className="text-xs text-destructive">{error}</span>}
+    </>
+  );
+}
+
+/**Bad question on a status card for an ask, through the ask's own route as feedback (never an answer). */
+function StatusBadQuestion({ item, question }: { item: PendingItem; question: string }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+  const press = async () => {
+    setBusy(true);
+    setError(undefined);
+    try {
+      await mutate(() => api.respondToWaiting(item.id, { kind: "feedback", text: badQuestionWords(), milestoneId: item.milestoneId, wake: true }), "inbox");
+      markSent(`status:${item.id}`, { said: ACTION.bad.said, title: question });
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <>
+      <CardButton variant="outline" onClick={() => void press()} disabled={busy} title={ACTION.bad.hint} data-testid="card-bad-question">
+        {busy && <Loader2 className="animate-spin" />} {ACTION.bad.label}
       </CardButton>
       {error && <span className="text-xs text-destructive">{error}</span>}
     </>

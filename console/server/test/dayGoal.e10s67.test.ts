@@ -63,6 +63,9 @@ describe("today's goal (E907-S67)", () => {
     expect(b).toContain("2. [done] His onboarding");
     expect(b).toContain("today: <n>");
     expect(b).toContain("scripts/day_goal.py tick <n>");
+    // the day goal never parks his own asks
+    expect(b).toContain("Sam's own asks come first, above this goal too");
+    expect(b).toContain("`today: none` is never a reason to leave it waiting");
     expect(dayGoalBlock(undefined, "Sam")).toBe("");
   });
   it("the wake message shows it first, before the Read first lines", () => {

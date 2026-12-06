@@ -46,6 +46,7 @@ import { addAcceptedAskRow } from "../review/followups.js";
 import { withAbout } from "./about.js";
 import { deployerName, opsRepo, ownerName } from "../identity.js";
 import { createAskLogReader } from "./askRepeat.js";
+import { BAD_QUESTION, isBadQuestion } from "./badQuestion.js";
 import { isDuplicate, traceDuplicate, withTrace, type DupCandidate } from "./duplicate.js";
 import { bodyRefusal } from "../rightCall.js";
 
@@ -471,6 +472,8 @@ export function mountInbox(
     /** false on a passive console (shared staging): the answer jobs belong to the database's own console. */ resumeJobs?: boolean;
     /** files sent with an answer become links after his words (desk/attachments.ts). */ attachments?: Pick<Attachments, "cardText">;
     /** an answer brought back before its job ran (its presses are marked undone). */ onAnswerUndone?: (id: string) => void;
+    /**his Bad question press on an ask (sent as feedback, never an answer), counted per team per week on the asks log. */
+    onBadQuestion?: (r: { ref: string; repo?: string; row?: string; team?: string; what: string; words?: string; kind: "card" | "ask"; at?: string }) => Promise<unknown> | void;
     /** each answer job's state change (the press log follows it). */ onAnswerJob?: (id: string, s: { state: "pending" | "running" | "done" | "failed"; attempts: number; error?: string | null }) => void;
     /** one answer closes many (settles.ts): on, with the model check when a judge is given; absent = off. */ settle?: { judge?: Judge };
     /**
@@ -1419,6 +1422,14 @@ export function mountInbox(
     // its progress, until then (nothing is closed in console.db first).
     // Saved: the job starts after this reply is on its way (none of its work, not even its first sync step, is on the click).
     // a card's answer waits out its Bring it back window (x-undo-ms) before its job writes anything
+    //a Bad question press (feedback whose words start "bad question": never an answer, its row reopens for
+    // its owner to rewrite or drop) is counted per team per week on the asks log.
+    if (kind === "feedback" && !via && isBadQuestion(p.data.text)) {
+      const reason = p.data.text.trim().replace(/^bad question:?\s*(?:rewrite this card or drop it\.?)?\s*(?:his words:\s*)?/i, "").trim();
+      void Promise.resolve()
+        .then(() => o.onBadQuestion?.({ ref: item.code ?? item.id, ...(item.repo ? { repo: item.repo } : {}), ...(item.row ? { row: item.row } : {}), ...(item.milestoneTitle ? { team: item.milestoneTitle } : {}), what: item.question || item.title || BAD_QUESTION, ...(reason ? { words: reason } : {}), kind: "ask" }))
+        .catch(() => undefined);
+    }
     const hold = undoHoldMs(c.req.header("x-undo-ms"));
     if (saved) jobs.schedule(rid, hold);
     else await jobs.start(rid);

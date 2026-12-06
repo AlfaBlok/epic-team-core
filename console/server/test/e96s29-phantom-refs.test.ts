@@ -27,7 +27,7 @@ describe("E996-S29 the ask gate holds an ask naming a box or button its card doe
     expect(a.secret).toBeUndefined();
     expect(askGateProblem(a)).toMatch(/paste a value into a private box, but it names no `secret: <app> <NAME>`/);
     // the same ask with its target: the card shows the box, it passes
-    const ok = ask("provide", `Create one Cloudflare key, then paste it in its secret box on team.example.com${WHY} — secret: acme CLOUDFLARE_WORKERS_TOKEN`);
+    const ok = ask("provide", `Create one Cloudflare key at https://dash.cloudflare.com/profile/api-tokens, then paste it in its secret box on team.example.com${WHY} — secret: acme CLOUDFLARE_WORKERS_TOKEN`);
     expect(ok.secret).toEqual({ app: "acme", name: "CLOUDFLARE_WORKERS_TOKEN" });
     expect(askGateProblem(ok)).toBeUndefined();
   });
