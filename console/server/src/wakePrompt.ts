@@ -172,19 +172,11 @@ export function noteAck(summary: string | undefined): string | undefined {
 }
 
 /**
- * a note is urgent when it says URGENT (capitals) near its start, as the desk writes one (`URGENT, NOW, the owner is on
- * the move …`) and as desk notes do (`URGENT …`): the owner waits on it now.
- */
-export const isUrgentNote = (text: string) => /\bURGENT\b/.test(text.trim().slice(0, 120));
-
-/**
  * the owner's one-off Run now instructions, for the wake that claims that run only (or the Unblocker's).
  * at the very top of the prompt (a persona skimming sections missed it right after the remit), act on it first.
  */
-export const instructionsSection = (text: string, by = ownerName(), urgentAnswer?: string) =>
+export const instructionsSection = (text: string, by = ownerName()) =>
   [`## ${by}'s note for this run: read and act on it FIRST`, text.trim(), "",
-    // an urgent note's answer reaches the owner's phone first (the host's words: which skill, which command)
-    ...(urgentAnswer && isUrgentNote(text) ? [urgentAnswer, ""] : []),
     "These apply to this wake only; they override your usual next-item choice but not the write rule or the ask tier. " +
       "Do this before anything else in this prompt, even when nothing else changed since your last wake.",
     NOTE_ACK_RULE].join("\n");
@@ -325,8 +317,6 @@ export function buildWakePrompt(
   deckUrl?: string,
   /** the wake runs on its world's own job servers (workers through the console, no dispatcher). */
   onJobServers = false,
-  /** how this persona answers an urgent note on the owner's phone first (the host's words), when it can. */
-  urgentAnswer?: string,
 ): string {
   const dispatch = onJobServers ? jobDispatchRule : dispatchRule;
   // only the assignment's write_enabled + write_scope open writes; persona.mayWrite is not consulted here.
@@ -340,7 +330,7 @@ export function buildWakePrompt(
   const ownWork = !isDeliveryManager(persona.name) && (!!children?.length || PACK_ROLE_LINE.test(persona.remit));
   const steer = !ownWork && !!children?.length;
   const lines = [
-    ...(instructions?.trim() ? [instructionsSection(instructions, instructionsBy, urgentAnswer), ""] : []),
+    ...(instructions?.trim() ? [instructionsSection(instructions, instructionsBy), ""] : []),
     `You are ${persona.name}, a persona on ${ownerName()}'s agent team, waking on your cadence for one milestone.`,
     "",
     ...(deckUrl ? [deckSection(deckUrl), ""] : []),

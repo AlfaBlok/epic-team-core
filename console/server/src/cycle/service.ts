@@ -134,8 +134,6 @@ export interface CycleOptions {
   roleBrief?: (m: Milestone, p: Persona, since?: string) => Promise<string | undefined>;
   /** the wake's Team services section (which central MCP services this persona may use; undefined = omit). */
   teamServices?: (p: Persona, runId: string) => Promise<string | undefined>;
-  /** the line an urgent note's wake carries so its answer reaches the owner's phone first (undefined = none). */
-  urgentAnswer?: (p: Persona, runId: string) => string | undefined;
   /**
    * the persona's team skills (each one's use_when for the `## Skills` lines) and the wake check: `ok: false` (a
    * declared skill not in the library or not installed on the persona's host) fails the wake with its reason, no T3 call.
@@ -168,10 +166,11 @@ export interface CycleOptions {
    */
   orphansDue?: () => Promise<Array<{ milestoneId: string; short: string; date: string }>>;
   /**
-   * every world's open urgent desk notes (milestone = the repo's home, `at` = when the note reached its checkout), read by
-   * the urgent sweep (tickUrgentNotes), which wakes that milestone's Delivery Manager at once.
+   * every world's open desk notes that carry his ask or are labelled urgent (milestone = the repo's home, `at` = when the
+   * note reached its checkout), read by the one note wake (tickNoteWakes), which wakes that milestone's Delivery Manager
+   * at once, urgent first (E948-S266).
    */
-  urgentNotesDue?: () => Promise<Array<{ milestoneId: string; file: string; at: string }>>;
+  notesDue?: () => Promise<Array<{ milestoneId: string; file: string; at: string; urgent?: boolean }>>;
   /**
    * held asks other goals' managers left (off, or 2 h untouched), each with the world's home goal and when it
    * became the home manager's; read by the held-asks sweep (tickHeldRouted), which wakes that goal's Delivery Manager.
@@ -325,7 +324,7 @@ export function biggestSections(prompt: string, n = 3): string {
 export const ORPHAN_CHECK_MS = 5 * 60_000;
 export const ORPHAN_GRACE_MS = 10 * 60_000;
 export const ORPHAN_REWAKE_MS = 6 * 3_600_000;
-/** an urgent note's wake that did not start (failed, skipped, held) is tried again after this. */
+/** a note wake that did not start (failed, skipped, held) is tried again after this. */
 export const URGENT_RETRY_MS = 10 * 60_000;
 
 /** planning | ready | running | parked | finished; a wake works only `runnable` spines (Status ready, active, blocked). */
@@ -1216,19 +1215,22 @@ export function createCycle(db: DB, store: Store, o: CycleOptions) {
   }
 
   /**
-   * an urgent desk note (docs/desk-inbox.md, `urgent: yes` or an `about` starting "URGENT") wakes the receiving
-   * world's home Delivery Manager at once, on the next scheduler tick after the note reaches its checkout, instead of on
-   * its next cadence (an outage note once waited hours for the receiver's cadence). Once per note: a wake that ran after the
-   * note arrived carries it (its wake prompt lists the note first); a wake that did not start is tried again after
-   * URGENT_RETRY_MS. Same wake path and gates as the orphan sweep.
+   * E948-S266 (the owner, 6 Dec: "Only one path and it's the same path for everybody ... according to the label, it takes one
+   * direction or another"): the one note wake. A desk note that carries his ask, or is labelled urgent, wakes the receiving
+   * world's home Delivery Manager on the next scheduler tick after it reaches its checkout, instead of on its next cadence;
+   * worlds with an urgent note are woken first and the wake names the urgent notes first. Once per note: a wake that ran
+   * after the note arrived carries it (its wake prompt lists urgent notes first); a wake that did not start is tried again
+   * after URGENT_RETRY_MS. Same wake path and gates as the orphan sweep. (Was the urgent-only sweep tickUrgentNotes.)
    */
-  async function tickUrgentNotes(now: Date = new Date()): Promise<string[]> {
-    if (!o.enabled || !o.t3 || !o.urgentNotesDue) return [];
-    const due = await o.urgentNotesDue().catch((e) => (console.error("urgent note sweep:", errorText(e)), []));
-    const byMilestone = new Map<string, Array<{ file: string; at: string }>>();
+  async function tickNoteWakes(now: Date = new Date()): Promise<string[]> {
+    if (!o.enabled || !o.t3 || !o.notesDue) return [];
+    const due = await o.notesDue().catch((e) => (console.error("note wake sweep:", errorText(e)), []));
+    const byMilestone = new Map<string, Array<{ file: string; at: string; urgent?: boolean }>>();
     for (const n of due) byMilestone.set(n.milestoneId, [...(byMilestone.get(n.milestoneId) ?? []), n]);
+    // the label orders the queue: worlds with an urgent note first
+    const order = [...byMilestone].sort((x, y) => Number(y[1].some((n) => n.urgent)) - Number(x[1].some((n) => n.urgent)));
     const woken: string[] = [];
-    for (const [milestoneId, ns] of byMilestone) {
+    for (const [milestoneId, ns] of order) {
       const a = homeDm(milestoneId);
       if (!a) continue;
       const fresh = ns.filter((n) => !wakesSince(a.id, Date.parse(n.at)).some(wakeRan)); // no wake ran since it arrived
@@ -1236,7 +1238,8 @@ export function createCycle(db: DB, store: Store, o: CycleOptions) {
       const oldest = Math.min(...fresh.map((n) => Date.parse(n.at)));
       const tried = wakesSince(a.id, oldest)[0];
       if (tried && now.getTime() - Date.parse(tried.startedAt) < URGENT_RETRY_MS) continue;
-      if (await wakeHome(a, `urgent desk note: ${fresh.map((n) => n.file.replace(/^.*\//, "")).join(", ")}`, "Urgent-note wake")) woken.push(a.id);
+      const names = [...fresh.filter((n) => n.urgent), ...fresh.filter((n) => !n.urgent)].map((n) => `${n.urgent ? "URGENT " : ""}${n.file.replace(/^.*\//, "")}`);
+      if (await wakeHome(a, `desk note: ${names.join(", ")}`, "Note wake")) woken.push(a.id);
     }
     return woken;
   }
@@ -1310,7 +1313,7 @@ export function createCycle(db: DB, store: Store, o: CycleOptions) {
         void cleared
           .then(() => tickCadence())
           .then(() => tickOrphans())
-          .then(() => tickUrgentNotes())
+          .then(() => tickNoteWakes())
           .then(() => tickHeldRouted())
           .catch((e) => console.error("cadence scheduler:", e)),
       o.cadenceTickMs,
@@ -2465,7 +2468,7 @@ export function createCycle(db: DB, store: Store, o: CycleOptions) {
     const today = dayFor(m);
     let prompt =
       (today ? today + "\n\n" : "") +
-      buildWakePrompt({ ...p, learnings: readLearnings(personaAgent(p.name, milestoneWorld(db, m.id), DEFAULT_TENANT)) }, m, a, run.instructions, run.instructionsBy, maxWorkers, children, skills.use, brief, deckUrl, !!jobBase, (() => { try { return o.urgentAnswer?.(p, run!.id); } catch { return undefined; } })()) +
+      buildWakePrompt({ ...p, learnings: readLearnings(personaAgent(p.name, milestoneWorld(db, m.id), DEFAULT_TENANT)) }, m, a, run.instructions, run.instructionsBy, maxWorkers, children, skills.use, brief, deckUrl, !!jobBase) +
       (part ? "\n\n" + part : "") +
       (a.objective ? "\n\n" + objectiveSection(a.objective, mine, isDeliveryManager(p.name), m.repo && otherManagerOn(a) ? `${m.repo}: ${m.path}` : undefined) : "") +
       (owned?.block ? "\n\n" + owned.block : "") +
@@ -3289,7 +3292,7 @@ export function createCycle(db: DB, store: Store, o: CycleOptions) {
     rearmParked,
     tickCadence,
     tickOrphans,
-    tickUrgentNotes,
+    tickNoteWakes,
     tickHeldRouted,
     clearTasks,
     tickRetry,

@@ -3,7 +3,7 @@ import { HOLD_LIMIT_MS, NOT_CHECKED_NOTE, dryRunOverdue, dryRunProblem, lineHash
 
 /**
  * E948-S154 (the owner, vn_c4ac0561, 20 Nov: "an ask written in a spine never reaches his inbox ... fix it so a held ask
- * always reaches him plainly"): a dry-run hold lasts 2 hours at most, then the ask reaches him marked by one line.
+ * always reaches him plainly"): a dry-run hold lasts 2 hours at most (30 minutes since E948-S266, the same for every ask), then the ask reaches him marked by one line.
  */
 const RAW = "- [ask E907-A3: do @Sam since 2026-11-20] Open airbnb.com/hosting and tap Accept";
 const WROTE = "2026-11-20T10:00:00.000Z";
@@ -14,12 +14,12 @@ const none = parseDryRuns(JSON.stringify({ items: {} }));
 
 describe("E948-S154 a held ask always reaches him plainly", () => {
   it("the gate says the real wait: 5 min sweeps, and 2 hours at most", () => {
-    expect(dryRunProblem(RAW, "2026-11-20", none)).toMatch(/every 5 min.*past 2 hours/);
+    expect(dryRunProblem(RAW, "2026-11-20", none)).toMatch(/every 5 min.*past 30 minutes/);
     expect(dryRunProblem(RAW, "2026-11-20", none)).not.toMatch(/15 min/);
   });
 
-  it("a new ask with no verdict is held under 2 hours and says when it turns overdue", () => {
-    const o = dryRunOverdue(RAW, "2026-11-20", none, WROTE, at(1.5));
+  it("a new ask with no verdict is held under 30 minutes and says when it turns overdue", () => {
+    const o = dryRunOverdue(RAW, "2026-11-20", none, WROTE, at(0.4));
     expect(o.note).toBeUndefined();
     expect(o.releaseAt).toBe(Date.parse(WROTE) + HOLD_LIMIT_MS);
   });
@@ -46,7 +46,7 @@ describe("E948-S154 a held ask always reaches him plainly", () => {
 
   it("new words restart the clock from when they were committed", () => {
     const reworded = RAW + " on the Today tab";
-    expect(dryRunOverdue(reworded, "2026-11-20", verdicts("fail"), new Date(at(4)).toISOString(), at(5)).note).toBeUndefined();
+    expect(dryRunOverdue(reworded, "2026-11-20", verdicts("fail"), new Date(at(4)).toISOString(), at(4.25)).note).toBeUndefined();
     expect(dryRunOverdue(reworded, "2026-11-20", verdicts("fail"), new Date(at(4)).toISOString(), at(6.5)).kind).toBe("not-checked");
   });
 });

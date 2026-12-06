@@ -162,7 +162,7 @@ export type AskWorderShape = (question: string, context: string, names: string[]
 export interface Notifier {
   alert(kind: string, text: string): Promise<unknown>;
   tick(): Promise<unknown>;
-  /** one step of his urgent ask on WhatsApp, once per key, at once (desk/urgentAsk.ts). */
+  /** one WhatsApp to the owner, once per key, at once (the clinic appointment invite; the urgent-ask watch that also used it is gone, E948-S266). */
   urgentAsk?(key: string, text: string, test?: boolean): Promise<{ ok: boolean; receipt?: string; error?: string }>;
   /** the objectives' key results as the page shows them; one short WhatsApp when one turns green or red. */
   keyResults?(list: KeyResultNow[], objectives?: () => Promise<ObjectivesInput | undefined>): Promise<unknown>;
@@ -214,8 +214,6 @@ export interface ServicesArea {
   askWorder(o: { onClaude: boolean; anthropicKey: () => Promise<string | undefined>; openAiKey: () => Promise<string | undefined>; worder?: unknown }): { worder: AskWorderShape; model: string };
   /** the skill whose one holder per world sends WhatsApp. */
   notifySkill: string;
-  /** an urgent note's line for the persona that can answer on the owner's phone (undefined = none). */
-  urgentAnswer?(p: { skills: string[] }, runId: string): string | undefined;
   /** the WhatsApp notifier and its routes (the skill's). */
   whatsapp(o: {
     api: Hono;

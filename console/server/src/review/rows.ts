@@ -782,9 +782,8 @@ export function computeReviewRows(store: Pick<Store, "listMilestones">, reposRoo
             if (problems.length) return { kind: "needs-rewriting", reason: "card needs rewriting", problems };
             // E948-S62: did he get what he asked for, and does it look right at 390 and 1280: else back to its worker
             const q = qcVerdict({ row: r.id, required: qcRequired(g.dir), qc, cardText: cardRaw });
-            // E948-S263 (the owner, vn_be418165 6 Dec 19:09Z: "Urgent is urgent. It doesn't matter what it is."): the check
-            // never holds a card he called urgent or top priority; it reaches his Urgent section at once, still checked
-            if (q && face?.ready?.why === "urgent") return { kind: "card" };
+            // E948-S266 (the owner, 6 Dec: "Only one path and it's the same path for everybody"): the check holds every card
+            // alike, urgent or not; a hold lasts at most 30 minutes, then the card reaches him as it is (kept.ts HELD_LATE_MS)
             if (q) return q;
             return { kind: "card" };
           })();

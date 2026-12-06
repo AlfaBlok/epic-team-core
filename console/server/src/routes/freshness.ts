@@ -12,7 +12,10 @@ import { workspaceDataDir } from "../workspaceData.js";
  * when main moved, then the read model re-reads that checkout (pulledSpines → readModel.dirty). Worst case ≈ 5 min poll
  * + pull + one read model pass (spines.py 13-23 s on the code repo). The 15-min background sync is only the fallback.
  */
-export const FRESHNESS_POLL_MS = 5 * 60_000;
+// E948-S266 (the owner, 6 Dec: "I still have not received in my inbox a card ... Just make sure that it works"): an urgent
+// card pushed from the desk at 21:09:47 was pulled at 21:16:28, because the 5-minute poll skips a repo the console itself
+// wrote to within the interval. One minute, as the data repos (one ls-remote a repo a minute, a pull only when main moved).
+export const FRESHNESS_POLL_MS = 60_000;
 /**
  * the main server's agent slice was pinned by the console's own polling, so a repo is polled at most
  * every 5 min: the ls-remote tick above (was 20 s) and the pull on open (was 60 s; every milestone GET of a page the web

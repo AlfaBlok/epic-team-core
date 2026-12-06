@@ -1130,6 +1130,12 @@ function ReviewCardBody({ closedRefs, band, ...card }: CardProps & { closedRefs?
       </CardMeta>
       {/* E948-S253: kept while reworked or held: its one line, right under the meta line */}
       {band}
+      {/* E948-S266: held past its 30-minute limit, it reached him as it is: one quiet line says so */}
+      {item.landed && (
+        <p className="mt-2 text-[13px] leading-snug text-muted-foreground" data-testid="review-landed">
+          {item.landed.note}
+        </p>
+      )}
       {/* his long voice note touched this card: stale or updated until its owner moves the row. */}
       {item.noteMark && <NoteMarkBand mark={item.noteMark} className="mt-2" />}
       {/* a note he left inside the page itself shows on its card, so he sees it landed. */}

@@ -20,7 +20,7 @@ import { homeRepo, ownerName, socialProduct } from "../identity.js";
  *   ---
  *   <the request in plain words>
  *
- * The receiving world's Delivery Manager reads its open notes on its next wake (an urgent note wakes it at once; this section of its wake prompt; only the
+ * The receiving world's Delivery Manager reads its open notes on its next wake (a note of his ask or labelled urgent wakes it at once, urgent first; this section of its wake prompt; only the
  * repo's home milestone, the one on its root spine, gets it, so one wake answers each note), acts within its own remit,
  * then answers by dropping a note in the sender's inbox and marking the received one `status: answered`. The full contract
  * is the team doc docs/desk-inbox.md (the code repo) and `scripts/desk_note.py`, which writes, lists and answers notes.
@@ -57,12 +57,12 @@ export interface DeskNote {
   source?: string;
   /** a monitor alert handed back to its team (status/alertHandBack.ts): the alert's id. */
   alert?: string;
-  /** an urgent note wakes the receiving world's Delivery Manager at once (cycle `tickUrgentNotes`). */
+  /** an urgent note goes first on the one note wake (cycle `tickNoteWakes`, E948-S266). */
   urgent?: boolean;
   /**
-   * an urgent note that carries one of the owner's own asks (`his-ask: yes`, desk_note.py --his-ask, or an
-   * original note marked `urgent: yes` that cites his words by id; never a `daily:` note): he hears at once that it arrived, and the desk answers itself
-   * when its owner cannot (desk/urgentAsk.ts).
+   * a note that carries one of the owner's own asks (`his-ask: yes`, desk_note.py --his-ask, or an original note marked
+   * `urgent: yes` that cites his words by id; never a `daily:` note): it wakes its manager at once on the one note wake,
+   * urgent or not (E948-S266).
    */
   hisAsk?: boolean;
   /** `test: yes`: a TEST note (its card and WhatsApp say TEST). */
@@ -90,13 +90,13 @@ const yes = (v: string | undefined) => !!v && /^(yes|true|1)$/i.test(v.trim());
 /** his own words cited by id in a note's body: a voice note (vn_…) or a memory entry (#^e-…). */
 export const HIS_WORDS_ID = /\bvn_[0-9a-f]{6,}\b|#\^e-[0-9a-f]{6}\b/i;
 /**
- * his urgent ask: `his-ask: yes` (desk_note.py --his-ask), or an original note marked `urgent: yes` in its frontmatter
- * that cites his words by id. Never a note whose "Urgent" is only in its about line, and never a world's daily note
+ * his ask: `his-ask: yes` (desk_note.py --his-ask, urgent or not since E948-S266), or an original note marked `urgent: yes`
+ * in its frontmatter that cites his words by id. Never a note whose "Urgent" is only in its about line, and never a world's daily note
  * (`daily: checks`): a daily checks note ("Urgent: 2 of your checks need you today") that quoted a held ask line with
  * his voice-note id was sent to its manager as his urgent ask, then to him.
  */
 const hisAskOf = (f: Record<string, string>, body: string) =>
-  urgentOf(f) && !f.daily && (f["his-ask"] ? yes(f["his-ask"]) : yes(f.urgent) && !f["in-reply-to"] && HIS_WORDS_ID.test(body));
+  !f.daily && (f["his-ask"] ? yes(f["his-ask"]) : urgentOf(f) && yes(f.urgent) && !f["in-reply-to"] && HIS_WORDS_ID.test(body));
 const kindOf = (f: Record<string, string>) => (f.kind ? f.kind.toLowerCase() : IMPROVEMENT_ABOUT.test(f.about) ? IMPROVEMENT_KIND : undefined);
 /** A hand-made request names its ask in brackets, "(…)": read as `a social world repo/`. */
 export function askFromAbout(about: string): string | undefined {
@@ -180,13 +180,16 @@ export function readInbox(checkoutDir: string): DeskNote[] {
 export const openNotes = (notes: DeskNote[]) => notes.filter((n) => n.status === "open");
 
 /**
- * the open urgent notes of a checkout's desk inbox, each with when it reached this checkout (the file's mtime: the
- * console's pull wrote it), for the urgent sweep (cycle `tickUrgentNotes`).
+ * E948-S266 (the owner, 6 Dec: "we should have only one path. Only one path and it's the same path for everybody ... according
+ * to the label, it takes one direction or another"): the notes that wake their world's Delivery Manager at once, on the one
+ * note wake (cycle `tickNoteWakes`): every open note that carries his own ask, and every note labelled urgent. The label only
+ * orders them: urgent first. Each with when it reached this checkout (the file's mtime: the console's pull wrote it).
+ * (Was two routes: the urgent sweep `urgentOpenNotes` and the urgent-ask watch's `hisUrgentNotes`.)
  */
-export function urgentOpenNotes(checkoutDir: string): Array<{ file: string; about: string; at: string }> {
-  return openNotes(readInbox(checkoutDir))
-    // a TEST note whose owner is made to fail never wakes it (the desk's own answer is what it proves)
-    .filter((n) => n.urgent && !n.testFail)
+export function wakingNotes(checkoutDir: string): Array<{ file: string; about: string; at: string; urgent: boolean }> {
+  const due = openNotes(readInbox(checkoutDir))
+    // a TEST note whose owner is made to fail never wakes it
+    .filter((n) => (n.urgent || n.hisAsk) && !n.testFail)
     .map((n) => {
       let at: string;
       try {
@@ -194,26 +197,9 @@ export function urgentOpenNotes(checkoutDir: string): Array<{ file: string; abou
       } catch {
         at = new Date().toISOString();
       }
-      return { file: n.file, about: n.about, at };
+      return { file: n.file, about: n.about, at, urgent: !!n.urgent };
     });
-}
-
-/**
- * the owner's urgent asks in a checkout's desk inbox, open or answered (an answered one still owes him its
- * answer card), each with the file's mtime (when the pull wrote it, or when it was answered).
- */
-export function hisUrgentNotes(checkoutDir: string): Array<DeskNote & { at: string }> {
-  return readInbox(checkoutDir)
-    .filter((n) => n.hisAsk)
-    .map((n) => {
-      let at: string;
-      try {
-        at = fs.statSync(path.join(checkoutDir, n.file)).mtime.toISOString();
-      } catch {
-        at = new Date().toISOString();
-      }
-      return { ...n, at };
-    });
+  return [...due.filter((n) => n.urgent), ...due.filter((n) => !n.urgent)];
 }
 
 const BODY_MAX = 400;
@@ -296,7 +282,7 @@ export function deskInboxSection(notes: DeskNote[], repo: string): string | unde
  * lands in the repo's desk/inbox/ and only its home goal's Delivery Manager reads it (the goal on a root spine, else the
  * first: the same pick as the urgent sweep). On 22 Nov the desk told him his Adeje question "wasn't ignored" and that an
  * urgent note "wakes their manager straight away" while the Travel manager was off: both notes sat unread for hours.
- * `reads` = the next wake reads it; `urgentWakes` = an urgent note wakes someone within minutes; `say` = the one line the
+ * `reads` = the next wake reads it; `urgentWakes` = a note of his ask or labelled urgent wakes someone within minutes (the one note wake, E948-S266); `say` = the one line the
  * desk tells him at once when nobody reads it.
  */
 export type NoteReach = {

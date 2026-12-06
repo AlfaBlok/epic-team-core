@@ -186,6 +186,8 @@ export interface ReviewItem {
   noteMark?: NoteMark;
   /** E948-S253: kept in his inbox while reworked or held by the gate (server review/kept.ts). */
   kept?: KeptMark;
+  /** E948-S266: held by the gate past its 30-minute limit, so it reached him as it is (server review/kept.ts LANDED_NOTE). */
+  landed?: { since: string; note: string };
 }
 
 /**

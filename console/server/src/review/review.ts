@@ -22,7 +22,7 @@ import type { ReadModelHost } from "../readModel/host.js";
 import { hooks } from "../plug/hooks.js";
 import { approveCell, CLOSED_BY_PRESS, computeReviewRows, denyCell, editRowStatus, heldAsRepeat, ledgerLines, movedInto, MOVED_ON, relaunchCell, snoozeCell, TEST_REPO, type DoneMeansLine, type ReviewCloses, type ClosedGoal, type ReviewGoal, type ReviewPayload, type ReviewRow, type ReviewStarted, type ReviewTag, type ReviewVerdict } from "./rows.js";
 import type { CardFace } from "./face.js";
-import { keep, type KeptMark } from "./kept.js";
+import { heldPastLimit, keep, landsAtOnce, type KeptMark } from "./kept.js";
 import { rowStatus } from "./followups.js";
 import type { NoteMark } from "./noteMarks.js";
 import { CARD_FIELDS_RULE, FEATURE_LIST_RULE } from "./cardRule.js";
@@ -523,8 +523,9 @@ export function createReview(db: DB, o: ReviewOptions) {
   const shownCards = new Map<string, ReviewRow>();
   /** no gate bypass: a button acts only on a row that passes the gate (a card), whatever calls it. */
   // E948-S206 round 3: a card held as a repeat after it reached his screen still takes his press (its owner folds it after)
+  // E948-S266: a card held past its hold limit reached him as it is (kept.ts), so it takes his press too
   const notACard = (r: ReviewRow): ActionResult | undefined =>
-    r.verdict.kind === "card" || heldAsRepeat(r.verdict) ? undefined : { error: 409, code: "not_a_card", message: `${r.ref} is not a card for ${ownerName()} (${r.verdict.reason ?? r.verdict.kind}${r.verdict.problems?.length ? `: ${r.verdict.problems.join("; ")}` : ""}); nothing changed` };
+    r.verdict.kind === "card" || heldAsRepeat(r.verdict) || landsAtOnce(r.verdict, r.face) || heldPastLimit(db, o.world?.() ?? store.tenant ?? "", r.id, now()) ? undefined : { error: 409, code: "not_a_card", message: `${r.ref} is not a card for ${ownerName()} (${r.verdict.reason ?? r.verdict.kind}${r.verdict.problems?.length ? `: ${r.verdict.problems.join("; ")}` : ""}); nothing changed` };
 
   const liveRead = db.prepare("SELECT ok, status, error, checked_at, plan FROM review_live WHERE url = ? AND commit_sha = ?"); // prepared once
   const liveRow = (url: string, commit?: string) => liveRead.get(url, commit ?? "") as LiveRow | undefined;

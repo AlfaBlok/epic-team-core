@@ -290,8 +290,7 @@ import { campaignQuickStatus, milestoneInstructions, milestoneTools } from "./vo
 import { createChatUnread } from "./desk/unread.js";
 import { DeskError, TEAM_KEY, type DeskMessage } from "./desk/session.js";
 import { mountCounts } from "./counts.js";
-import { deskInboxSection, hisUrgentNotes, mountDeskInbox, parseNote, readInbox, urgentOpenNotes } from "./desk/inbox.js";
-import { createUrgentAskWatch, pageAnswer, topicOf } from "./desk/urgentAsk.js";
+import { deskInboxSection, mountDeskInbox, parseNote, readInbox, wakingNotes } from "./desk/inbox.js";
 import { deskNoteLines, serverWheelReader, wheelFaults } from "./cycle/wakeNews.js";
 import { createNoteCross, type NoteCross } from "./desk/noteCross.js";
 import { citeOf, handImprovement, improvementsOutSection, improvementsTakenSection, resolveImprovementTarget, type WorldRow } from "./inbox/improvement.js";
@@ -1342,7 +1341,6 @@ export function createApp(
         },
     // The last probe result only (the Services page probes): a wake never waits on a service.
     teamServices: async (p, runId) => services?.wakeSection(p.id, runId),
-    urgentAnswer: (p, runId) => services?.urgentAnswer?.(p, runId),
     // Publisher / Responder cadence and timed wakes run a model only when the ledger or inbox shows work.
     wakeGate: socialArea?.wakeGate({
       repoDir: (m) => resolveRepo(read.reposRoot, m.repo)?.path,
@@ -1392,8 +1390,8 @@ export function createApp(
       const worlds = new Set(store.listMilestones().map((m) => store.worldOfMilestone?.(m.id) ?? DEFAULT_TENANT));
       return (await Promise.all([...worlds].map((w) => orphansOf(orphanMilestones(w))))).flat();
     },
-    // every world's open urgent desk notes, for the sweep that wakes its home Delivery Manager at once
-    urgentNotesDue: async () => deskHomes().flatMap(([dir, h]) => urgentOpenNotes(dir).map((n) => ({ milestoneId: h.id, file: n.file, at: n.at }))),
+    // every world's open desk notes of his ask or labelled urgent (urgent first), for the one note wake (E948-S266)
+    notesDue: async () => deskHomes().flatMap(([dir, h]) => wakingNotes(dir).map((n) => ({ milestoneId: h.id, file: n.file, at: n.at, urgent: n.urgent }))),
     launchDrafts: launchDraftsOf, // launch board reds with no owner row
     objectives: async (m) => (objectivesOf ? objectivesOf(m) : { idle: [] }), // its objectives below green; an idle one is news
     totemMap: async (m) => totemMapFor(m),
@@ -6137,108 +6135,9 @@ export function createApp(
     const code = f && fs.existsSync(f) ? openFailedWakesAsk(fs.readFileSync(f, "utf8"), question) : undefined;
     if (code) await retireAsk(raiseDeps(), m, m.path, code, `the ${p.name} woke again (run ${runId})`, true);
   }
-  // his urgent asks (an urgent desk note carrying his own ask): received at once by card and WhatsApp; the desk
-  // answers itself when the owner fails or is silent 10 minutes; the answer goes the same way (desk/urgentAsk.ts).
-  const urgentAsks = createUrgentAskWatch({
-    db,
-    notes: async () =>
-      deskHomes().flatMap(([dir, h]) => {
-        const repo = resolveRepo(read.reposRoot, h.repo)?.name ?? h.repo;
-        return hisUrgentNotes(dir).map((n) => ({ key: `${repo}:${n.file}`, milestoneId: h.id, team: `the ${h.title} team`, file: n.file, about: n.about, body: n.body, ...(n.source ? { source: n.source } : {}), status: n.status, ...(n.answered ? { answered: n.answered } : {}), at: n.at, ...(n.test ? { test: true } : {}), ...(n.testFail ? { testFail: true } : {}) }));
-      }),
-    owner: (n, sinceMs) => {
-      const m = store.getMilestone(n.milestoneId);
-      if (!m) return { state: "failed", why: "its team is gone from the console" };
-      if (m.paused) return { state: "failed", why: "its team is paused" };
-      const a = store.listAssignments({ milestoneId: m.id }).find((x) => isDeliveryManager(store.getPersona(x.personaId)?.name));
-      if (!a) return { state: "failed", why: "its team has no Delivery Manager" };
-      if (!a.enabled && !(a.parkedAt && a.parkedReason !== SETTLED_REASON)) return { state: "failed", why: "its Delivery Manager is switched off" };
-      const bad = store
-        .listRuns({ assignmentId: a.id, limit: 50 })
-        .find((r) => !r.parentRunId && r.kind === "wake" && Date.parse(r.startedAt) > sinceMs && (r.outcome === "failed" || !!r.heldOn || /^(skipped|held)\b/.test(r.summary)));
-      if (bad) return { state: "failed", why: `its manager's wake ${bad.outcome === "failed" ? "failed" : "was held"}: ${(bad.summary || bad.heldOn || "no reason given").slice(0, 160)}` };
-      return { state: "working" };
-    },
-    card: async (n, question) => {
-      const m = store.getMilestone(n.milestoneId);
-      if (!m) return { error: "no milestone" };
-      const r = await raiseAsk(raiseDeps(), m, { question, askedBy: "the Team desk (urgent ask watch)", kind: "decide", about: topicOf(n.about) });
-      return r.status === "written" ? { code: r.code } : { error: r.reason };
-    },
-    // an answer already sent to him on WhatsApp or by email is an FYI line, never a decide ask
-    fyi: async (n, about, answer, why) => {
-      const m = store.getMilestone(n.milestoneId);
-      if (!m) return { error: "no milestone" };
-      const r = await raiseAsk(raiseDeps(), m, { question: about, about, askedBy: "the Team desk (urgent ask watch)", answered: { answer, why } });
-      return r.status === "written" ? { code: r.code } : { error: r.reason };
-    },
-    // a placement's result counts once its page answers, and its card carries the page's own answer
-    resultOf: async (url) => {
-      try {
-        const res = await fetch(url, { method: "GET", redirect: "follow", signal: AbortSignal.timeout(8000) });
-        if (res.status < 200 || res.status >= 400) {
-          await res.body?.cancel().catch(() => undefined);
-          return undefined;
-        }
-        const html = (await res.text()).slice(0, 2_000_000);
-        // one of our own pages (the page shell's punchline): only its answer is read as "what changed"
-        return { answer: pageAnswer(html), own: /class="[^"]*\bps-punch\b/i.test(html) };
-      } catch {
-        return undefined;
-      }
-    },
-    retire: async (n, code, why) => {
-      const m = store.getMilestone(n.milestoneId);
-      return m?.path ? retireAsk(raiseDeps(), m, m.path, code, why, true) : undefined;
-    },
-    // the card's line as its home spine reads now, so a card a team closed itself comes back open
-    lineOf: async (n, code) => {
-      const m = store.getMilestone(n.milestoneId);
-      const dir = m ? resolveRepo(read.reposRoot, m.repo)?.path : undefined;
-      if (!m?.path || !dir) return undefined;
-      try {
-        const re = new RegExp(`^\\s*[-*]\\s+\\[(?:ask|answered|superseded)\\s+${code.replace(/[-]/g, "\\-")}\\b`, "i");
-        return fs.readFileSync(path.join(dir, m.path), "utf8").split("\n").find((l) => re.test(l));
-      } catch {
-        return undefined;
-      }
-    },
-    // the same subject in other words, judged by the console's meaning judge (one epic's overlap question)
-    sameSubject: (a, b, refs) => epicCall(a, b, refs),
-    ownerName: ownerName(),
-    whatsapp: async (key, text, test) => (whatsapp.urgentAsk ? whatsapp.urgentAsk(key, text, test) : { ok: false, error: "not_configured" }),
-    rescue: async (n, text) => {
-      const home = deskHomes().find(([, h]) => resolveRepo(read.reposRoot, h.repo)?.name === homeRepo() && (store.worldOfMilestone?.(h.id) ?? DEFAULT_TENANT) === homeWorld())?.[1];
-      if (!home) return { why: "no home team" };
-      if (home.id === n.milestoneId) return { why: "the failed owner is the home manager itself" };
-      const a = store.listAssignments({ milestoneId: home.id }).find((x) => x.enabled && isDeliveryManager(store.getPersona(x.personaId)?.name));
-      if (!a) return { why: "the home Delivery Manager is off" };
-      const run = await cycle.runNow(a.id, {
-        instructions:
-          `URGENT, NOW: ${n.team} could not answer ${ownerName()}'s urgent ask, so you answer it in this wake. Its desk note: ${n.key}. ` +
-          `What he was told already: ${text.replace(/\n/g, " ")} Read the note, work out the answer, send it to him on WhatsApp first, then his inbox. ` +
-          `Then drop a note back to that team saying you answered (desk_note.py), so its manager does not answer twice.`,
-        instructionsBy: "Team desk",
-      });
-      return { run: run.id };
-    },
-    answerOf: (n) => {
-      // `answered: <owner/repo>:<path>` points at the reply note: its words are the answer
-      const m = /^([\w.-]+\/[\w.-]+):(desk\/inbox\/\S+\.md)$/.exec((n.answered ?? "").trim());
-      const dir = m ? resolveRepo(read.reposRoot, m[1])?.path : undefined;
-      if (!m || !dir) return undefined;
-      try {
-        return parseNote(m[2], fs.readFileSync(path.join(dir, m[2]), "utf8"))?.body || undefined;
-      } catch {
-        return undefined;
-      }
-    },
-  });
-  if (!process.env.VITEST && process.env.CONSOLE_URGENT_ASKS !== "0")
-    setInterval(() => void urgentAsks.tick().catch((e) => console.error("urgent asks:", e)), 60_000).unref();
-  // the watch's log: each of his urgent asks with when he was told, the card and the WhatsApp receipt of each step
-  api.get("/desk/urgent-asks", (c) => c.json({ asks: urgentAsks.list(Number(c.req.query("limit")) || 30) }));
-  api.post("/desk/urgent-asks/tick", async (c) => c.json(await urgentAsks.tick()));
+  // E948-S266 (the owner, 6 Dec: "we should have only one path ... according to the label, it takes one direction or another"):
+  // the urgent-ask watch (receipt cards, the desk answering itself, rescue wakes, answer and kept-open cards) is gone; an
+  // urgent note takes the one path every note of his takes, and its label puts it in Urgent and first in each queue.
   api.get("/needs-owner", (c) => {
     const status = c.req.query("status");
     if (status !== undefined && !s.needsJordiFilterStatus.safeParse(status).success)

@@ -86,7 +86,7 @@ export function dryRunProblem(raw: string | undefined, since: string | null | un
   if (v?.verdict === "fail") return `ask needs rewriting: ${v.reason ?? "a fresh agent could not do it from the card alone"} (E996-S43 dry run)`;
   if (v) return undefined;
   if (since === undefined || (!!since && since >= DRY_RUN_FROM))
-    return `waiting for its dry run: a fresh agent has not yet done it from the card alone, so it does not reach ${ownerName()} yet; the sweep reads new and changed asks every 5 min, and past 2 hours it reaches ${ownerName()} anyway, marked not checked (E996-S43, E948-S154)`;
+    return `waiting for its dry run: a fresh agent has not yet done it from the card alone, so it does not reach ${ownerName()} yet; the sweep reads new and changed asks every 5 min, and past 30 minutes it reaches ${ownerName()} anyway, marked not checked, the same for every ask (E996-S43, E948-S154, E948-S266)`;
   return undefined;
 }
 
@@ -97,33 +97,27 @@ export function dryRunNote(raw: string | undefined, verdicts: Map<string, DryRun
   return v?.verdict === "pass" && typeof v.readerNote === "string" && v.readerNote.trim() ? v.readerNote.trim() : undefined;
 }
 
-/** E948-S154: a dry-run hold lasts at most this long; then the ask reaches the owner, marked. */
-export const HOLD_LIMIT_MS = 2 * 3_600_000;
-export const NOT_CHECKED_NOTE = "Not checked yet: no fresh reader has read this card. It waited more than 2 hours, so it reaches you anyway.";
+/**
+ * E948-S154: a dry-run hold lasts at most this long; then the ask reaches the owner, marked. E948-S266 (the owner, 6 Dec:
+ * "Only one path and it's the same path for everybody"): 30 minutes for every ask, urgent or not, the same limit as a
+ * review card's hold (review/kept.ts HELD_LATE_MS); urgent no longer skips it.
+ */
+export const HOLD_LIMIT_MS = 30 * 60_000;
+export const NOT_CHECKED_NOTE = "Not checked yet: no fresh reader has read this card. It waited more than 30 minutes, so it reaches you anyway.";
 
 /**
  * E948-S154: when a dry-run hold (dryRunProblem) is over HOLD_LIMIT_MS old, the one line its card shows instead of the hold;
  * else undefined (still held, or not held). `heldSince` is when the ask's current words were committed (git blame of its
  * line; undefined = not committed yet, so not overdue). `releaseAt` says when a still-held ask turns overdue.
  */
-/** E948-S155: an urgent ask (`label: urgent`) is never held for its dry run; its card says it was not checked yet. */
-export const URGENT_NOT_CHECKED_NOTE = "Not checked yet: no fresh reader has read this card. It is urgent, so it reaches you at once.";
-
 export function dryRunOverdue(
   raw: string | undefined,
   since: string | null | undefined,
   verdicts: Map<string, DryRunVerdict> | undefined,
   heldSince: string | undefined,
   now = Date.now(),
-  urgent = false,
 ): { note?: string; kind?: "not-checked" | "unclear"; releaseAt?: number } {
   if (!dryRunProblem(raw, since, verdicts)) return {};
-  // E948-S155: urgent leads his inbox at once, whatever the reader has or has not said yet (E948-A19 sat held 20 Nov 20:18Z).
-  if (urgent) {
-    const v = verdicts?.get(lineHash(raw!));
-    if (v?.verdict !== "fail") return { note: URGENT_NOT_CHECKED_NOTE, kind: "not-checked" };
-    return { note: `A fresh reader found this unclear: ${(v.reason ?? "").trim() || "a fresh agent could not do it from the card alone"}`.slice(0, 600), kind: "unclear" };
-  }
   if (!heldSince) return {};
   const t = Date.parse(heldSince);
   if (!Number.isFinite(t)) return {};

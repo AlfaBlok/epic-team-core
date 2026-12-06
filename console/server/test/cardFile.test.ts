@@ -179,10 +179,11 @@ describe("E948-S26 what becomes a card (decided from the spine)", () => {
   });
 
   it("no gate bypass: Mark complete, New iteration and Snooze refuse a row that is not a card, and nothing is written", async () => {
-    const repo = repoWith([{ id: "E941-S4", title: "Cluster F", status: "review", evidence: LIVE }], { "E941-S4": GOOD("E941-S4", { title: "Cluster F (violation 8): settings into the repo" }) });
+    // E948-S266: a card held only for its wording, with a link to open, reaches him and takes his press; one with no link does not
+    const repo = repoWith([{ id: "E941-S4", title: "Cluster F", status: "review", evidence: "none" }], { "E941-S4": GOOD("E941-S4", { title: "Cluster F (violation 8): settings into the repo", evidence: "docs/status/cluster-f.md" }) });
     const { review, woke } = setup();
     const [row] = computeReviewRows(createStore(db), tmp).rows;
-    expect(row.verdict.kind).toBe("needs-rewriting");
+    expect(row.verdict.kind).not.toBe("card");
     const before = repo.read(EPIC);
     for (const r of [await review.complete(row.id), await review.relaunch(row.id, "words"), await review.snooze(row.id, "2026-12-01")]) expect(r).toMatchObject({ error: 409, code: "not_a_card" });
     expect(repo.read(EPIC)).toBe(before);

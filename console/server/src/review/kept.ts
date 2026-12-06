@@ -1,7 +1,7 @@
 import type { DB } from "../db.js";
 import { ownerName } from "../identity.js";
 import { asksChoice, asksNext, KEEPS } from "./cardKind.js";
-import { CLOSED_BY_PRESS } from "./rows.js";
+import { CLOSED_BY_PRESS, heldAsRepeat, type ReviewVerdict } from "./rows.js";
 
 /**
  * E948-S253 (the owner, chat 5 Dec ~17:10Z: "I asked for itinerary ideas, can't see anything ... Did we lose? Why we
@@ -61,8 +61,41 @@ export function heldDecision(face: KeepItem["face"]): boolean {
   return asksChoice(face.decision);
 }
 
-/** a gate hold past this is late (red), and inbox_census names it to its owner. */
+/**
+ * a gate hold lasts at most this long, the same for every card (E948-S266, the owner 6 Dec: "Only one path and it's the
+ * same path for everybody"): past it, a held card with a link to open reaches him as it is, marked by one line saying what
+ * the check found (as an ask's dry-run hold, inbox/askDryRun.ts HOLD_LIMIT_MS); a held card with no link stays a red
+ * quiet line, and inbox_census names it to its owner.
+ */
 export const HELD_LATE_MS = 30 * 60_000;
+/** the line a card that reached him past its hold carries (its owner still tidies what the check found). */
+export const LANDED_NOTE = "Reached you before its check passed: it waited more than 30 minutes, so it comes to you as it is.";
+/** the line a card held only for its wording carries: it reached him at once (landsAtOnce). */
+export const WORDING_NOTE = "Reached you at once, as it is: its wording is still being tidied by the team.";
+const linkOf = (face: KeepItem["face"]) => (/^https?:\/\/\S+/.test(face?.evidence?.url ?? "") ? face!.evidence!.url! : "");
+
+/**
+ * E948-S266: a hold for the card's wording alone (word counts, a picture, a pointed link: `needs-rewriting`, never a repeat
+ * of another card and never a row that has not said `confirm`) does not hide a card that has a link to open: it reaches him
+ * at once, marked, the same for every card; its owner tidies the words after. Only the content checks (the quality check,
+ * the evidence rule) hold, at most HELD_LATE_MS.
+ */
+export function landsAtOnce(v: { kind: string; problems?: string[] }, face: KeepItem["face"]): boolean {
+  if (v.kind !== "needs-rewriting" || !linkOf(face)) return false;
+  if (heldAsRepeat(v as ReviewVerdict)) return false;
+  return !(v.problems ?? []).some((p) => /says neither `confirm|sent this card back/.test(p));
+}
+
+/** E948-S266: a card held past HELD_LATE_MS, or held for its wording only, takes his press like any card (review.ts notACard). */
+export function heldPastLimit(db: DB, world: string, id: string, now: Date): boolean {
+  try {
+    ensureKept(db);
+    const r = db.prepare("SELECT held_at FROM review_kept WHERE world = ? AND id = ? AND held_at IS NOT NULL").get(world, id) as { held_at: string } | undefined;
+    return !!r && now.getTime() - Date.parse(r.held_at) >= HELD_LATE_MS;
+  } catch {
+    return false;
+  }
+}
 /** a rework's new version is expected within this. */
 export const REWORK_BACK_MS = 60 * 60_000;
 
@@ -141,7 +174,7 @@ export interface KeepItem {
   backlogSince?: string;
   test?: boolean;
   kind?: string;
-  face?: { about?: string; name?: string; title?: string; source?: string; ready?: { why?: string } | null; decision?: string; options?: string[] };
+  face?: { about?: string; name?: string; title?: string; source?: string; ready?: { why?: string } | null; decision?: string; options?: string[]; evidence?: { url?: string } };
   inboxSince?: string;
   createdAt?: string;
   kept?: KeptMark;
@@ -255,7 +288,17 @@ export function keep<T extends KeepItem>(d: KeepDeps, shown: T[], all: T[]): T[]
       if (!hisAsk(`${i.title} ${i.summary ?? ""} ${i.face?.source ?? ""}`)) continue;
       quiet.run(W, i.id, i.repo, i.path, i.ref, at, subjectOf(i), T);
       const since = r?.held_at ?? at;
+      if (!r?.held_at) held.run(since, i.id);
       const m = mark("checking", since, subjectOf(i), false);
+      // E948-S266, one path: past the hold limit a card with a link reaches him as it is (urgent or not; its label only
+      // places it), marked; the check's findings stay its owner's to tidy
+      if ((m.late && linkOf(i.face)) || landsAtOnce(i.verdict, i.face)) {
+        const v = i.verdict as { reason?: string; problems?: string[] };
+        const found = [v.reason, ...(v.problems ?? [])].filter(Boolean).join("; ");
+        const note = m.late ? LANDED_NOTE : WORDING_NOTE;
+        out.push({ ...i, state: "review", verdict: { kind: "card", reason: `${note}${found ? ` The check found: ${found}` : ""}`.slice(0, 800) }, landed: { since, note } } as T);
+        continue;
+      }
       out.push(quietLine(i, { ...m, ...(heldUrgent(i.face) ? { urgent: true } : {}), ...(heldDecision(i.face) ? { decision: true } : {}) }));
     }
     // quiet lines of rows that went back to work before he ever saw a version

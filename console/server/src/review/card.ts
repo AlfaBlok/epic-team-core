@@ -397,7 +397,9 @@ export function isGithubUrl(url: string): boolean {
 }
 
 /** A row or ask code (C9-15, E10-R2, T901-S1, S1). */
-export const ROW_CODE = /\b(?:[A-Z][A-Z0-9]*-[A-Z]{0,3}\d+[a-z]?|S\d+)\b/;
+// E948-S263: a bare `S12` is a row code, but a phone model after its brand ("Galaxy S24") is his words: his urgent Milan
+// phone cards were held as "names a row code" twice on 6 Dec, so the check showed him a text line instead of the card
+export const ROW_CODE = /\b(?:[A-Z][A-Z0-9]*-[A-Z]{0,3}\d+[a-z]?|(?<!\bGalaxy )S\d+)\b/;
 /** A repo file path (docs/status/x.md, core/console/web/src/a.tsx). */
 export const FILE_PATH = /(?:[\w.-]+\/)+[\w.-]+\.(?:md|ts|tsx|js|mjs|json|py|sh|ya?ml|html|txt|log|png|jpe?g|css)\b/;
 

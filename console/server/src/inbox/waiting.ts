@@ -1,4 +1,4 @@
-import { askGateProblem, URGENT_ANSWER_RE, type HeldAsk } from "./askGate.js";
+import { askGateProblem, type HeldAsk } from "./askGate.js";
 import { createDryRunReader, dryRunNote, dryRunOverdue, dryRunProblem } from "./askDryRun.js";
 import { sameOpenProblem, sameQuestion } from "./duplicate.js";
 import { citesRef, meaningCall, nearest, sameMeaningProblem } from "./sameMeaning.js";
@@ -22,7 +22,6 @@ import { DEFAULT_OWNER, ownerPatterns, type OwnerInfo } from "../tenancy/owner.j
 import { decideChoices } from "./decideChoices.js";
 import { advisories, snoozedNow, citedAskCodes, isJordis, missingFields, rowMatches, stripJordi, type AskKind, type LocatedAsk, type SecretTarget } from "./asks.js";
 
-export { URGENT_ANSWER_RE };
 
 /** an epic Status that is past the owner's ready stamp: its first word, EpicSpine vocabulary. */
 const STAMPED = new Set(["ready", "active", "blocked", "deferred", "review", "done", "superseded"]);
@@ -100,7 +99,7 @@ export interface WaitingItem {
   improvementError?: string;
   /** a priority ask (`label: priority`): the objective his Yes puts first; pinned above everything in his inbox. */
   putFirst?: { objective: string };
-  /** E948-S155: `label: urgent` on the ask: pinned first in his inbox, never held for its dry run. */
+  /** E948-S155: `label: urgent` on the ask: in his Urgent section, first (E948-S266: held like every ask, no shortcut). */
   urgent?: true;
   /** on the stored answer: the pursuits.json commit his Yes made (or why it could not). */
   priorityMoved?: string;
@@ -149,7 +148,7 @@ export interface WaitingItem {
   /** E996-S58: what a fresh reader still found unclear after 3 rounds (the ask reaches the owner with it beside). */
   readerNote?: string;
   /**
-   * E948-S154: the dry-run gate held this card more than 2 hours, so it reaches the owner anyway, marked by `readerNote`:
+   * E948-S154: the dry-run gate held this card more than 30 minutes (E948-S266), so it reaches the owner anyway, marked by `readerNote`:
    * `not-checked` (no fresh reader has read it) or `unclear` (a fresh reader failed it). Absent on every card that passed.
    */
   heldPast2h?: "not-checked" | "unclear";
@@ -632,7 +631,7 @@ function repeats(root: TreeNode): Visit[] {
 }
 
 /** spine items of a built tree per (milestone, owner, HEAD); dropped with the tree object. */
-// E948-S154: `expiresAt`: the first moment a dry-run hold in it turns 2 hours old (it then reaches the owner, marked).
+// E948-S154: `expiresAt`: the first moment a dry-run hold in it turns 30 minutes old (it then reaches the owner, marked).
 const spineItemsMemo = new WeakMap<Tree, Map<string, { blame: NonNullable<WaitingDeps["blame"]>; firstAdded: NonNullable<WaitingDeps["firstAdded"]>; items: WaitingItem[]; settled: SettledAsk[]; held: HeldAsk[]; expiresAt?: number }>>();
 
 /** Items for one milestone (spine items + its open Needs the owner rows). */
@@ -812,30 +811,27 @@ export async function waitingAndHeld(d: WaitingDeps, m: Milestone): Promise<{ it
           // an ask that fails the gate never reaches the owner; the Delivery Manager's wake lists it.
           // E996-S43: and one a fresh agent could not do from the card alone (or a new one not yet dry-run) waits too.
           const gated = !fyi && a.state === "open" && a.doneAt === undefined;
-          // an urgent ask's answer is new by nature (it shares his words and topic with the notice he had): never
-          // held as a repeat, so no manager drops it as one
-          const urgentAnswer = URGENT_ANSWER_RE.test(a.question);
+          // E948-S266: one path, every ask takes the same holds, urgent or not
           let gate = gated
             ? (askGateProblem(a) ??
-              (urgentAnswer ? undefined : repeatProblem({ ...a, repo: repo.name, at: `${repo.name}:${rel}:${a.line ?? ""}` }, answered)) ??
+              repeatProblem({ ...a, repo: repo.name, at: `${repo.name}:${rel}:${a.line ?? ""}` }, answered) ??
               (() => {
-                if (urgentAnswer) return undefined;
                 const o = olderSame(a, rel);
                 if (o) return sameOpenProblem(o.code!, o.since);
                 const m = olderSameMeaning(a, rel);
                 return m ? sameMeaningProblem(m.code!, m.since) : undefined;
               })() ??
-              (urgentAnswer ? undefined : joinFor(a)) ??
+              joinFor(a) ??
               sizeProblem(a))
             : undefined;
-          // E948-S154: a dry-run hold lasts 2 hours at most: then the ask reaches him, its card marked by one line.
+          // E948-S154, E948-S266: a dry-run hold lasts 30 minutes at most, for every ask: then it reaches him, its card marked by one line.
           let overdueNote: string | undefined;
           let overdueKind: "not-checked" | "unclear" | undefined;
           if (gated && !gate) {
             const raw = a.line !== undefined ? linesOf(rel)?.[a.line] : undefined;
             gate = dryRunProblem(raw, a.since, dryRunsOf(d.reposRoot));
             if (gate) {
-              const o = dryRunOverdue(raw, a.since, dryRunsOf(d.reposRoot), (await sinceAt(rel, a.line)) ?? endOfDay(a.since), Date.now(), !!a.urgent);
+              const o = dryRunOverdue(raw, a.since, dryRunsOf(d.reposRoot), (await sinceAt(rel, a.line)) ?? endOfDay(a.since), Date.now());
               if (o.note) [overdueNote, overdueKind, gate] = [o.note, o.kind, undefined];
               else if (o.releaseAt !== undefined) expiresAt = Math.min(expiresAt ?? Infinity, o.releaseAt);
             }
@@ -1097,7 +1093,7 @@ export async function waitingAndHeld(d: WaitingDeps, m: Milestone): Promise<{ it
         if (it.source !== "heuristic" || it.gate === "future" || it.line === undefined || !it.path) continue;
         const why = dryRunProblem(linesOf(it.path)?.[it.line], null, verdicts);
         if (!why) continue;
-        // E948-S154: past 2 hours it reaches him, marked (its line's words committed that long ago)
+        // E948-S154: past 30 minutes it reaches him, marked (its line's words committed that long ago)
         const o = dryRunOverdue(linesOf(it.path)?.[it.line], null, verdicts, await sinceAt(it.path, it.line));
         if (o.note) {
           it.readerNote = o.note;

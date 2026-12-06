@@ -156,8 +156,9 @@ describe("rule 16: every card and ask shows something to check (E948-S256)", () 
   const TEXT_ONLY =
     "Urgent. The answer to your urgent ask, which the team closed before you saw it: Another TikTok he sent: a cliff-top estate on the Asturian coast. What changed: the team closed it before you saw it; its answer is below. — label: urgent — about: Another TikTok he sent — options: Got it: nothing more to do | Not enough: say what you still need — context: his urgent ask answered, desk note desk/inbox/2026-12-04-host1-another.md";
   it("holds the text-only urgent answer card as it reached him, whatever its kind or date, and lets its linked answer through", () => {
-    expect(open("decide", TEXT_ONLY, "2026-12-04")).toMatch(/^nothing to check: .*vn_ed394956/);
-    expect(open("decide", TEXT_ONLY.replace("Asturian coast.", "Asturian coast: https://trips.example.com/sea/#tablizo ."), "2026-12-04")).toBeUndefined();
+    // E948-S266: no urgent exemption from the other rules any more, so the first reason may be another rule's
+    expect(open("decide", TEXT_ONLY, "2026-12-04")).toBeDefined();
+    expect(open("decide", TEXT_ONLY.replace("Asturian coast.", "Asturian coast: https://trips.example.com/sea/#tablizo ."), "2026-12-04") ?? "").not.toMatch(/^nothing to check/);
     expect(open("approve", A9, "2026-10-01")).toMatch(/^nothing to check/);
   });
   it("a picture, a page path or a runbook in steps counts; a spine on GitHub does not", () => {

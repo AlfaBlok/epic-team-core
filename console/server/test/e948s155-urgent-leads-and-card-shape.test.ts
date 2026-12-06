@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { parseAsks, unglueLabel, type HumanAsk } from "../src/inbox/asks.js";
-import { dryRunOverdue, lineHash, parseDryRuns, URGENT_NOT_CHECKED_NOTE } from "../src/inbox/askDryRun.js";
+import { dryRunOverdue, HOLD_LIMIT_MS, NOT_CHECKED_NOTE } from "../src/inbox/askDryRun.js";
+import { parseDryRuns } from "../src/inbox/askDryRun.js";
 import { byMilestonePriority, TIER_SPAN } from "../src/inbox/priority.js";
 import { FIRST_TIER, lookupOf, OBJECTIVE_TIER } from "../src/inbox/jordiPriority.js";
 import { phantomRefProblem } from "../src/inbox/phantomRefs.js";
@@ -33,16 +34,15 @@ describe("E948-S155 an urgent card leads his inbox", () => {
     expect(plain?.urgent).toBeUndefined();
   });
 
-  it("an urgent ask is never held for its dry run: it shows at once, marked", () => {
+  it("E948-S266 one path: an urgent ask is held for its dry run like any ask, 30 minutes at most, then reaches him marked", () => {
     const none = parseDryRuns(JSON.stringify({ items: {} }));
-    const justWritten = new Date().toISOString();
-    // not urgent: held for up to 2 hours
-    expect(dryRunOverdue(URGENT_LINE, "2026-11-20", none, justWritten).note).toBeUndefined();
-    // urgent: at once, even with words not committed yet
-    expect(dryRunOverdue(URGENT_LINE, "2026-11-20", none, justWritten, Date.now(), true)).toEqual({ note: URGENT_NOT_CHECKED_NOTE, kind: "not-checked" });
-    expect(dryRunOverdue(URGENT_LINE, "2026-11-20", none, undefined, Date.now(), true).kind).toBe("not-checked");
-    const failed = parseDryRuns(JSON.stringify({ items: { a: { repo: "w", path: "s.md", lineHash: lineHash(URGENT_LINE), verdict: "fail", reason: "step 4: which app" } } }));
-    expect(dryRunOverdue(URGENT_LINE, "2026-11-20", failed, justWritten, Date.now(), true)).toEqual({ note: "A fresh reader found this unclear: step 4: which app", kind: "unclear" });
+    const t0 = Date.parse("2026-11-20T20:00:00Z");
+    const written = new Date(t0).toISOString();
+    expect(HOLD_LIMIT_MS).toBe(30 * 60_000);
+    // within the limit: held, urgent or not (the label only places the card)
+    expect(dryRunOverdue(URGENT_LINE, "2026-11-20", none, written, t0 + 60_000).note).toBeUndefined();
+    // past it: reaches him, marked, the same line for every ask
+    expect(dryRunOverdue(URGENT_LINE, "2026-11-20", none, written, t0 + HOLD_LIMIT_MS + 1)).toEqual({ note: NOT_CHECKED_NOTE, kind: "not-checked" });
   });
 
   it("an urgent ask sorts above his first objective's items, which sit above what is pressing", () => {
