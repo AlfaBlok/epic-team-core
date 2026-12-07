@@ -1921,11 +1921,12 @@ export function MergedCards({ merged, item }: { merged: MergedCard[]; item: Pick
   );
 }
 
-/** E948-S278 iteration 3: the cards a merged card was made from, one quiet line (their content is all in the card above). */
+/** E948-S278 iteration 3: the cards a merged card was made from, one quiet line (their content is all in the card above).
+ *  Iteration 4 (vn_ca232083, "one cart and one URL"): each name links to its place on the card's one page, never its old page. */
 export function MadeFrom({ parts }: { parts: { ref: string; title: string; url?: string }[] }) {
   return (
     <p className="m-0 mt-3 border-t pt-2 text-xs leading-snug text-muted-foreground" data-testid="review-made-from">
-      {`One card made from ${parts.length === 2 ? "two" : parts.length} cards, everything they held is above. Their pages: `}
+      {`One card made from ${parts.length === 2 ? "two" : parts.length} cards, everything they held is on its one page: `}
       {parts.map((p, i) => (
         <span key={p.ref}>
           {i > 0 && " · "}
