@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { openDb } from "../src/db.js";
 import { ownerName } from "../src/identity.js";
-import { hisAsk, keep, keptLine, settled, type KeepItem } from "../src/review/kept.js";
+import { hisAsk, keep, keptLine, settled, shownKept, type KeepItem } from "../src/review/kept.js";
 
 /**
  * E948-S253 (the owner, chat 5 Dec ~17:10Z: "I asked for itinerary ideas, can't see anything ... Did we lose? Why we
@@ -68,6 +68,32 @@ describe("kept cards (E948-S253)", () => {
     expect(keep(d, [], [held])[0].kept!.late).toBe(true);
     const v2 = card("e907-s3", { face: { about: "Sunday trip options v2" } });
     expect(keep(d, [v2], [v2])).toEqual([]);
+  });
+
+  it("a card he was shown, held past 30 minutes with a link, reaches him as its current version", () => {
+    const { d, tick } = setup();
+    const a = card("e907-s4");
+    keep(d, [a], [a]);
+    tick(5);
+    const url = "https://team.example/steps/view/sp_1/camper-high-roof/#answer";
+    const held = card("e907-s4", { state: "pending_live", verdict: { kind: "needs-rewriting", reason: "card needs rewriting", problems: ["it puts the same work in front of him as E907-S6's card"] } as KeepItem["verdict"], face: { about: "High roof v2", evidence: { url } } });
+    expect(keep(d, [], [held])[0].kept).toMatchObject({ kind: "checking", shown: true, late: false });
+    tick(31);
+    const out = keep(d, [], [held]) as (KeepItem & { landed?: { note: string } })[];
+    expect(out).toHaveLength(1);
+    expect(out[0].kept).toBeUndefined();
+    expect(out[0].face?.about).toBe("High roof v2");
+    expect(out[0].state).toBe("review");
+    expect(out[0].verdict.kind).toBe("card");
+    expect(out[0].landed?.note).toMatch(/waited more than 30 minutes/);
+  });
+
+  it("a card kept in his inbox takes his press", () => {
+    const { d } = setup();
+    const a = card("e907-s5");
+    keep(d, [a], [a]);
+    expect(shownKept(d.db, "", "e907-s5")).toBe(true);
+    expect(shownKept(d.db, "", "nope")).toBe(false);
   });
 
   it("a row he asked for held before he ever saw it shows one quiet line, never the failing card", () => {

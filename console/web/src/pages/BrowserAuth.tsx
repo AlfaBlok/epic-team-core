@@ -11,6 +11,7 @@ import { Empty, ErrorBox, Loading, PageHeader, RelTime } from "@/components/comm
 import { ConfirmDialog } from "@/components/dialogs";
 import { useSkin } from "@/lib/skin";
 import { mainHost } from "../lib/identity";
+import { AddSite } from "./AddSite";
 
 function ExpiryBadge({ iso, prefix = "", title }: { iso?: string; prefix?: string; title?: string }) {
   const state = expiryState(iso);
@@ -57,7 +58,7 @@ export const profileNameOf = (s: AuthSite) => s.profileLabel ?? s.sourceProfile;
  * the Mac 'Sync browser auth' path, so this page never offers its command, its Get command button or a Re-sync: it
  * shows the sign-ins the team holds, and a row can still be cleared.
  */
-export const TEAM_SIGNS_IN = "The team signs in itself with the Team Browser and the logins in Bitwarden. Nothing for you to do here.";
+export const TEAM_SIGNS_IN = "The team signs in itself with the Team Browser and the logins in Bitwarden. A site only your own browser gets into: add it above and send it with one tap.";
 
 const EGRESS_POLL_MS = 30_000;
 
@@ -300,6 +301,8 @@ export function BrowserAuthPage() {
           {authPunchline(sites, checks)}
         </p>
       )}
+      {/* he adds a site himself and sends its session from his own browser in one tap */}
+      {!social && <AddSite sites={sites} />}
       <LaptopStatus />
       {!social && <SignedInChecks rows={checks} />}
       {error && <ErrorBox error={error} />}

@@ -2244,6 +2244,26 @@ const mockMail = () => ({
       }
       return ok(s);
     },
+    async uploadAuthSync(token, input) {
+      const s = syncs.get(token);
+      if (!s) throw new NotFoundError("unknown sync token");
+      s.status = "synced";
+      s.result = { browser: input.browser, profile: input.profile, profileName: input.profileName, sites: [] };
+      for (const pattern of s.patterns) {
+        const site: AuthSite = {
+          id: `site-${pattern}`,
+          pattern,
+          domains: [...new Set(input.cookies.map((c) => c.domain.replace(/^\./, "")))],
+          cookieCount: input.cookies.length,
+          sourceBrowser: input.browser,
+          sourceProfile: input.profileName ?? input.profile,
+          syncedAt: stamp(),
+        };
+        authSites.splice(0, authSites.length, ...authSites.filter((x) => x.id !== site.id), site);
+        s.result.sites.push({ id: site.id, pattern, cookieCount: site.cookieCount, domains: site.domains });
+      }
+      return ok(s);
+    },
 
     subscribe(listener) {
       listeners.add(listener);

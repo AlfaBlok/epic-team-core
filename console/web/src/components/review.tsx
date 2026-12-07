@@ -1032,7 +1032,7 @@ export function keptWords(k: KeptMark, now = Date.now()): { text: string; late: 
 
 /**
  * E948-S253 (the owner, 5 Dec: "Did we lose? Why we continue to lose things?"): a card he was shown stays while its row is
- * reworked or held by the review gate, its last version with every button off and one line on top; a row he asked for held
+ * reworked or held by the review gate, its last version with every button live and one line on top; a row he asked for held
  * before he saw any version is one quiet line. The real card takes its place when the gate passes it.
  */
 function KeptReview(props: CardProps & { closedRefs?: Set<string> }) {
@@ -1062,11 +1062,12 @@ function KeptReview(props: CardProps & { closedRefs?: Set<string> }) {
         )}
       </article>
     );
-  // every button and box of the last version is off (a disabled fieldset); its links still open
+  // (the owner, 7 Dec: "Why are the buttons disabled here?"): the last version keeps every button live, so he
+  // answers what he sees; his press goes to the row as on any card
   return (
-    <fieldset disabled className="contents" data-kept={k.kind} aria-describedby={`kept-${props.item.id}`}>
+    <div className="contents" data-kept={k.kind} aria-describedby={`kept-${props.item.id}`}>
       <ReviewCardBody {...props} band={<div id={`kept-${props.item.id}`}>{band}</div>} />
-    </fieldset>
+    </div>
   );
 }
 

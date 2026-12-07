@@ -190,6 +190,24 @@ describe("E948-S26 what becomes a card (decided from the spine)", () => {
     expect(woke).toEqual([]);
   });
 
+  it("a card he was shown, then held by the gate, keeps live buttons: his Mark complete closes its row", async () => {
+    // (the owner, 7 Dec, on a kept card: "Why are the buttons disabled here?")
+    const repo = repoWith([{ id: "E941-S1", title: "Trip options", status: "review", evidence: LIVE }], { "E941-S1": GOOD("E941-S1") });
+    const { review } = setup();
+    const [shown] = await listed(review);
+    expect(shown.ref).toBe("E941-S1");
+    expect(shown.kept).toBeUndefined();
+    // a new version fails the gate (its title loses its verb): the version he saw stays, kept
+    fs.writeFileSync(path.join(repo.dir, "docs/cards/E941-S1.md"), GOOD("E941-S1", { title: "Cluster F (violation 8 + grey runs monitoring, desk_placement, ask_memory): Unblocker rubric settings and run-reported state into the repo" }));
+    execFileSync("git", ["-C", repo.dir, "commit", "-q", "-am", "held version"]);
+    execFileSync("git", ["-C", repo.dir, "push", "-q", "origin", "main"]);
+    const [kept] = await listed(review);
+    expect(kept.kept).toMatchObject({ kind: "checking", shown: true });
+    const r = await review.complete(kept.id);
+    expect("error" in r ? r.message : "").toBe("");
+    expect(repo.rowLine(EPIC, "E941-S1")).toMatch(/\| done/);
+  });
+
   it("a test goal (TEST repo, T9xx row) is on no production list or count; its buttons still work by id", async () => {
     const t = makeRepo(tmp, "e48-8-acceptance-test", { "docs/spines/root.md": ROOT + "Goal sentence: Check the buttons.\n" + spineText("EPIC-901", "x", [{ id: "T901-S1", status: "review", evidence: LIVE }]).split("## Issue Ledger")[1].replace(/^/, "## Issue Ledger") });
     void t;

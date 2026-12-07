@@ -17,22 +17,24 @@ globalThis.ResizeObserver ??= class {
 afterEach(cleanup);
 
 const since = "2026-12-05T16:40:00Z";
-const backBy = "2026-12-05T17:40:00Z";
+const backBy = "2099-12-05T17:40:00Z"; // never late on the day the test runs
 
 describe("E948-S253 kept cards", () => {
-  it("a card being updated keeps its last version, every button off, with its new-version line", () => {
+  it("a card being updated keeps its last version, every button live, with its new-version line", () => {
     const item = { ...sampleReview(), kept: { kind: "updating" as const, since, backBy, late: false, subject: "Trip options", shown: true } };
     const { container, getByTestId } = render(<MemoryRouter><ReviewCard item={item} /></MemoryRouter>);
     expect(getByTestId("kept-line").textContent).toMatch(/^Being updated, new version at ~/);
     expect(container.querySelector("[data-testid=review-title]")).toBeTruthy();
     const buttons = [...container.querySelectorAll("button")];
     expect(buttons.length).toBeGreaterThan(0);
-    // inside a disabled fieldset every button is off
-    expect(container.querySelector("fieldset[disabled]")?.contains(buttons[0])).toBe(true);
+    // (the owner, 7 Dec: "Why are the buttons disabled here?"): he answers what he sees
+    expect(container.querySelector("fieldset[disabled]")).toBeNull();
+    // (Voice is off only where the test browser has no microphone)
+    expect(buttons.filter((b) => !/Voice/.test(b.textContent ?? "")).every((b) => !b.disabled)).toBe(true);
   });
 
   it("a held row he never saw is one quiet line, no card face", () => {
-    const item = { ...sampleReview(), face: undefined, kept: { kind: "checking" as const, since, backBy: "2026-12-05T17:10:00Z", late: false, subject: "Sunday trip options", shown: false } };
+    const item = { ...sampleReview(), face: undefined, kept: { kind: "checking" as const, since, backBy, late: false, subject: "Sunday trip options", shown: false } };
     const { container, getByTestId } = render(<MemoryRouter><ReviewCard item={item} /></MemoryRouter>);
     expect(getByTestId("kept-line").textContent).toMatch(/^Sunday trip options: ready, being checked, back in minutes\. Held /);
     expect(container.querySelectorAll("button")).toHaveLength(0);

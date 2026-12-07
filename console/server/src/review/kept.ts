@@ -281,7 +281,14 @@ export function keep<T extends KeepItem>(d: KeepDeps, shown: T[], all: T[]): T[]
         continue;
       }
       const last = JSON.parse(r.item) as T;
-      out.push({ ...last, kept: mark(kind, since, subjectOf(last), true) });
+      const m = mark(kind, since, subjectOf(last), true);
+      // (the owner, 7 Dec, on a card held 9 h: "I cannot click anything"): the 30-minute cap is the same for a
+      // card he was shown before: past it, its current version with a link reaches him as it is, marked, like a quiet line
+      if (kind === "checking" && cur && m.late && linkOf(cur.face)) {
+        out.push(landed(cur, since, LANDED_NOTE));
+        continue;
+      }
+      out.push({ ...last, kept: m });
     }
     // a row he asked for that the gate holds before he ever saw a version: one quiet line (never the card itself)
     const quiet = d.db.prepare(
@@ -300,10 +307,7 @@ export function keep<T extends KeepItem>(d: KeepDeps, shown: T[], all: T[]): T[]
       // E948-S266, one path: past the hold limit a card with a link reaches him as it is (urgent or not; its label only
       // places it), marked; the check's findings stay its owner's to tidy
       if ((m.late && linkOf(i.face)) || landsAtOnce(i.verdict, i.face)) {
-        const v = i.verdict as { reason?: string; problems?: string[] };
-        const found = [v.reason, ...(v.problems ?? [])].filter(Boolean).join("; ");
-        const note = m.late ? LANDED_NOTE : WORDING_NOTE;
-        out.push({ ...i, state: "review", verdict: { kind: "card", reason: `${note}${found ? ` The check found: ${found}` : ""}`.slice(0, 800) }, landed: { since, note }, inboxSince: laterOf(i.inboxSince, since) } as T);
+        out.push(landed(i, since, m.late ? LANDED_NOTE : WORDING_NOTE));
         continue;
       }
       out.push(quietLine(i, pageFor(d, i), { ...m, ...(heldUrgent(i.face) ? { urgent: true } : {}), ...(heldDecision(i.face) ? { decision: true } : {}) }));
@@ -351,6 +355,26 @@ function pageFor(d: KeepDeps, i: KeepItem): string | undefined {
  * The quiet line: the row's ids and its subject, never the failing card's face or summary; it keeps the one page the
  * card opens, so no card in his inbox is without a page (the owner, 6 Dec: "never want to see a card that has no URL").
  */
+/** a held card that reaches him as it is, marked by one line saying what the check found (E948-S266). */
+function landed<T extends KeepItem>(i: T, since: string, note: string): T {
+  const v = i.verdict as { reason?: string; problems?: string[] };
+  const found = [v.reason, ...(v.problems ?? [])].filter(Boolean).join("; ");
+  return { ...i, state: "review", verdict: { kind: "card", reason: `${note}${found ? ` The check found: ${found}` : ""}`.slice(0, 800) }, landed: { since, note }, inboxSince: laterOf(i.inboxSince, since) } as T;
+}
+
+/**
+ * (the owner, 7 Dec: "Why are the buttons disabled here?"): a card he was shown that is kept in his inbox (being
+ * checked or updated) takes his press on what he sees: its buttons are never off.
+ */
+export function shownKept(db: DB, world: string, id: string): boolean {
+  try {
+    ensureKept(db);
+    return !!db.prepare("SELECT 1 FROM review_kept WHERE world = ? AND id = ? AND item IS NOT NULL").get(world, id);
+  } catch {
+    return false;
+  }
+}
+
 function quietLine<T extends KeepItem>(i: T, page: string | undefined, kept: KeptMark): T {
   return {
     id: i.id,

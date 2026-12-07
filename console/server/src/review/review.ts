@@ -22,7 +22,7 @@ import type { ReadModelHost } from "../readModel/host.js";
 import { hooks } from "../plug/hooks.js";
 import { approveCell, CLOSED_BY_PRESS, computeReviewRows, denyCell, editRowStatus, heldAsRepeat, ledgerLines, movedInto, MOVED_ON, relaunchCell, snoozeCell, TEST_REPO, type DoneMeansLine, type ReviewCloses, type ClosedGoal, type ReviewGoal, type ReviewPayload, type ReviewRow, type ReviewStarted, type ReviewTag, type ReviewVerdict } from "./rows.js";
 import type { CardFace } from "./face.js";
-import { heldPastLimit, keep, landsAtOnce, type KeptMark } from "./kept.js";
+import { heldPastLimit, keep, landsAtOnce, shownKept, type KeptMark } from "./kept.js";
 import { fullLinksIn } from "../inbox/cardLink.js";
 import { rowStatus, rowTitle } from "./followups.js";
 import { rowLabelledUrgent } from "./ready.js";
@@ -559,8 +559,13 @@ export function createReview(db: DB, o: ReviewOptions) {
   /** no gate bypass: a button acts only on a row that passes the gate (a card), whatever calls it. */
   // E948-S206 round 3: a card held as a repeat after it reached his screen still takes his press (its owner folds it after)
   // E948-S266: a card held past its hold limit reached him as it is (kept.ts), so it takes his press too
+  // a card kept in his inbox (shown before, now being checked or updated) takes his press on what he sees
+  const heldButHis = (r: ReviewRow) => {
+    const w = o.world?.() ?? store.tenant ?? "";
+    return heldAsRepeat(r.verdict) || landsAtOnce(r.verdict, r.face) || heldPastLimit(db, w, r.id, now()) || shownKept(db, w, r.id);
+  };
   const notACard = (r: ReviewRow): ActionResult | undefined =>
-    r.verdict.kind === "card" || heldAsRepeat(r.verdict) || landsAtOnce(r.verdict, r.face) || heldPastLimit(db, o.world?.() ?? store.tenant ?? "", r.id, now()) ? undefined : { error: 409, code: "not_a_card", message: `${r.ref} is not a card for ${ownerName()} (${r.verdict.reason ?? r.verdict.kind}${r.verdict.problems?.length ? `: ${r.verdict.problems.join("; ")}` : ""}); nothing changed` };
+    r.verdict.kind === "card" || heldButHis(r) ? undefined : { error: 409, code: "not_a_card", message: `${r.ref} is not a card for ${ownerName()} (${r.verdict.reason ?? r.verdict.kind}${r.verdict.problems?.length ? `: ${r.verdict.problems.join("; ")}` : ""}); nothing changed` };
 
   const liveRead = db.prepare("SELECT ok, status, error, checked_at, plan FROM review_live WHERE url = ? AND commit_sha = ?"); // prepared once
   const liveRow = (url: string, commit?: string) => liveRead.get(url, commit ?? "") as LiveRow | undefined;
@@ -881,7 +886,8 @@ export function createReview(db: DB, o: ReviewOptions) {
     const gate = notACard(r);
     if (gate) return gate;
     const item = toItem(r);
-    if (item.state !== "review") return { error: 409, code: "not_in_review", message: `${r.ref} is not live yet: ${item.liveError ?? "its links do not answer"}`, item };
+    // a held card that reached him (kept, landed, a repeat) has no link check of its own (only a card reads it): his press stands
+    if (item.state !== "review" && !(r.verdict.kind !== "card" ? heldButHis(r) : shownKept(db, o.world?.() ?? store.tenant ?? "", r.id))) return { error: 409, code: "not_in_review", message: `${r.ref} is not live yet: ${item.liveError ?? "its links do not answer"}`, item };
     const sug = r.suggested ?? [];
     const start = new Set(pick.start ?? []);
     const park = new Set(pick.park ?? (pick.start ? [] : sug.map((_, i) => i)));

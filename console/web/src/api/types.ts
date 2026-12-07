@@ -731,6 +731,14 @@ export interface EgressStatus {
 
 export type AuthSyncState = "pending" | "synced" | "expired" | "error";
 
+/** what the receive page uploads for a fresh sync (POST /api/auth-sync/:token/upload). */
+export interface AuthSyncUpload {
+  browser: string;
+  profile: string;
+  profileName?: string;
+  cookies: { name: string; value: string; domain: string; path: string; expires: number; httpOnly: boolean; secure: boolean; sameSite: "Strict" | "Lax" | "None" }[];
+}
+
 /** A one-time sync token (POST /api/auth-sync, GET /api/auth-sync/:token). */
 export interface AuthSync {
   token: string;
@@ -750,7 +758,7 @@ export interface AuthSync {
     profile: string;
     profileName?: string;
     /** keptBeside: other profiles' entries for the same site, left untouched. */
-    sites: { id?: string; pattern: string; cookieCount: number; domains: string[]; keptBeside?: string[] }[];
+    sites: { id?: string; pattern: string; cookieCount: number; domains: string[]; keptBeside?: string[]; warning?: string }[];
   };
 }
 

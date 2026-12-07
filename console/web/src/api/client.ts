@@ -47,6 +47,7 @@ import type {
   SignedInCheck,
   PersonaTemplate,
   AuthSync,
+  AuthSyncUpload,
   BootstrapInput,
   BootstrapResult,
   CycleInfo,
@@ -701,6 +702,8 @@ export interface ApiClient {
   /** `profile`: a row's Re-sync, "Chrome/Profile 5"; the command stays the same one line. */
   startAuthSync(input: { patterns: string[]; browser: string; profile?: string }): Promise<AuthSync>;
   getAuthSync(token: string): Promise<AuthSync>;
+  /** the "Send to team" bookmark's cookies, uploaded once with a fresh sync's token (values never shown). */
+  uploadAuthSync(token: string, input: AuthSyncUpload): Promise<AuthSync>;
   /** the Team Browser egresses' online state (Sign-ins shows the laptop's). */
   /** `posting`: the egresses the world's posts go out through (its own Team Browser, then the one it borrows). */
   listEgress(posting?: boolean): Promise<EgressStatus[]>;

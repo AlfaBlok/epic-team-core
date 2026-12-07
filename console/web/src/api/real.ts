@@ -655,6 +655,7 @@ export function createRealClient(): ApiClient {
     clearAuthSite: (id) => call("DELETE", `/auth/sites/${encodeURIComponent(id)}`),
     startAuthSync: (input) => call("POST", "/auth-sync", input),
     getAuthSync: (token) => call("GET", `/auth-sync/${encodeURIComponent(token)}`),
+    uploadAuthSync: (token, input) => call("POST", `/auth-sync/${encodeURIComponent(token)}/upload`, input),
     listSignedInCheck: () => call("GET", "/auth/check"),
     listHeld: () => call<{ items: HeldItem[] }>("GET", "/social/held").then((r) => r.items),
     releaseHeld: (world, id) => call("POST", `/social/held/${encodeURIComponent(world)}/${id}/release`).then(() => undefined),
