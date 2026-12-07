@@ -657,8 +657,29 @@ export function mainButtonLabel(face: { closesGoal?: boolean; next?: CardFace["n
 /** step titles in one sentence: each without its own closing full stop, so "…for the app., Three…" never shows (vn_e751eeeb). */
 export const joinSteps = (titles: string[]) => titles.map((t) => t.trim().replace(/[.。]+$/, "")).join(", ");
 export { DECIDE_QUESTION } from "@/lib/cardKind";
-export type DecisionChoice = { label: string; sub: string; start: boolean; recommended: boolean };
-export function decisionChoices(face: Pick<CardFace, "decision" | "options" | "next">): DecisionChoice[] | undefined {
+/**
+ * E948-S282 (the owner 7 Dec on a house card: "If I answer yes to this card what's gonna happen? Is it gonna come back to
+ * me ... distinguish between the things where we're answering questions but the thing will keep coming versus it's now
+ * done"): every answer button says on its face whether the work keeps going, so a next round comes back to him as a new
+ * card, or ends here and the card leaves his inbox for good. The same reading the server's press makes (review.ts
+ * completeRow): a start-like press keeps going when it starts a step, or, with no next step, starts its own row (not a
+ * `keep` or `close` pick, not a Yes that only confirms a check); work already started from this card keeps going on any
+ * press.
+ */
+export const KEEPS_GOING = "Keeps going: the next round comes back to you";
+export const ENDS_HERE = "Ends here: it leaves your inbox";
+/** a Yes to a check question ("Does every card open a page?") that names no new work (server review.ts confirmsCheck). */
+function confirmsOnly(decision: string, label: string): boolean {
+  if (!/^(does|do (?:you|the|all|every)|is|are|did|has|have|was|were|can you see|can you open)\b/i.test(decision.trim())) return false;
+  const i = label.indexOf(":");
+  const answer = (i < 0 ? label : label.slice(0, i)).trim().replace(/^["'“]+/, "");
+  if (!/^(yes|yep|right|correct|it does|they do|looks good|i see it)\b/i.test(answer)) return false;
+  const step = i < 0 ? "" : label.slice(i + 1).trim();
+  return !/^(plan|build|start|make|add|ship|fix|try|test|run|write|do|launch|send|go|change|move|redo|rework|book|buy|set up)\b/i.test(step);
+}
+export type DecisionChoice = { label: string; sub: string; start: boolean; recommended: boolean; goesOn: boolean; fate: string };
+/** `running`: follow-ups already started from this card that are still open (the item's `started`, live or running). */
+export function decisionChoices(face: Pick<CardFace, "decision" | "options" | "next">, running: { title: string; covers?: string }[] = []): DecisionChoice[] | undefined {
   const next = face.next ?? [];
   const titles = joinSteps(next.map((s) => s.title));
   const decision = face.decision ?? "";
@@ -694,7 +715,19 @@ export function decisionChoices(face: Pick<CardFace, "decision" | "options" | "n
       ? own.slice(0, 4)
       : choiceDefaults(decision);
   if (!list) return undefined;
-  const out = list.map((label) => ({ label, start: !parks(label), sub: subOf(label, !parks(label)), recommended: rec(label) }));
+  const goesOn = (label: string) => {
+    if (running.length) return true;
+    if (parks(label)) return false;
+    if (next.length) return !!startTitles;
+    return !/:\s*(keep|close)\b/i.test(label) && !confirmsOnly(decision, label);
+  };
+  const already = running.length ? ` Already under way: ${joinSteps(running.map((r) => r.covers || r.title))}.` : "";
+  const out = list.map((label) => {
+    const on = goesOn(label);
+    const fate = FEEDBACK_OPTION.test(label.trim()) ? "" : on ? KEEPS_GOING : ENDS_HERE;
+    const tail = !fate ? "" : on ? `${already} Its next round comes back to you as a new card.` : " This card leaves your inbox and does not come back.";
+    return { label, start: !parks(label), sub: `${subOf(label, !parks(label))}${tail}`, recommended: rec(label), goesOn: on, fate };
+  });
   // the team's recommendation leads (filled); with none named, the first option does
   if (!out.some((c) => c.recommended)) out[0].recommended = true;
   return [...out.filter((c) => c.recommended), ...out.filter((c) => !c.recommended)];
@@ -1093,7 +1126,7 @@ function ReviewCardBody({ closedRefs, band, ...card }: CardProps & { closedRefs?
   const goal = goalHref ? <A href={goalHref}>{face.goal.text}</A> : <span>{face.goal.text}</span>;
   const tasks = `${face.tasks.done} of ${face.tasks.total} tasks done`;
   const buttons = cardButtons(face, start);
-  const choices = decisionChoices(face);
+  const choices = decisionChoices(face, (item.started ?? []).filter((x) => x.state === "live" || x.state === "running"));
   // E948-S69: a decision button answers the decision: Yes-like starts every next step (planned first), No-like parks them
   const choose = (c: DecisionChoice) => {
     if (FEEDBACK_OPTION.test(c.label.trim())) {
@@ -1408,8 +1441,15 @@ function ReviewCardBody({ closedRefs, band, ...card }: CardProps & { closedRefs?
             <div className="contents" data-testid="review-buttons" data-card-buttons={choices ? "decision" : "review"}>
         {choices ? (
           choices.map((c) => (
-            <CardButton key={c.label} variant={c.recommended ? "default" : "outline"} className="h-auto min-h-8 shrink whitespace-normal py-1.5 text-left [overflow-wrap:anywhere]" {...props(`choice:${c.label}`)} onClick={() => choose(c)} title={FEEDBACK_OPTION.test(c.label.trim()) ? "Opens the box for your words. Nothing is sent until you press Send." : c.sub} data-testid="review-choice" data-start={c.start ? "yes" : "no"} data-words={FEEDBACK_OPTION.test(c.label.trim()) ? "yes" : undefined} aria-pressed={wordsFor === c.label ? true : undefined}>
-              {c.label}
+            <CardButton key={c.label} variant={c.recommended ? "default" : "outline"} className="h-auto min-h-8 shrink whitespace-normal py-1.5 text-left [overflow-wrap:anywhere]" {...props(`choice:${c.label}`)} onClick={() => choose(c)} title={FEEDBACK_OPTION.test(c.label.trim()) ? "Opens the box for your words. Nothing is sent until you press Send." : c.sub} data-testid="review-choice" data-start={c.start ? "yes" : "no"} data-words={FEEDBACK_OPTION.test(c.label.trim()) ? "yes" : undefined} data-goes-on={c.fate ? (c.goesOn ? "yes" : "no") : undefined} aria-pressed={wordsFor === c.label ? true : undefined}>
+              {c.fate ? (
+                <span className="grid gap-0.5 text-left">
+                  <span>{c.label}</span>
+                  <span className="text-[11px] font-normal leading-tight opacity-75" data-testid="review-choice-fate">{c.fate}</span>
+                </span>
+              ) : (
+                c.label
+              )}
             </CardButton>
           ))
         ) : (

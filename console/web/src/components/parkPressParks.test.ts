@@ -24,7 +24,7 @@ describe("E948-S243 Park buttons park", () => {
     expect(pressed(opts, "Park: keep the year as a plan", next).start).toBe(false);
     const yes = pressed(opts, "Yes: we find winter lets in the coast", next);
     expect(yes.start).toBe(true);
-    expect(yes.sub).toBe("The team starts: list furnished the coast winter lets from 13 Dec.");
+    expect(yes.sub).toBe("The team starts: list furnished the coast winter lets from 13 Dec. Its next round comes back to you as a new card.");
   });
   it("Try it starts and Park it parks", () => {
     const opts = ["Try it: the partner tests it with 10 builders", "Park it: the page stays, nothing is built"];

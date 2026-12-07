@@ -56,7 +56,7 @@ describe("No: say what to change opens the box", () => {
   it("Yes: keep it still closes the card at once", async () => {
     const complete = vi.spyOn(api, "completeReviewItem").mockResolvedValue({ state: "approved" } as never);
     const { container } = render(<MemoryRouter>{card.render()}</MemoryRouter>);
-    const yes = within(container).getAllByTestId("review-choice").find((b) => b.textContent?.trim() === "Yes: keep it")!;
+    const yes = within(container).getAllByTestId("review-choice").find((b) => b.textContent?.trim().startsWith("Yes: keep it"))!;
     expect(yes.dataset.words).toBeUndefined();
     fireEvent.click(yes);
     await waitFor(() => expect(complete).toHaveBeenCalledTimes(1));

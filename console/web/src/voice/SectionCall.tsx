@@ -51,7 +51,7 @@ const done = (what: string) => `done: ${what}`;
 /** A review card (Decisions, Done, waiting for your review): Mark complete, his decision's own choices, Changes wanted. */
 export function reviewCard(i: ReviewItem & { milestoneTitle?: string }): PressableCard {
   const f = i.face;
-  const choices = f && isDecisionCard(f) ? (decisionChoices(f) ?? []) : [];
+  const choices = f && isDecisionCard(f) ? (decisionChoices(f, (i.started ?? []).filter((x) => x.state === "live" || x.state === "running")) ?? []) : [];
   const next = f?.next ?? [];
   // Mark complete as the card's own button does with his switches untouched: the team's recommendation for each next step.
   const complete = () =>

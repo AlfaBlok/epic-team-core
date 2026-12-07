@@ -81,6 +81,6 @@ describe("a review card reads cleanly top to bottom (vn_e751eeeb)", () => {
   it("a button's sub-line names the steps in one sentence without doubled punctuation", () => {
     expect(joinSteps(["Make the offer standing.", "Three warm invites a day."])).toBe("Make the offer standing, Three warm invites a day");
     const yes = decisionChoices(FACE)!.find((c) => c.start)!;
-    expect(yes.sub).toBe("The team starts: Make the first three posts offer a standing offer for the app, Three warm invites a day for both apps.");
+    expect(yes.sub).toBe("The team starts: Make the first three posts offer a standing offer for the app, Three warm invites a day for both apps. Its next round comes back to you as a new card.");
   });
 });

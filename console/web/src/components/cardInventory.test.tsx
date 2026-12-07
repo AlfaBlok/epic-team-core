@@ -287,7 +287,10 @@ describe("E948-S69 a decision card's buttons are its options, each naming its ne
     const { container } = render(<MemoryRouter>{car.render()}</MemoryRouter>);
     const row = within(container).getByTestId("review-buttons");
     expect(row.getAttribute("data-card-buttons")).toBe("decision");
-    expect(within(row).getAllByRole("button").map((b) => b.textContent?.trim())).toEqual(["Yes: plan it", "No: park it", "Duplicate or already answered", "Bad question", "Park", "Snooze"]); // E948-S139;Bad question
+    // E948-S282: an answer button carries its fate line under the words (keeps going or ends here)
+    const label = (b: HTMLElement) => (b.querySelector("[data-testid=review-choice-fate]") ? b.firstElementChild?.firstElementChild?.textContent : b.textContent)?.trim();
+    expect(within(row).getAllByTestId("review-choice").map((b) => b.querySelector("[data-testid=review-choice-fate]")?.textContent)).toEqual(["Keeps going: the next round comes back to you", "Ends here: it leaves your inbox"]);
+    expect(within(row).getAllByRole("button").map(label)).toEqual(["Yes: plan it", "No: park it", "Duplicate or already answered", "Bad question", "Park", "Snooze"]); // E948-S139;Bad question
     const [yes, no] = within(row).getAllByTestId("review-choice");
     expect(yes.dataset.start).toBe("yes");
     expect(no.dataset.start).toBe("no");
@@ -304,7 +307,7 @@ describe("E948-S69 a decision card's buttons are its options, each naming its ne
   it("a card's own options are its buttons, the recommended one first", () => {
     const own = CARD_TYPES.find((c) => c.id === "review-decision-options")!;
     const { container } = render(<MemoryRouter>{own.render()}</MemoryRouter>);
-    expect(within(container).getAllByTestId("review-choice").map((b) => b.textContent)).toEqual(["Replies: keep answering threads", "Posts: keep the daily post", "Neither: stop and rethink"]);
+    expect(within(container).getAllByTestId("review-choice").map((b) => b.firstElementChild?.firstElementChild?.textContent ?? b.textContent)).toEqual(["Replies: keep answering threads", "Posts: keep the daily post", "Neither: stop and rethink"]);
     expect(within(container).getAllByTestId("review-choice").map((b) => b.dataset.start)).toEqual(["yes", "yes", "no"]);
   });
 

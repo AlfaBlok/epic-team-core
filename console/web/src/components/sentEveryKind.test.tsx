@@ -118,7 +118,8 @@ describe("E948-S130 a Decision's option press collapses like every other press",
         unmount();
         continue;
       }
-      const label = choice.textContent?.trim();
+      // E948-S282: the fate line under the words is not part of what he said
+      const label = choice.textContent?.replace(choice.querySelector("[data-testid=review-choice-fate]")?.textContent ?? "", "").trim();
       fireEvent.click(choice);
       const row = await within(container).findByTestId("sent-row");
       expect(within(row).getByTestId("sent-row-said").textContent).toBe(label);
