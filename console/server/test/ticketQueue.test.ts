@@ -5,7 +5,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import { createApp } from "../src/app.js";
 import { openDb } from "../src/db.js";
 import type { ReadConfig } from "../src/routes/read.js";
-import { createTicketQueue, holdLimitMs, MAX_TRIES, STEP_MIN, TOTAL_MIN, type QueueTicket } from "../src/tickets/ticketQueue.js";
+import { candidates, contentWords, createTicketQueue, holdLimitMs, MAX_TRIES, namedThings, sameTopicOf, STEP_MIN, TOTAL_MIN, type QueueTicket } from "../src/tickets/ticketQueue.js";
+import { ownerName } from "../src/identity.js";
 import { urgentFromQueue } from "../src/review/urgentInWork.js";
 import { HELD_LATE_MS, heldPastLimit, keep, LANDED_NOTE, type KeepItem } from "../src/review/kept.js";
 import { reachedInboxAt } from "../src/review/inboxSince.js";
@@ -286,6 +287,127 @@ describe("the queue routes (E948-S294)", () => {
     expect(one.ticket.comments).toHaveLength(1);
     expect(one.events.length).toBeGreaterThan(0);
     expect((await app.request("/api/tickets/queue/one-offs/NOPE")).status).toBe(404);
+    db.close();
+  });
+});
+
+describe("is this ticket like an open one? a suggester, never a fold (E948-S294, the owner 7 Dec 20:54Z)", () => {
+  const PHONE = [
+    "URGENT: alternatives to the POCO X8 Pro Max and OnePlus 15 he can actually buy today in Milan",
+    "URGENT: more phone options, none offered so far is good enough",
+    "URGENT, today: a phone in his hand today in Milan",
+    "Vivo X300 vs OnePlus 15 vs Oppo Find X9 Pro side by side",
+  ];
+  const tk = (title: string, p: Partial<QueueTicket> = {}) => ({ code: "E907-S20", title, hisWords: "", also: [] as string[], ...p });
+  it("follow-up of the ticket's row or a folded row: 0.95", () => {
+    expect(sameTopicOf({ title: `${PHONE[1]} (follow-up of E907-S20)` }, tk(PHONE[0]))).toEqual({ score: 0.95, why: "follow-up of E907-S20" });
+    expect(sameTopicOf({ title: `${PHONE[2]}, follow-up of E907-S21` }, tk(PHONE[0], { also: ["one-offs/E907-S21"] }))?.why).toBe("follow-up of E907-S21");
+  });
+  it("same page only for a page of its own (host:port, docs/pages, port): never the console's screens or /sets/, /inbox, /deck", () => {
+    expect(sameTopicOf({ title: "phones, see http://10.0.0.5:8411/compare?x=1" }, tk("shortlist http://10.0.0.5:8411/compare/"))).toEqual({ score: 0.9, why: "same page 10.0.0.5:8411/compare" });
+    expect(sameTopicOf({ title: "update docs/pages/milan-phones" }, tk("a", { hisWords: "on docs/pages/milan-phones please" }))?.score).toBe(0.9);
+    expect(sameTopicOf({ title: "the page on port 8411 is stale" }, tk("phones, port 8411"))?.why).toBe("same page port 8411");
+    // the live wrong pair: two asks linking one shared console page
+    expect(sameTopicOf({ title: "URGENT: three simple blueprints", link: "https://console.example/sets/one-engine" }, tk("A returning caller is known by name", { cardLink: "https://console.example/sets/one-engine?x=1" }))).toBeUndefined();
+    expect(sameTopicOf({ title: "x http://127.0.0.1:18750/inbox" }, tk("y http://127.0.0.1:18750/inbox"))).toBeUndefined();
+    expect(sameTopicOf({ title: "x http://10.0.0.5:8411/deck/1" }, tk("y http://10.0.0.5:8411/deck/1"))).toBeUndefined();
+  });
+  it("named things (≥ 2) or ≥ 3 shared words with Jaccard ≥ 0.3: suggested, scored under 0.9", () => {
+    expect(sameTopicOf({ title: "URGENT: light laptops with a long battery he can buy (request vn_abc12345)" }, tk("Light laptops, long battery, under budget Core: reuses one-offs"))).toEqual({ score: 0.63, why: "same words: light laptop long battery" });
+    expect(sameTopicOf({ title: PHONE[3] }, tk(PHONE[0]))?.why).toBe("same named things: oneplus 15, pro");
+    expect([...contentWords(PHONE[0])]).toEqual(["alternative", "poco", "pro", "max", "oneplu", "buy", "milan"]);
+    expect([...namedThings(PHONE[3])]).toEqual(["vivo", "x300", "oneplus 15", "oppo", "find", "x9", "pro"]);
+  });
+  it("not suggested: unrelated tickets, two different inbox bugs, the phone series without a shared name or link", () => {
+    const no: [string, string][] = [
+      ["URGENT: the desk chat history jumps from 27 min ago to a week ago", PHONE[0]],
+      ["URGENT: his own camper van decision", PHONE[2]],
+      ["Which camper van to buy, where and why", PHONE[0]],
+      ["Which camper van to buy, where and why", "URGENT: his own camper van decision"],
+      ["URGENT: the inbox shows the same card twice after Approve", "URGENT: inbox Approve button does nothing on his phone"],
+      [PHONE[1], PHONE[0]],
+      [PHONE[2], PHONE[1]],
+    ];
+    for (const [a, b] of no) expect(sameTopicOf({ title: a }, tk(b)), `${a} | ${b}`).toBeUndefined();
+  });
+  it("candidates: open, non-TEST only, best first then oldest, at most max, with the ticket's face", () => {
+    const base = { repo: "one-offs", hisWords: "", urgency: "urgent", state: "working", stateSince: "", owner: "run_1", updatedAt: "u", dueAt: "", attempts: 0, topic: "", rounds: 0 } as const;
+    const t = (code: string, title: string, p: Partial<QueueTicket> = {}): QueueTicket => ({ ...base, id: `one-offs/${code}`, code, title, filedAt: "2026-12-07T20:00:00Z", test: false, comments: [], requestIds: [], also: [], ...p });
+    const open = [t("E907-S22", "Light laptops long battery", { filedAt: "2026-12-07T21:00:00Z" }), t("E907-S21", "Light laptops long battery"), t("E907-S23", "light laptops long battery", { test: true }), t("E907-S24", "light laptops long battery", { state: "closed" })];
+    const c = candidates({ title: "light laptops, long battery (follow-up of E907-S22)" }, open);
+    expect(c.map((x) => [x.ticket.id, x.score])).toEqual([["one-offs/E907-S22", 0.95], ["one-offs/E907-S21", 0.8]]);
+    expect(c[0].ticket).toEqual({ id: "one-offs/E907-S22", repo: "one-offs", code: "E907-S22", title: "Light laptops long battery", state: "working", owner: "run_1", urgency: "urgent", updatedAt: "u" });
+    expect(candidates({ title: "light laptops long battery" }, open, 1)).toHaveLength(1);
+    expect(candidates({ title: "a camper van" }, open)).toEqual([]);
+  });
+});
+
+describe("file() never folds by itself; fold() is a judge's (E948-S294)", () => {
+  it("without a topic, a follow-up or the very same words still get their own ticket; the live wrong pairs are suggested at most", () => {
+    const { q } = q0();
+    q.file({ repo: "one-offs", code: "E907-S20", title: "Alternatives to the POCO X8 Pro Max he can buy in Milan", urgent: false });
+    expect(q.file({ repo: "one-offs", code: "E907-S21", title: "URGENT: more phone options (follow-up of E907-S20)", urgent: true }).id).toBe("one-offs/E907-S21");
+    const ms = q.file({ repo: "one-offs", code: "E907-S30", title: "Fill the Microsoft for Startups form as the company on his laptop", urgent: true });
+    expect(q.file({ repo: "one-offs", code: "E907-S31", title: "Fill the Acme Accelerator late application form as the company on his laptop", urgent: true }).id).toBe("one-offs/E907-S31");
+    expect(q.list()).toHaveLength(4);
+    expect(q.get(ms.id)!.rounds).toBe(0);
+    // suggested (the judge reads it), never folded; and not among the sure pairs
+    expect(q.match({ title: "Fill the Acme Accelerator late application form as the company on his laptop" }).map((c) => c.ticket.id)).toContain(ms.id);
+    expect(q.summary().possibleSameTopic).toEqual([["one-offs/E907-S20", "one-offs/E907-S21"]]);
+  });
+  it("fold(): alias, a new round, urgency up, its row kept closed and read as the other; 404 unknown, 400 same or TEST", () => {
+    const { q, at } = q0();
+    const a = q.file({ repo: "one-offs", code: "E907-S20", title: "Phones in Milan", urgent: false });
+    q.file({ repo: "house_decision", code: "E907-S21", title: "URGENT: more phone options", urgent: true, words: "none is good enough" });
+    q.file({ repo: "one-offs", code: "T990-C1", title: "TEST", urgent: true, test: true });
+    at(1);
+    const r = q.fold("house_decision/E907-S21", a.id, "desk");
+    expect(r.ok && r.ticket).toMatchObject({ id: a.id, rounds: 1, urgency: "urgent", also: ["house_decision/E907-S21"] });
+    expect(r.ok && r.ticket.comments.at(-1)?.text).toMatch(/^New ask on this topic: E907-S21 URGENT: more phone options His words: "none is good enough" \(folded by desk\)$/);
+    expect(q.resolve("house_decision/E907-S21")).toBe(a.id);
+    expect(q.get("house_decision/E907-S21")!.id).toBe(a.id);
+    expect(q.events("house_decision/E907-S21").at(-1)).toMatchObject({ to: "closed", why: `folded into ${a.id} by desk` });
+    expect(q.list({ open: true }).map((t) => t.id)).toEqual([a.id]);
+    // filing the folded row again changes nothing; observing it moves the ticket it went into
+    expect(q.file({ repo: "house_decision", code: "E907-S21", title: "x", urgent: true }).id).toBe(a.id);
+    expect(q.fold("one-offs/NOPE", a.id, "x")).toMatchObject({ ok: false, status: 404 });
+    expect(q.fold("house_decision/E907-S21", a.id, "x")).toMatchObject({ ok: false, status: 400 });
+    expect(q.fold("one-offs/T990-C1", a.id, "x")).toMatchObject({ ok: false, status: 400 });
+  });
+});
+
+describe("the match and fold routes, and his words on a ticket (E948-S294)", () => {
+  const roots: string[] = [];
+  afterEach(() => {
+    for (const r of roots.splice(0)) fs.rmSync(r, { recursive: true, force: true });
+  });
+  it("GET match lists candidates; POST fold merges on a judge's word; POST comments takes his: true from a run only", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "console-ticket-match-"));
+    roots.push(root);
+    const db = openDb(path.join(root, "c.db"));
+    const read: ReadConfig = { reposRoot: root, seatsFile: path.join(root, "seats.json"), listThreads: async () => [], spines: async () => { throw new Error("none"); } };
+    const app = createApp(db, { read, browser: { browserUrl: "http://127.0.0.1:9" }, readModel: { mode: "in-process", tickMs: 0, drift: { everyMs: 3600_000, firstAfterMs: 3600_000, confirmAfterMs: 0, alert: true } } });
+    const q = createTicketQueue(db);
+    q.file({ repo: "one-offs", code: "E907-S20", title: "URGENT: light laptops with a long battery", urgent: true });
+    q.file({ repo: "one-offs", code: "E907-S21", title: "three light laptops, long battery, today", urgent: false });
+    const m = (await (await app.request(`/api/tickets/queue/match?title=${encodeURIComponent("light laptops long battery")}`)).json()) as { candidates: { ticket: { id: string }; score: number; why: string }[] };
+    expect(m.candidates.map((c) => c.ticket.id)).toEqual(["one-offs/E907-S20", "one-offs/E907-S21"]);
+    expect(((await (await app.request("/api/tickets/queue/match?title=a+camper+van")).json()) as { candidates: unknown[] }).candidates).toEqual([]);
+    expect((await app.request("/api/tickets/queue/match")).status).toBe(400);
+    const json = (p: string, b: unknown, run?: string) => app.request(p, { method: "POST", headers: { "content-type": "application/json", ...(run ? { "x-console-run": run } : {}) }, body: JSON.stringify(b) });
+    expect((await json("/api/tickets/queue/one-offs/E907-S21/fold", { by: "desk" })).status).toBe(400);
+    expect((await json("/api/tickets/queue/one-offs/NOPE/fold", { into: "one-offs/E907-S20" })).status).toBe(404);
+    expect((await json("/api/tickets/queue/one-offs/E907-S21/fold", { into: "one-offs/E907-S21" })).status).toBe(400);
+    const f = await json("/api/tickets/queue/one-offs/E907-S21/fold", { into: "one-offs/E907-S20", by: "desk" });
+    expect(f.status).toBe(200);
+    expect(((await f.json()) as { ticket: QueueTicket }).ticket).toMatchObject({ id: "one-offs/E907-S20", rounds: 1, also: ["one-offs/E907-S21"] });
+    const post = (b: unknown, run?: string) => json("/api/tickets/queue/one-offs/E907-S20/comments", b, run);
+    expect((await post({ his: true, text: "the battery matters most" })).status).toBe(403);
+    const ok = await post({ his: true, by: "desk", text: "the battery matters most" }, "run_desk1");
+    expect(ok.status).toBe(201);
+    expect(((await ok.json()) as { ticket: QueueTicket }).ticket.comments.at(-1)).toMatchObject({ by: ownerName(), text: "the battery matters most" });
+    const plain = await post({ by: "desk", text: "a note" }, "run_desk1");
+    expect(((await plain.json()) as { ticket: QueueTicket }).ticket.comments.at(-1)).toMatchObject({ by: "desk" });
     db.close();
   });
 });

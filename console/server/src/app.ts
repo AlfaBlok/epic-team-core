@@ -226,6 +226,7 @@ import { mountMorningRead } from "./desk/morning.js";
 import { asksForSettle, deskOnly, mountMark, notJordi, SETTLE_OK, SETTLE_REFUSED } from "./status/mark.js";
 import { mountStamp } from "./status/stamp.js";
 import { mountTreeAdd, treeAddsBusy } from "./status/add.js";
+import { ticketsInMotion } from "./desk/ticketsInMotion.js";
 import { createTicketSessions, migrateTicketSessions, mountTicketSessions } from "./tickets/sessions.js";
 import { selfReadied } from "./cycle/selfReady.js";
 import { readyToMarkOf } from "./status/autoSettle.js";
@@ -1627,6 +1628,7 @@ export function createApp(
     milestoneFor: spineMilestone,
     objectives: async () => ownerObjectivesInput?.(),
     dayGoal: () => dayGoal.block(), // he sets it by telling the desk
+    tickets: () => ticketsInMotion(ticketIndex().tickets()), // the desk sees every ticket in motion before it files
   });
   // one repo-desk thread per milestone (same engine, key milestone:<id>), in the milestone repo's T3 project.
   const milestoneChats = createMilestoneChats({
@@ -2217,6 +2219,26 @@ export function createApp(
       limits: { stepMin: STEP_MIN, totalMin: TOTAL_MIN, maxTries: MAX_TRIES },
     });
   });
+  // E948-S294 one topic, one open ticket: the open tickets that may hold this question (a judge decides; never a fold).
+  // Before the :repo/:code route: "match" is no repo.
+  api.get("/tickets/queue/match", (c) => {
+    const title = (c.req.query("title") ?? "").trim();
+    const words = (c.req.query("words") ?? "").trim();
+    if (!title && !words) return c.json({ error: { code: "validation_error", message: "title=<the new ask's title or his words> is required; words, repo and link are optional" } }, 400);
+    const repo = c.req.query("repo");
+    const link = c.req.query("link");
+    return c.json({ candidates: ticketQueue.match({ title: title || words, ...(title && words ? { words } : {}), ...(repo ? { repo } : {}), ...(link ? { link } : {}) }) });
+  });
+  // a judge's explicit merge (the desk, a Delivery Manager): this ticket folds into the other one
+  api.post("/tickets/queue/:repo/:code/fold", async (c) => {
+    const key = ticketKey(c.req.param("repo"), c.req.param("code"));
+    const b = (await c.req.json().catch(() => undefined)) as { into?: unknown; by?: unknown } | undefined;
+    const into = typeof b?.into === "string" ? b.into.trim() : "";
+    const m = /^(.+)\/([^/]+)$/.exec(into);
+    if (!m) return c.json({ error: { code: "validation_error", message: 'body is {"into": "<repo>/<code>", "by": "<who>"}' } }, 400);
+    const r = ticketQueue.fold(key, ticketKey(m[1], m[2]), typeof b?.by === "string" ? b.by.trim().slice(0, 80) : "");
+    return r.ok ? c.json({ ticket: r.ticket }, 200) : c.json({ error: { code: r.status === 404 ? "not_found" : "validation_error", message: r.message } }, r.status);
+  });
   api.get("/tickets/queue/:repo/:code", (c) => {
     const key = ticketKey(c.req.param("repo"), c.req.param("code"));
     const t = ticketQueue.get(key);
@@ -2226,11 +2248,16 @@ export function createApp(
   // spine and wakes its owner, through the same path as his reply on a late card (closed-cards/comment, in_work)
   api.post("/tickets/queue/:repo/:code/comments", async (c) => {
     const key = ticketKey(c.req.param("repo"), c.req.param("code"));
-    const b = (await c.req.json().catch(() => undefined)) as { by?: unknown; text?: unknown } | undefined;
+    const b = (await c.req.json().catch(() => undefined)) as { by?: unknown; text?: unknown; his?: unknown } | undefined;
     const text = typeof b?.text === "string" ? b.text.trim() : "";
     if (!ticketQueue.get(key)) return c.json({ error: { code: "not_found", message: `no ticket ${key}` } }, 404);
     if (!text) return c.json({ error: { code: "validation_error", message: 'body is {"by": "<who>", "text": "<what>"}' } }, 400);
-    const his = ownerSight(c.req.header("x-console-run") || c.req.header("x-run-id"), c.req.header("user-agent"));
+    const run = c.req.header("x-console-run") || c.req.header("x-run-id");
+    // the desk speaking for him (`"his": true`, his words quoted): only from a run or a host or agent token
+    const id = currentAuth()?.identity;
+    const speaksForHim = b?.his === true && (!!run || id?.kind === "token" || (id?.kind === "legacy" && !!id.host));
+    if (b?.his === true && !speaksForHim) return c.json({ error: { code: "forbidden", message: '"his": true is taken only from a console run (x-console-run) or a host or agent token' } }, 403);
+    const his = speaksForHim || ownerSight(run, c.req.header("user-agent"));
     const by = his ? ownerName() : typeof b?.by === "string" && b.by.trim() ? b.by.trim() : "someone";
     const before = ticketQueue.get(key)!;
     const viaSpine = his && !!before.spine && !before.test;
@@ -5050,6 +5077,22 @@ export function createApp(
       return saidRequest(await milestoneChats.chatFor(callerId).jordiMessages(), chat);
     },
     wake: (m, instructions) => wakeDeliveryManager({ store, cycle, homeThread: (id) => cycle.getLink(id)?.threadId }, m, instructions),
+    // the same ask on a ticket in work goes to its running worker and onto the ticket's comments
+    ...(cycle.enabled
+      ? {
+          steer: async (repo: string, code: string, text: string) => {
+            try {
+              ticketQueue.comment(ticketKey(repo, code), { by: ownerName(), text });
+            } catch {
+              /* a ticket not in the table yet: the steer still goes */
+            }
+            const run = workerOfTicket(ticketIndex().tickets({ open: true }), repo, code);
+            if (!run || store.getRun(run)?.outcome !== "running") return undefined;
+            await cycle.steerRun(run, text);
+            return run;
+          },
+        }
+      : {}),
     ...(queueHis ? { queue: queueHis } : {}),
     // An Add the desk makes is its placement (the delivered note follows it); the owner's own Add on the page is not.
     onAdded: (a, header) => {

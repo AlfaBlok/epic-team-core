@@ -173,7 +173,7 @@ export function urgentFromQueue(
     if (q.urgency !== "urgent" || (q.test && !o.test)) continue;
     if (q.state !== "received" && q.state !== "working" && q.state !== "answer_ready") continue;
     const t = o.tickets?.get(q.id) ?? o.tickets?.get(ticketKey(q.repo, q.code));
-    if (o.world && t?.world && t.world !== o.world) continue;
+    if (o.world && !q.test && t?.world && t.world !== o.world) continue;
     const snooze = /snoozed until:?\s*(\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}Z?)?)/i.exec(t?.status ?? "")?.[1];
     if (snooze && Date.parse(/T/.test(snooze) ? snooze.replace(/Z?$/, "Z") : `${snooze}T00:00Z`) > now) continue;
     const stage: UrgentStage = q.state === "received" ? "filed" : q.state === "answer_ready" ? "checking" : t && stageOfTicket(t) === "stuck" ? "stuck" : "in work";

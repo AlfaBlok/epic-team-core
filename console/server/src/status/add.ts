@@ -11,7 +11,7 @@ import { proseLines } from "../adapters/markdown.js";
 import { oneLine, type SpineWriter } from "../inbox/spineWrite.js";
 import type { Delivery } from "../desk/delivery.js";
 import { deskOnly, deskQuote, notJordi, setStatus } from "./mark.js";
-import { ownerName } from "../identity.js";
+import { homeRepo, ownerName } from "../identity.js";
 import { highestRowNumber, repoRowIds } from "./rowIds.js";
 import { editRowStatus } from "../review/rows.js";
 import type { QueueRow, Queued } from "../review/queueNow.js";
@@ -221,6 +221,9 @@ export interface AddOptions {
   /** queue one worker for a ready row of his the moment it is written (review/queueNow.ts queueNow). When it
    *  queues, the Delivery manager is not woken for that row; when it fails, the wake above is the fallback. */
   queue?: (m: Milestone, r: QueueRow) => Promise<Queued | undefined>;
+  /** his words into the running worker of an open ticket that already holds them (the run id, or undefined
+   *  when no worker runs on it): the same ask extends the ticket in progress, never a new one. */
+  steer?: (repo: string, code: string, text: string) => Promise<string | undefined>;
   /** EpicSpine skill dir (scripts/spine_new.py, validate_spine.py); without it a child epic cannot be added. */
   skillDir?: string;
   python?: string;
@@ -238,6 +241,8 @@ export interface AddOptions {
  */
 export interface Held {
   held?: string | null;
+  /** the ticket that holds his words is in his review: the same ask reopens it as its next round, never a follow-up row */
+  reopen?: boolean;
   after?: string | null;
   judged?: string;
   why?: string;
@@ -247,9 +252,20 @@ export interface Held {
   top?: string[];
 }
 
+/** the filing match script: the milestone's own repo's, else the home repo's beside it, which reads any repo (`--repo`).
+ *  Before, a project without its own copy (one-offs, the house decision, the car product) never ran the match, so only
+ *  the desk's word decided and the same ask was filed again and again. */
+export function heldScript(repoDir: string): string | undefined {
+  const own = path.join(repoDir, "scripts", "voice_passes.py");
+  const home = path.join(path.dirname(repoDir), homeRepo(), "scripts", "voice_passes.py");
+  // a write clone (CONSOLE_WRITE_CLONES_DIR) has no home repo beside it: the checkouts root has
+  const root = (process.env.REPOS_ROOT || path.join(os.homedir(), "github")).replace(/^~(?=\/|$)/, os.homedir());
+  return [own, home, path.join(root, homeRepo(), "scripts", "voice_passes.py")].find((f) => fs.existsSync(f));
+}
+
 export async function heldBy(repoDir: string, words: string, python = "python3"): Promise<Held | undefined> {
-  const script = path.join(repoDir, "scripts", "voice_passes.py");
-  if (!fs.existsSync(script)) return undefined;
+  const script = heldScript(repoDir);
+  if (!script) return undefined;
   try {
     const { stdout } = await exec(python, [script, "held", "--repo", repoDir, "--", oneLine(words).slice(0, 3000)], {
       timeout: 90_000,
@@ -265,9 +281,17 @@ export async function heldBy(repoDir: string, words: string, python = "python3")
   }
 }
 
+/** the status a ticket in his review takes when the same ask comes again: its next round, his words the reason. */
+export function reopenedStatus(status: string, date: string): string | { skip: string } {
+  if (!/^(in[ _-]?)?review\b/i.test(status.trim())) return { skip: "not in his review" };
+  const n = Number(/\biteration (\d+)/i.exec(status)?.[1] ?? 1) + 1;
+  return `ready (iteration ${n}, reopened ${date} at filing: the same ask came again, his words on this ticket, no follow-up row)`;
+}
+
 /** His words placed on the ticket that already holds them: a Decisions line quoting him; a draft or parked ticket is
- *  ready again when it is his ask (his ask is his ready stamp, L-37). */
-export function placeWords(text: string, ref: string, d: { quote: string; why: string; agree?: string; date: string; ready: boolean; via: string; request?: string }): { text: string; readied: boolean } {
+ *  ready again when it is his ask (his ask is his ready stamp, L-37). A ticket in his review is reopened as its next
+ *  round (`reopen`, a follow-up row per new question was what piled his phone and camper cards up). */
+export function placeWords(text: string, ref: string, d: { quote: string; why: string; agree?: string; date: string; ready: boolean; via: string; request?: string; reopen?: boolean }): { text: string; readied: boolean } {
   let next = appendDecision(text, {
     date: d.date,
     decision: `${ref}: ${ownerName()}'s words placed here at filing, no new row (the same outcome, judges ${d.agree ?? "?"}, ${d.via}): "${d.quote}"${d.request ? `; request ${d.request}` : ""}`,
@@ -276,7 +300,7 @@ export function placeWords(text: string, ref: string, d: { quote: string; why: s
   });
   let readied = false;
   if (d.ready) {
-    const e = editRowStatus(next, ref, (s) => (/^(draft|deferred|parked)\b/i.test(s.trim()) ? "ready" : { skip: "already open" }));
+    const e = editRowStatus(next, ref, (s) => (d.reopen ? reopenedStatus(s, d.date) : /^(draft|deferred|parked)\b/i.test(s.trim()) ? "ready" : { skip: "already open" }));
     if ("text" in e) {
       next = e.text;
       readied = true;
@@ -413,12 +437,12 @@ export function mountTreeAdd(api: Hono, o: AddOptions) {
         path: heldRel,
         label: "add-placed",
         edit: (text, d) => {
-          const p = placeWords(text, ref, { quote: deskQuote(input.chat!), why: judged!.why ?? "", agree: judged!.agree, date: d || date, ready, via: asker.owner ? (asker as { via: string }).via : "the Team desk", ...(asker.owner && (asker as { request?: string }).request ? { request: (asker as { request?: string }).request } : {}) });
+          const p = placeWords(text, ref, { quote: deskQuote(input.chat!), why: judged!.why ?? "", agree: judged!.agree, date: d || date, ready, via: asker.owner ? (asker as { via: string }).via : "the Team desk", ...(asker.owner && (asker as { request?: string }).request ? { request: (asker as { request?: string }).request } : {}), ...(judged!.reopen ? { reopen: true } : {}) });
           readied = p.readied;
           return {
             text: p.text,
             msg: `Place ${ownerName()}'s words on ${ref}: it already holds them, no new row (via console)`,
-            body: `${ref} already wants the same outcome (judges ${judged!.agree ?? "?"}): ${judged!.why ?? ""}\n\nRead at filing: ${(judged!.top ?? []).join(", ")}. ${readied ? `${ref} is ready again on his ask (L-37).` : ""}`,
+            body: `${ref} already wants the same outcome (judges ${judged!.agree ?? "?"}): ${judged!.why ?? ""}\n\nRead at filing: ${(judged!.top ?? []).join(", ")}. ${readied ? (judged!.reopen ? `${ref} was in his review: reopened as its next round on his words, no follow-up row.` : `${ref} is ready again on his ask (L-37).`) : ""}`,
           };
         },
       });
@@ -426,9 +450,11 @@ export function mountTreeAdd(api: Hono, o: AddOptions) {
       o.invalidate(repoDir);
       o.onAdded?.({ repoDir, path: heldRel, kind: "row", id: ref, title: input.title }, (n) => c.req.header(n));
       const done = readied ? await after(ref, heldRel, { ref, why: "placed", ...(w.sha ? { sha: w.sha } : {}) }) : {};
-      return c.json({ kind: input.kind, placed: ref, path: heldRel, why: judged.why, ready: readied, ...(w.sha ? { sha: w.sha } : {}), ...done, ...delivery(m.id, (done as { queued?: unknown }).queued) }, 200);
+      // a worker already on it gets his words now: the same ask extends the ticket in progress
+      const steered = !readied ? await o.steer?.(repoName, ref, `${ownerName()}'s new words on this same ask (placed on ${ref} at filing, no new ticket): "${deskQuote(input.chat!)}". Fold them into this round.`).catch(() => undefined) : undefined;
+      return c.json({ kind: input.kind, placed: ref, path: heldRel, why: judged.why, ready: readied, ...(judged.reopen && readied ? { reopened: true } : {}), ...(steered ? { steered } : {}), ...(w.sha ? { sha: w.sha } : {}), ...done, ...delivery(m.id, (done as { queued?: unknown }).queued) }, 200);
     }
-    // a ticket in his review is no home for new words either: no worker picks it up, so they get a ready follow-up
+    // a closed ticket is no home for new words: they get a ready follow-up naming it (a ticket in his review is reopened above)
     const afterState = judged?.after && /^(in[ _-]?)?review\b/i.test(judged.status ?? "") ? "in his review" : "closed";
     if (judged?.after) input.line = `${input.line ? `${input.line} ` : ""}(follow-up of ${judged.after}, ${afterState})`.slice(0, LINE_MAX);
 

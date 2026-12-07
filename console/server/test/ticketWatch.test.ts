@@ -15,7 +15,8 @@ const tk = (p: Partial<Ticket> = {}): Ticket => ({
   world: null,
   epic: null,
   spine: "docs/spines/root.md",
-  title: "URGENT: three light laptops (request vn_28d7b08a)",
+  // another row's default title names its own row only, so the topic matcher (E948-S294) sees two different asks
+  title: p.id && p.id !== "OX-S1" ? `URGENT: job ${p.id.toLowerCase()} (request vn_28d7b08a)` : "URGENT: three light laptops (request vn_28d7b08a)",
   state: "ready",
   status: "ready",
   owner: "Ticket worker",
@@ -206,6 +207,23 @@ describe("the ticket watcher (E948-S294)", () => {
     r.at(5);
     await r.watch.tick();
     expect(r.queue.get(K)!.state).toBe("closed");
+  });
+
+  it("follow-up rows are never folded by the watcher: each keeps its ticket until a judge folds it", async () => {
+    const r = rig();
+    r.s.tickets = [
+      tk({ id: "OX-S21", title: "URGENT: more phone options (follow-up of OX-S20)", made: "2026-12-07T19:50Z" }),
+      tk({ id: "OX-S20", title: "URGENT: alternatives to the POCO X8 Pro Max he can buy in Milan", made: "2026-12-07T19:40Z" }),
+    ];
+    await r.watch.tick();
+    expect(r.queue.list().map((t) => t.id).sort()).toEqual(["one-offs/OX-S20", "one-offs/OX-S21"]);
+    expect(r.queue.summary().possibleSameTopic).toEqual([["one-offs/OX-S20", "one-offs/OX-S21"]]);
+    // a judge folds; the next ticks read the folded row on the ticket it went into, never reopen its own
+    r.queue.fold("one-offs/OX-S21", "one-offs/OX-S20", "desk");
+    r.at(1);
+    await r.watch.tick();
+    expect(r.queue.list({ open: true }).map((t) => t.id)).toEqual(["one-offs/OX-S20"]);
+    expect(r.queue.get("one-offs/OX-S20")).toMatchObject({ rounds: 1, also: ["one-offs/OX-S21"] });
   });
 
   it("import clock: a back-filled row filed hours ago starts a fresh clock for its step; its due time stays honest", async () => {

@@ -781,9 +781,13 @@ export function computeReviewRows(store: Pick<Store, "listMilestones">, reposRoo
             // closed this way 4 minutes after it reached review, and again at 00:03Z after he asked for it back.)
             if (!confirm) return { kind: "needs-rewriting", reason: "card needs rewriting", problems: [`the row says neither \`confirm: yes\` nor \`confirm: no\`: write its card with \`confirm: yes\` so it reaches ${ownerName()}, or \`confirm: no — <why he has nothing to judge>\`; the console no longer closes a ticket by default`] };
             if (!confirm.yes && !confirm.auto) return selfClose(confirm.why ?? `nothing for ${ownerName()} to open and judge`);
+            // a fed ask he answered, or an example whose feature card he sees, still reaches him by that answer or card.
             if (card?.fed && doc.askOpen.get(card.fed) === false) return selfClose(`the ask it fed, ${card.fed}, is answered`);
             if (card?.exampleOf) return selfClose(`an example made for ${card.exampleOf}: that feature's card is the one card`);
-            if (startedOwn.length && startedOwn.every((x) => x === "running" || x === "live") && !next.length) return selfClose("its next steps already run");
+            // "its next steps already run" never closes a `confirm: yes` card (the owner, 7 Dec: "closed without my review?"):
+            // a card he asked for closed itself this way because its one follow-up had started, and he never saw it. Only
+            // his press closes a card that asks for his confirm.
+            if (!confirm.yes && startedOwn.length && startedOwn.every((x) => x === "running" || x === "live") && !next.length) return selfClose("its next steps already run");
             // a one-off page with no parent (no entry in the page list) is an island: never his card.
             const ev = card ? (evidenceProblem(card, stripInline(status)) ?? pageParentProblem(card.evidenceUrl, pageList)) : undefined;
             if (ev) return { kind: "needs-evidence", reason: ev };

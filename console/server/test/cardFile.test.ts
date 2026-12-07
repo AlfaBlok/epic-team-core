@@ -142,6 +142,17 @@ describe("E948-S26 the gate (plain words, L-48)", () => {
 });
 
 describe("E948-S26 what becomes a card (decided from the spine)", () => {
+  it("a confirm: yes card whose started follow-up already runs stays his card, never closes itself", async () => {
+    repoWith(
+      [
+        { id: "E941-S1", title: "his blueprint", status: "review", evidence: LIVE, next: "followups: started E941-S2 (the audit); confirm: yes — only he can say it is the one builds follow" },
+        { id: "E941-S2", title: "the audit", status: "active" },
+      ],
+      { "E941-S1": GOOD("E941-S1") },
+    );
+    const { review } = setup();
+    expect((await listed(review)).map((i) => i.ref)).toEqual(["E941-S1"]);
+  });
   it("cards, closes itself, needs evidence, card needs rewriting: only cards are listed and counted", async () => {
     repoWith(
       [

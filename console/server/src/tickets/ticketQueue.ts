@@ -1,6 +1,7 @@
 import type { DB } from "../db.js";
 import { homeRepo } from "../identity.js";
 import { quotedWords } from "../review/ready.js";
+import { topicPage, topicWords, urlsIn } from "../inbox/sameTopic.js";
 
 /**
  * E948-S294 (the owner, 7 Dec: "a single ticket for a card exists in the database. And then we keep updating the status
@@ -227,6 +228,146 @@ export function toTicket(r: Row): QueueTicket {
   };
 }
 
+/**
+ * E948-S294 one topic, one open ticket (the owner, 7 Dec 20:54Z: "when a new ticket comes, can the worker say, 'Is this
+ * ticket like another one?' ... why not send feedback to the existing worker and maybe extend the ticket that is in
+ * progress?"). A SUGGESTER, never an automatic fold: a dry run over the live open tickets folded two different forms
+ * (same words) and two asks on one shared screen (same page). It lists the open tickets that may hold the same
+ * question; a judge (the desk, reading them) decides, and folds explicitly (fold) or comments there as his words.
+ *
+ *   follow-up:   the title says "follow-up of <CODE>" naming the ticket's code or one of its folded rows → 0.95
+ *   same page:   a page-hub page of its own (host:port/path, never the console's own screens, /sets/, /inbox, /deck,
+ *                /api/) or the same `docs/pages/<dir>` or `port <n>`                                       → 0.9
+ *   named:       ≥ 2 shared named things (capitalised product or place names: "OnePlus 15", "Milan")   → 0.4 + 0.4·Jaccard
+ *   words:       ≥ 3 shared content words with Jaccard ≥ 0.3 (labels, codes, dates, ids, stop words cut) → 0.4 + 0.4·Jaccard
+ */
+export interface MatchInput {
+  repo?: string;
+  title: string;
+  words?: string;
+  link?: string;
+}
+/** what a candidate shows of its ticket. */
+export type CandidateTicket = Pick<QueueTicket, "id" | "repo" | "code" | "title" | "state" | "owner" | "urgency" | "cardLink" | "updatedAt">;
+export interface TopicCandidate {
+  ticket: CandidateTicket;
+  score: number;
+  why: string;
+}
+export const MATCH = { shared: 3, jaccard: 0.3, namedShared: 2, sure: 0.9 } as const;
+
+const ROW_CODE = /\b(?!EPIC-)[A-Z][A-Z0-9]*-[A-Z]{0,2}\d+\b/g;
+const FOLLOW_UP = /\bfollow[- ]?up\s+(?:of|to|on)\s+(?:the\s+)?(?:row\s+)?((?!EPIC-)[A-Z][A-Z0-9]*-[A-Z]{0,2}\d+)\b/gi;
+const LEAD = /^\s*(?:(?:URGENT|TOP PRIORITY|ASAP|One-off|today|now)\b[\s,:;!.-]*)+/i;
+const MONTHS = "jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?";
+const DATES = new RegExp(`\\b\\d{4}-\\d{2}-\\d{2}(?:[T ][\\d:.]+Z?)?\\b|\\b\\d{1,2}:\\d{2}(?::\\d{2})?Z?\\b|\\b\\d{1,2}\\s+(?:${MONTHS})\\b|\\b(?:${MONTHS})\\s+\\d{1,2}\\b`, "gi");
+/** words that say how urgent or how asked, never what about (on top of the inbox's own stop words). */
+const MORE_STOP = new Set(
+  ("urgent today tonight now asap priority top his him her she they them can could would should will need needs want wants actually more less some any none far good enough very just also still again " +
+    "follow followup follow-up part request quote side which who whom own did does not are was were has have had get got out into than then there here best other like same see show shows make made give").split(" "),
+);
+/** a title as a topic: the labels in front, the `Core:` tail, row codes, request ids and dates cut. */
+export function topicTitle(title: string): string {
+  return title
+    .replace(/\bCore:\s.*$/i, " ")
+    .replace(REQUEST_ID, " ")
+    .replace(/\(\s*(?:request|requests)\b[^)]*\)/gi, " ")
+    .replace(FOLLOW_UP, " ")
+    .replace(ROW_CODE, " ")
+    .replace(DATES, " ")
+    .replace(LEAD, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+/** the content words of a title (lower case, no stop words, a plural `s` dropped). */
+export function contentWords(title: string): Set<string> {
+  return new Set([...topicWords(topicTitle(title))].filter((w) => !MORE_STOP.has(w)));
+}
+/** the named things of a title: capitalised product or place names ("OnePlus 15", "Milan", "POCO", "X8"), lower case. */
+export function namedThings(title: string): Set<string> {
+  // a name: capitalised and not a stop word; a sentence's first word is capitalised anyway, so it counts only when it
+  // looks like a name on its own (a digit, all capitals, a capital inside: "X8", "POCO", "OnePlus") or a name follows it
+  const strong = (w: string) => /\d/.test(w) || /^[A-Z]{2,}$/.test(w) || /[a-z][A-Z]/.test(w);
+  const named = (w: string | undefined) => !!w && /^[A-Z][A-Za-z0-9]+$/.test(w) && !MORE_STOP.has(w.toLowerCase()) && (strong(w) || topicWords(w).size > 0);
+  const out = new Set<string>();
+  for (const sentence of topicTitle(title).split(/[.:;!?]\s|[()]/)) {
+    const toks = sentence.split(/[^A-Za-z0-9]+/).filter(Boolean);
+    for (let i = 0; i < toks.length; i++) {
+      const w = toks[i];
+      if (!named(w)) continue;
+      if (i === 0 && !strong(w) && !named(toks[1])) continue;
+      out.add(`${w.toLowerCase()}${toks[i + 1] && /^\d+$/.test(toks[i + 1]) ? ` ${toks[i + 1]}` : ""}`);
+    }
+  }
+  return out;
+}
+/** the console's own screens and shared pages: never a topic (many tickets link them). */
+const SHARED_PATH = /^\/(?:sets|inbox|deck|api|review)(?:\/|$)/i;
+const CONSOLE_HOST = /^(?:127\.0\.0\.1|localhost):18750$/i;
+/** a page-hub page of its own (host:port/path), or undefined. */
+function realPage(url: string | undefined): string | undefined {
+  try {
+    const u = new URL(url ?? "");
+    if (CONSOLE_HOST.test(u.host) || SHARED_PATH.test(u.pathname)) return undefined;
+    return topicPage(url);
+  } catch {
+    return undefined;
+  }
+}
+/** the pages a text points at: page-hub pages, `docs/pages/<dir>`, `port <n>`. */
+function pagesIn(...texts: (string | undefined)[]): Set<string> {
+  const out = new Set<string>();
+  for (const t of texts) {
+    if (!t) continue;
+    for (const u of urlsIn(t)) {
+      const p = realPage(u);
+      if (p) out.add(p);
+    }
+    for (const m of t.matchAll(/\bdocs\/pages\/([A-Za-z0-9._-]+)/g)) out.add(`docs/pages/${m[1]}`);
+    for (const m of t.matchAll(/\bport\s+(\d{4,5})\b/gi)) if (m[1] !== "18750") out.add(`port ${m[1]}`);
+  }
+  return out;
+}
+const jaccard = (a: Set<string>, b: Set<string>) => {
+  const shared = [...a].filter((w) => b.has(w));
+  const union = new Set([...a, ...b]).size;
+  return { shared, j: union ? shared.length / union : 0 };
+};
+const round2 = (n: number) => Math.round(n * 100) / 100;
+/** why a ticket may hold the same question (score 0..1), or undefined. The ticket side reads its title, his words and its card link. */
+export function sameTopicOf(i: MatchInput, t: Pick<QueueTicket, "code" | "title" | "hisWords" | "cardLink" | "also">): { score: number; why: string } | undefined {
+  const names = new Set([t.code.toUpperCase(), ...t.also.map((k) => (k.split("/").pop() ?? k).toUpperCase())]);
+  for (const m of `${i.title} ${i.words ?? ""}`.matchAll(FOLLOW_UP)) if (names.has(m[1].toUpperCase())) return { score: 0.95, why: `follow-up of ${m[1].toUpperCase()}` };
+  const theirs = pagesIn(t.title, t.hisWords, t.cardLink);
+  const page = [...pagesIn(i.title, i.words, i.link)].find((p) => theirs.has(p));
+  if (page) return { score: 0.9, why: `same page ${page}` };
+  let best: { score: number; why: string } | undefined;
+  for (const a of [i.title, i.words].filter((x): x is string => !!x?.trim()))
+    for (const b of [t.title, t.hisWords].filter((x) => !!x?.trim())) {
+      const { shared, j } = jaccard(contentWords(a), contentWords(b));
+      const named = [...namedThings(a)].filter((x) => namedThings(b).has(x));
+      const score = round2(0.4 + 0.4 * j);
+      const hit =
+        named.length >= MATCH.namedShared ? { score, why: `same named things: ${named.join(", ")}` } : shared.length >= MATCH.shared && j >= MATCH.jaccard ? { score, why: `same words: ${shared.join(" ")}` } : undefined;
+      if (hit && (!best || hit.score > best.score)) best = hit;
+    }
+  return best;
+}
+/** the open tickets (never TEST, never closed) that may hold the same question: the best first, then the oldest. */
+export function candidates(i: MatchInput, open: QueueTicket[], max = 5, not?: string): TopicCandidate[] {
+  const out: (TopicCandidate & { filedAt: string })[] = [];
+  for (const t of open) {
+    if (t.state === "closed" || t.test || t.id === not) continue;
+    const m = sameTopicOf(i, t);
+    if (!m) continue;
+    out.push({ ticket: { id: t.id, repo: t.repo, code: t.code, title: t.title, state: t.state, owner: t.owner, urgency: t.urgency, ...(t.cardLink ? { cardLink: t.cardLink } : {}), updatedAt: t.updatedAt }, ...m, filedAt: t.filedAt });
+  }
+  return out
+    .sort((a, b) => b.score - a.score || a.filedAt.localeCompare(b.filedAt))
+    .slice(0, max)
+    .map(({ filedAt: _f, ...c }) => c);
+}
+
 export interface FileInput {
   repo: string;
   code: string;
@@ -269,6 +410,8 @@ export interface QueueSummary {
   staleNow: number;
   deadNow: number;
   rows: { id: string; title: string; filedAt: string; state: TicketState; dueAt: string; inboxAt?: string; lost: boolean }[];
+  /** pairs of different open tickets (never TEST) that very likely hold one question (score ≥ 0.9), oldest first in each, at most 20: informational. */
+  possibleSameTopic: [string, string][];
 }
 
 export type TicketQueue = ReturnType<typeof createTicketQueue>;
@@ -285,10 +428,52 @@ export function createTicketQueue(db: DB, o: { now?: () => Date; topicOf?: Topic
     db.prepare(`UPDATE ticket_queue SET ${cols.map((c) => `${c} = @${c}`).join(", ")} WHERE key = @key`).run({ ...f, key });
   };
 
+  /** the open tickets the suggester reads (never TEST). */
+  const openTickets = (): QueueTicket[] => (db.prepare("SELECT * FROM ticket_queue WHERE state != 'closed' AND test = 0 ORDER BY filed_at").all() as Row[]).map(toTicket);
+  /** the open tickets that may hold this question (GET /api/tickets/queue/match, scripts/ticket_queue.py match). */
+  const match = (i: MatchInput, max = 5): TopicCandidate[] => candidates(i, openTickets(), max);
+  /** pairs of different open tickets that very likely hold one question (a follow-up link, a page of its own): informational. */
+  function possibleSameTopic(limit = 20): [string, string][] {
+    const open = openTickets();
+    const out: [string, string][] = [];
+    for (let a = 0; a < open.length && out.length < limit; a++)
+      for (let b = a + 1; b < open.length && out.length < limit; b++) {
+        const t = open[b];
+        const m = sameTopicOf({ title: t.title, ...(t.hisWords ? { words: t.hisWords } : {}), ...(t.cardLink ? { link: t.cardLink } : {}) }, open[a]);
+        if (m && m.score >= MATCH.sure) out.push([open[a].id, t.id]);
+      }
+    return out;
+  }
+  /**
+   * a judge's explicit merge: the ticket folds into the other (its rows become the other's aliases, a new round, urgency
+   * up); its own row stays, closed, and every read of its key resolves to the other. Never automatic.
+   */
+  function fold(key0: string, into0: string, by: string): { ok: true; ticket: QueueTicket } | { ok: false; status: 400 | 404; message: string } {
+    const from = getRow(resolve(key0) ?? key0);
+    const into = getRow(resolve(into0) ?? into0);
+    if (!from || !into) return { ok: false, status: 404, message: `no ticket ${!from ? key0 : into0}` };
+    if (from.key === into.key) return { ok: false, status: 400, message: `${key0} is already ticket ${into.key}` };
+    if (from.test || into.test) return { ok: false, status: 400, message: "TEST tickets never fold" };
+    const at = iso(now());
+    set(into.key, {
+      ...upgrade(into, from.urgency === "urgent", now()),
+      rounds: into.rounds + 1 + from.rounds,
+      also: JSON.stringify([...new Set([...json<string[]>(into.also, []), from.key, ...json<string[]>(from.also, [])])]),
+      request_ids: JSON.stringify([...new Set([...json<string[]>(into.request_ids, []), ...json<string[]>(from.request_ids, [])])]),
+      updated_at: at,
+    });
+    comment(into.key, { by: "queue", text: `New ask on this topic: ${from.code} ${from.title.slice(0, 160)}${from.his_words ? ` His words: "${from.his_words}"` : ""} (folded by ${by || "someone"})`, at });
+    event(into.key, into.state, into.state, `same topic: ${from.code} folded in by ${by || "someone"}`, at);
+    if (from.state !== "closed") set(from.key, { state: "closed", state_since: at, closed_at: at, deadline_at: null, updated_at: at });
+    event(from.key, from.state, "closed", `folded into ${into.key} by ${by || "someone"}`, at);
+    return { ok: true, ticket: toTicket(getRow(into.key)!) };
+  }
+
   /** the ticket a row belongs to: its own, or the open ticket its topic folded it into. */
   function resolve(key: string): string | undefined {
-    if (getRow(key)) return key;
-    return (db.prepare("SELECT key FROM ticket_queue WHERE instr(also, ?) > 0 ORDER BY state = 'closed', filed_at DESC LIMIT 1").get(JSON.stringify(key)) as { key: string } | undefined)?.key;
+    // a row folded into another ticket (by its topic, or by a judge's fold that kept its own closed row) reads as that ticket
+    const into = (db.prepare("SELECT key FROM ticket_queue WHERE instr(also, ?) > 0 AND key != ? ORDER BY state = 'closed', filed_at DESC LIMIT 1").get(JSON.stringify(key), key) as { key: string } | undefined)?.key;
+    return into ?? (getRow(key) ? key : undefined);
   }
 
   /**
@@ -310,6 +495,7 @@ export function createTicketQueue(db: DB, o: { now?: () => Date; topicOf?: Topic
       topic = "";
     }
     if (!r && topic && !i.test) {
+      // one topic, one open ticket: only an explicit topic key folds by itself (the suggester only suggests, fold() is a judge's)
       const same = db.prepare("SELECT * FROM ticket_queue WHERE topic = ? AND state != 'closed' AND test = 0 AND key != ? ORDER BY filed_at LIMIT 1").get(topic, key) as Row | undefined;
       if (same) {
         const had = json<string[]>(same.request_ids, []);
@@ -470,6 +656,7 @@ export function createTicketQueue(db: DB, o: { now?: () => Date; topicOf?: Topic
     const lostOf = (r: Row) => !!r.dead_at || (open(r) && !r.card_id && t > ms(r.due_at) + LOST_AFTER_MS);
     const lateOf = (r: Row) => (r.inbox_at ? ms(r.inbox_at) > ms(r.due_at) : open(r) && t > ms(r.due_at));
     const bad = rs.filter((r) => lostOf(r) || lateOf(r));
+    const pairs = possibleSameTopic(20);
     return {
       days,
       urgent: rs.length,
@@ -479,6 +666,7 @@ export function createTicketQueue(db: DB, o: { now?: () => Date; topicOf?: Topic
       staleNow: rs.filter((r) => open(r) && !!r.stale_since).length,
       deadNow: rs.filter((r) => open(r) && !!r.dead_at).length,
       rows: bad.map((r) => ({ id: r.key, title: r.title, filedAt: r.filed_at, state: r.state, dueAt: r.due_at, ...(r.inbox_at ? { inboxAt: r.inbox_at } : {}), lost: lostOf(r) })),
+      possibleSameTopic: pairs,
     };
   }
 
@@ -487,5 +675,5 @@ export function createTicketQueue(db: DB, o: { now?: () => Date; topicOf?: Topic
     (db.prepare("SELECT * FROM ticket_queue WHERE dead_at IS NOT NULL AND woke_at IS NULL AND test = 0 AND state NOT IN ('closed', 'in_inbox') ORDER BY CASE urgency WHEN 'urgent' THEN 0 ELSE 1 END, dead_at").all() as Row[]).map(toTicket);
   const markWoke = (key: string) => set(key, { woke_at: iso(now()), updated_at: iso(now()) });
 
-  return { resolve, file, observe, unwoken, markWoke, due, retry, comment, list, get, events, byKey, prune, summary };
+  return { resolve, file, match, fold, possibleSameTopic, observe, unwoken, markWoke, due, retry, comment, list, get, events, byKey, prune, summary };
 }

@@ -199,12 +199,12 @@ function nextOf(krs: { label?: string; state?: string; value?: string }[] | unde
  * The block put before the owner's words: every live objective (his order) and other world, the ones `message` names
  * first with his words, the rest one short line each; and the rule that goes with it. Empty when nothing is known.
  */
-export function objectivesContext(f: HisWordsFile | undefined, input: ObjectivesInput | undefined, now = Date.now(), message = "", today = ""): string {
+export function objectivesContext(f: HisWordsFile | undefined, input: ObjectivesInput | undefined, now = Date.now(), message = "", today = "", motion = ""): string {
   const entries = new Map((f?.objectives ?? []).map((e) => [e.id, e]));
   const lines = objectiveLines(input, f);
   const nodes = new Map((input?.nodes ?? []).map((n) => [n.id, n]));
   const worlds = (f?.objectives ?? []).filter((e) => e.world);
-  if (!lines.length && !worlds.length) return "";
+  if (!lines.length && !worlds.length && !motion.trim()) return "";
   const at = f?.refreshedAt ? Date.parse(f.refreshedAt) : NaN;
   const stale = !Number.isFinite(at) || now - at > WORDS_STALE_MS;
   const head = [
@@ -234,6 +234,9 @@ export function objectivesContext(f: HisWordsFile | undefined, input: Objectives
   if (sorted.some((r) => r.touched)) head.push(`His message names the first ${sorted.filter((r) => r.touched).length} (with his words); the rest follow in his order.`);
   let out = [...head, ...body, CONTEXT_END].join("\n");
   if (out.length > CONTEXT_MAX_CHARS) out = [...head, ...body.map((l) => cut(l, Math.floor((CONTEXT_MAX_CHARS - 1000) / body.length))), CONTEXT_END].join("\n");
+  // the tickets in motion ride inside the same block (its own budget, desk/ticketsInMotion.ts), so the
+  // block is still stripped whole from his words
+  if (motion.trim() && out.endsWith(`\n${CONTEXT_END}`)) out = `${out.slice(0, -CONTEXT_END.length)}${motion.trim()}\n${CONTEXT_END}`;
   return out;
 }
 

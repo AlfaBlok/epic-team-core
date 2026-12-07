@@ -102,12 +102,15 @@ export function createTicketWatch(d: TicketWatchDeps) {
     const byKey = new Map(all.map((t) => [ticketKey(t.repo, t.id), t]));
     const indexed = new Set(all.map((t) => ticketKey(t.repo, "").slice(0, -1)));
     const since = new Date(at.getTime() - (d.days ?? 3) * 86_400_000).toISOString().slice(0, 16);
-    // every open ticket, and every recent row carrying his request (a row folded into a ticket by its topic counts there)
+    // every open ticket, and every recent row carrying his request (a row folded into a ticket by its topic counts there);
+    // new rows in the order they were made, so the first row of an explicit topic becomes its ticket
     const tickets = new Set<string>(d.queue.list({ open: true, test: true }).map((q) => q.id));
-    for (const [k, t] of byKey) {
+    const fresh = [...byKey].filter(([, t]) => {
       const recent = (t.made ?? "").slice(0, 16) >= since || (t.last_moved ?? "").slice(0, 16) >= since;
-      if (recent && (!d.inScope || d.inScope(t)) && (t.his_words.length > 0 || rowLabelledUrgent(t.title ?? "", t.his_words.join(" \n ")))) tickets.add(d.queue.resolve(k) ?? k);
-    }
+      return recent && (!d.inScope || d.inScope(t)) && (t.his_words.length > 0 || rowLabelledUrgent(t.title ?? "", t.his_words.join(" \n ")));
+    });
+    fresh.sort(([, a], [, b]) => (a.made ?? "").localeCompare(b.made ?? ""));
+    for (const [k] of fresh) tickets.add(d.queue.resolve(k) ?? k);
     // a. reconcile
     for (const k of tickets) {
       try {
