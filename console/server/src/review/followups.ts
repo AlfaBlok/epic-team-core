@@ -94,7 +94,9 @@ export function parseFollowups(cell: string | undefined): FollowupsCell {
   if (!cell || !m) return out;
   for (const raw of cell.slice(m.index + m[0].length).split(/\s*;\s*/)) {
     const item = stripInline(raw).trim().replace(/\.$/, "");
-    if (!item || /^none$/i.test(item)) continue;
+    // E948-S291: "none (the single ticket path is E948-S290's card, not redone here)" starts nothing: a code named in its
+    // reason is not a started follow-up (it made E948-S293's check Yes read "Keeps going" on E948-S290's card)
+    if (!item || /^none\b/i.test(item)) continue;
     const conf = /^confirm\s*:?\s*(yes|no|auto)\b\s*(?:(?:—|--|–|:)\s*)?(.*)$/i.exec(item);
     if (conf) {
       out.confirm = { yes: conf[1].toLowerCase() === "yes", ...(conf[1].toLowerCase() === "auto" ? { auto: true as const } : {}), ...(conf[2].trim() ? { why: conf[2].trim() } : {}) };

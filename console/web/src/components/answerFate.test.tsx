@@ -50,4 +50,19 @@ describe("E948-S282 each answer says if it comes back", () => {
     expect(no.sub).toMatch(/^The team starts: Search plots that keep 120 m²\. price the Tejeda town hall plot stays parked on the goal\./);
     expect(decisionChoices({ decision: "Do we go? We recommend yes.", options: ["Yes: go", "No: keep it as is"], next: [] })!.find((c) => c.label.startsWith("No"))!.fate).toBe(ENDS_HERE);
   });
+
+  // E948-S291 iteration 2 (his screenshot of E948-S293's card, 7 Dec: "Sometimes the yes is like no more questions")
+  it("a check question's Yes ends the card, even while other work runs from it", () => {
+    const face = { decision: "Are both OnePlus lines in your Urgent section? We recommend yes.", options: ["Yes: it is in Urgent", "No: say where you see it"], next: [] };
+    // E948-S290's card was read as running from it (its followups said "none (… E948-S290's card …)")
+    const cs = decisionChoices(face, [{ title: "the single ticket path" }])!;
+    const yes = cs.find((c) => c.label.startsWith("Yes"))!;
+    expect(yes.fate).toBe(ENDS_HERE);
+    expect(yes.sub).toBe("You confirm it works. No more questions on it. This card leaves your inbox and does not come back.");
+    expect(decisionChoices(face)!.find((c) => c.label.startsWith("Yes"))!.fate).toBe(ENDS_HERE);
+  });
+  it("a check question's Yes that starts the card's next steps still keeps going (card_qc holds that card)", () => {
+    const cs = decisionChoices({ decision: "Does every card open a page? We recommend yes.", options: ["Yes: every card opens a page", "No: some do not"], next: [step("build the page check")] })!;
+    expect(cs.find((c) => c.label.startsWith("Yes"))!.fate).toBe(KEEPS_GOING);
+  });
 });

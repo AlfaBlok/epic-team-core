@@ -2178,8 +2178,9 @@ export function createApp(
         out.set(ticketKey(i.repo, i.ref), { id: i.id, ...(i.liveUrl ? { link: i.liveUrl } : {}), inInbox: true, urgent: i.face?.ready?.why === "urgent" || !!i.kept?.urgent, ...(i.landed && i.verdict?.reason ? { landed: i.verdict.reason } : {}) });
       };
       // his inbox's cards (a held card that reached him anyway is among them, review/kept.ts), and the TEST list's
-      for (const i of await review.list({ state: "review" })) add(i);
-      for (const i of await review.list({ state: "test" })) if (i.verdict.kind === "card" || (i.testVerdict?.kind === "card" && i.state === "review" && !i.snoozedUntil)) add(i);
+      // ages: false, as the counts do: the watcher needs which cards are in, never each card's age (a git look-up per card)
+      for (const i of await review.list({ state: "review", ages: false })) add(i);
+      for (const i of await review.list({ state: "test", ages: false })) if (i.verdict.kind === "card" || (i.testVerdict?.kind === "card" && i.state === "review" && !i.snoozedUntil)) add(i);
       return out;
     },
     runOf: (_repo, code) => workerRunOf(db, code),
@@ -2216,6 +2217,7 @@ export function createApp(
       rows: ticketQueue.list({ open: q("open"), urgent: q("urgent"), test: q("test"), sinceDays: days }),
       summary: ticketQueue.summary(new Date(), days),
       watch: (ticketWatch.last() as TicketWatchReport | undefined) ?? null,
+      watchCost: ticketWatch.cost(ticketWatchMs || 60_000),
       limits: { stepMin: STEP_MIN, totalMin: TOTAL_MIN, maxTries: MAX_TRIES },
     });
   });

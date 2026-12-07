@@ -748,7 +748,12 @@ export function decisionChoices(face: Pick<CardFace, "decision" | "options" | "n
       ? own.slice(0, 4)
       : choiceDefaults(decision);
   if (!list) return undefined;
+  // E948-S291 (the owner 7 Dec on E948-S293's card "Are both OnePlus lines in your Urgent section?": "Sometimes the yes is
+  // like no more questions"): a Yes to a check question that names no work ends the card, even while other work started
+  // from it runs on its own cards; it keeps going only when that Yes itself starts this card's next steps.
+  const checkYes = (label: string) => confirmsOnly(decision, label) && !startTitles;
   const goesOn = (label: string) => {
+    if (checkYes(label)) return false;
     if (running.length) return true;
     if (parks(label)) return !!namedWork(label);
     if (next.length) return !!startTitles;
@@ -760,7 +765,11 @@ export function decisionChoices(face: Pick<CardFace, "decision" | "options" | "n
     const fate = FEEDBACK_OPTION.test(label.trim()) ? "" : on ? KEEPS_GOING : ENDS_HERE;
     const tail = !fate ? "" : on ? `${already} Its next round comes back to you as a new card.` : " This card leaves your inbox and does not come back.";
     const work = parks(label) ? namedWork(label) : undefined;
-    const sub = work ? `The team starts: ${work}.${titles ? ` ${titles} ${next.length === 1 ? "stays" : "stay"} parked on the goal.` : ""}` : subOf(label, !parks(label));
+    const sub = work
+      ? `The team starts: ${work}.${titles ? ` ${titles} ${next.length === 1 ? "stays" : "stay"} parked on the goal.` : ""}`
+      : checkYes(label)
+        ? "You confirm it works. No more questions on it."
+        : subOf(label, !parks(label));
     return { label, start: !parks(label), sub: `${sub}${tail}`, recommended: rec(label), goesOn: on, fate };
   });
   // the team's recommendation leads (filled); with none named, the first option does

@@ -70,6 +70,18 @@ describe("the ticket watcher (E948-S294)", () => {
     expect(r.watch.last()).toEqual(rep);
   });
 
+  it("cost (his vn_a58b7ba9, 'every minute seems super heavy'): each tick is timed; the cost line reads the last ticks, no LLM call", async () => {
+    const r = rig();
+    expect(r.watch.cost()).toMatchObject({ ticks: 0, avgMs: 0, maxMs: 0, coreSharePct: 0, llmCalls: 0 });
+    const a = await r.watch.tick();
+    await r.watch.tick();
+    expect(typeof a.ms).toBe("number");
+    const c = r.watch.cost(60_000);
+    expect(c).toMatchObject({ ticks: 2, llmCalls: 0, since: a.at });
+    expect(c.maxMs).toBeGreaterThanOrEqual(c.avgMs);
+    expect(c.coreSharePct).toBeLessThan(1);
+  });
+
   it("received past 1 minute: queues a worker again; the third miss goes on the stuck list and wakes the manager once", async () => {
     const r = rig();
     await r.watch.tick();
@@ -277,5 +289,47 @@ describe("the ticket watcher (E948-S294)", () => {
     r.at(35);
     await r.watch.tick();
     expect(r.s.woke).toHaveLength(4);
+  });
+
+  it("a card he snoozed waits by his choice: snoozed until its date, no deadline, no retry, no stuck list, then back on a fresh clock", async () => {
+    // 7 Dec: the owner snoozed a card until 31 Dec and the stuck list still flagged it ("3 deadlines missed")
+    const r = rig();
+    r.s.tickets = [tk({ state: "review", status: "review" })];
+    for (let m = 0; m <= 60; m += 5) {
+      r.at(m);
+      await r.watch.tick();
+    }
+    expect(r.queue.get(K)).toMatchObject({ state: "answer_ready" });
+    expect(r.queue.get(K)!.deadAt).toBeDefined();
+    const woke = r.s.woke.length;
+    r.s.tickets = [tk({ state: "review", status: "review — snoozed until: 2026-12-31T16:14Z" })];
+    r.at(61);
+    await r.watch.tick();
+    const q = r.queue.get(K)!;
+    expect(q).toMatchObject({ state: "snoozed", snoozedUntil: "2026-12-31T16:14Z", attempts: 0 });
+    expect(q.deadlineAt).toBeUndefined();
+    expect(q.deadAt).toBeUndefined();
+    expect(q.staleSince).toBeUndefined();
+    r.at(24 * 60);
+    const rep = await r.watch.tick();
+    expect(rep.retried).toBe(0);
+    expect(r.s.woke).toHaveLength(woke);
+    expect(r.queue.unwoken()).toEqual([]);
+    expect(r.queue.summary(new Date(T0 + 24 * 3_600_000)).staleNow).toBe(0);
+    // the snooze ends (his press took it off): back to its row's state, a fresh step clock
+    r.s.tickets = [tk({ state: "review", status: "review" })];
+    r.at(24 * 60 + 1);
+    await r.watch.tick();
+    const b = r.queue.get(K)!;
+    expect(b).toMatchObject({ state: "answer_ready", attempts: 0 });
+    expect(b.snoozedUntil).toBeUndefined();
+    expect(Date.parse(b.deadlineAt!)).toBe(T0 + (24 * 60 + 1 + 4) * 60_000);
+  });
+
+  it("a snooze whose date has passed counts as no snooze", async () => {
+    const r = rig();
+    r.s.tickets = [tk({ state: "review", status: "review — snoozed until: 2026-12-01" })];
+    await r.watch.tick();
+    expect(r.queue.get(K)).toMatchObject({ state: "answer_ready" });
   });
 });

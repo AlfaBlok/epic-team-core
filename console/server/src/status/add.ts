@@ -8,13 +8,14 @@ import { promisify } from "node:util";
 import type { Milestone, Store } from "../store.js";
 import { appendDecision, sectionRange } from "../approvals.js";
 import { proseLines } from "../adapters/markdown.js";
-import { oneLine, type SpineWriter } from "../inbox/spineWrite.js";
+import { oneLine, type EditInput, type SpineWriter } from "../inbox/spineWrite.js";
 import type { Delivery } from "../desk/delivery.js";
 import { deskOnly, deskQuote, notJordi, setStatus } from "./mark.js";
 import { homeRepo, ownerName } from "../identity.js";
 import { highestRowNumber, repoRowIds } from "./rowIds.js";
 import { editRowStatus } from "../review/rows.js";
 import type { QueueRow, Queued } from "../review/queueNow.js";
+import { addRequirement, enrichRequirement, LEDGER as REQ_LEDGER, quoteRequirement, requirementLine, type RequirementSort } from "./requirements.js";
 
 const exec = promisify(execFile);
 
@@ -58,6 +59,7 @@ export const MATCH_FIRST =
 const MATCH_NEW = /^new\s*:\s*\S.{11,}/i;
 
 const TITLE_MAX = 120;
+const wrote = (w: { status: string }) => w.status === "written";
 const LINE_MAX = 300;
 const cell = (s: string) => oneLine(s).replace(/\|/g, "/");
 /** `Title: one line` (or just the title). */
@@ -250,6 +252,8 @@ export interface Held {
   file?: string;
   agree?: string;
   top?: string[];
+  /** the point's requirement, sorted first : existing (its row gets his words), new (a red row, no plan), outside or none */
+  requirement?: RequirementSort;
 }
 
 /** the filing match script: the milestone's own repo's, else the home repo's beside it, which reads any repo (`--repo`).
@@ -428,6 +432,47 @@ export function mountTreeAdd(api: Hono, o: AddOptions) {
       judged = await (o.held ?? ((dir, words) => heldBy(dir, words, o.python)))(repoDir, `${input.title}: ${input.line ?? ""}\n${input.chat}`);
     if (needsMatch && !judged && !MATCH_NEW.test(input.matched ?? "")) return err(c, 409, "match_first", MATCH_FIRST);
     const repoName = path.basename(repoDir);
+    // requirements first: the point's requirement gets his words (existing: its row red, his words' id kept beside the
+    // table) or is made (new: a red row with no plan), in the same filing, before any ticket is placed or written
+    const said = (asker.owner && (asker as { request?: string }).request) || `his words ${date}`;
+    const sorted = judged?.requirement;
+    let requirement: { verdict: string; id?: string; plan?: string; written?: boolean; why?: string } | undefined = sorted ? { verdict: sorted.verdict, ...(sorted.id ? { id: sorted.id } : {}), ...(sorted.plan ? { plan: sorted.plan } : {}), ...(sorted.why ? { why: sorted.why } : {}) } : undefined;
+    if (sorted && (sorted.verdict === "existing" || sorted.verdict === "new") && sorted.id && sorted.file?.startsWith(`${repoName}/`)) {
+      let rid = sorted.id;
+      const tableRel = sorted.file.slice(repoName.length + 1);
+      const why = `Sorted first, before any ticket: ${sorted.why ?? ""}${sorted.agree ? ` (judges ${sorted.agree})` : ""}`;
+      const edits: EditInput[] = [
+        {
+          repoDir,
+          path: tableRel,
+          label: "add-requirement",
+          edit: (text, d) => {
+            const e = sorted.verdict === "existing" ? enrichRequirement(text, rid, { date: d || date, said }) : addRequirement(text, { id: rid, title: input.title.replace(/\s*Core: (reuses|changes)\b.*$/i, ""), date: d || date });
+            if ("skip" in e) return e;
+            const made = (e as { id?: string }).id;
+            if (made) rid = made;
+            return {
+              text: e.text,
+              msg: sorted.verdict === "existing" ? `Requirement ${rid} gets ${ownerName()}'s words ${said}: said again, the row is red (via console)` : `New requirement ${rid} from ${ownerName()}'s words ${said}: red, no plan yet (via console)`,
+              body: why,
+            };
+          },
+        },
+        {
+          repoDir,
+          path: path.posix.join(path.posix.dirname(tableRel), REQ_LEDGER),
+          label: "add-requirement-quote",
+          edit: (text) => {
+            const e = quoteRequirement(text, rid, said);
+            return "skip" in e ? e : { text: e.text, msg: `Requirement ${rid} keeps ${ownerName()}'s words ${said} (via console)`, body: why };
+          },
+        },
+      ];
+      const done = o.spine.edits ? await o.spine.edits(edits) : [await o.spine.edit(edits[0]), await o.spine.edit(edits[1])];
+      if (done.some(wrote)) o.invalidate(repoDir);
+      if (!wrote(done[0])) console.warn(`tree add: requirement ${rid} not written: ${(done[0] as { reason?: string }).reason ?? done[0].status}`);
+      requirement = { ...requirement!, id: rid, written: wrote(done[0]) };
+    }
     if (judged?.held && judged.file?.startsWith(`${repoName}/`)) {
       const ref = judged.held;
       const heldRel = judged.file.slice(repoName.length + 1);
@@ -452,11 +497,16 @@ export function mountTreeAdd(api: Hono, o: AddOptions) {
       const done = readied ? await after(ref, heldRel, { ref, why: "placed", ...(w.sha ? { sha: w.sha } : {}) }) : {};
       // a worker already on it gets his words now: the same ask extends the ticket in progress
       const steered = !readied ? await o.steer?.(repoName, ref, `${ownerName()}'s new words on this same ask (placed on ${ref} at filing, no new ticket): "${deskQuote(input.chat!)}". Fold them into this round.`).catch(() => undefined) : undefined;
-      return c.json({ kind: input.kind, placed: ref, path: heldRel, why: judged.why, ready: readied, ...(judged.reopen && readied ? { reopened: true } : {}), ...(steered ? { steered } : {}), ...(w.sha ? { sha: w.sha } : {}), ...done, ...delivery(m.id, (done as { queued?: unknown }).queued) }, 200);
+      return c.json({ kind: input.kind, placed: ref, path: heldRel, why: judged.why, ready: readied, ...(requirement ? { requirement } : {}), ...(judged.reopen && readied ? { reopened: true } : {}), ...(steered ? { steered } : {}), ...(w.sha ? { sha: w.sha } : {}), ...done, ...delivery(m.id, (done as { queued?: unknown }).queued) }, 200);
     }
     // a closed ticket is no home for new words: they get a ready follow-up naming it (a ticket in his review is reopened above)
     const afterState = judged?.after && /^(in[ _-]?)?review\b/i.test(judged.status ?? "") ? "in his review" : "closed";
     if (judged?.after) input.line = `${input.line ? `${input.line} ` : ""}(follow-up of ${judged.after}, ${afterState})`.slice(0, LINE_MAX);
+    // the new ticket names its requirement and plan section, so its brief and the next filing find them
+    if (requirement?.id && sorted && (sorted.verdict === "existing" || sorted.verdict === "new")) {
+      const rl = requirementLine(sorted, requirement.id);
+      input.line = `${rl}${input.line ? `; ${input.line}` : ""}`.slice(0, LINE_MAX);
+    }
 
     if (input.kind === "epic") {
       if (!o.skillDir) return err(c, 409, "conflict", "the EpicSpine skill is not installed here: a child epic cannot be scaffolded");
@@ -546,7 +596,7 @@ export function mountTreeAdd(api: Hono, o: AddOptions) {
     o.onAdded?.({ repoDir, path: target, kind: input.kind, ...(id ? { id } : {}), title: input.title }, (n) => c.req.header(n));
     const done = await after(rowId ? `${id} (row ${rowId})` : id, target, input.kind === "row" || rowId ? { ref: rowId || id, why: "added", ...(w.sha ? { sha: w.sha } : {}) } : undefined);
     return c.json(
-      { kind: input.kind, path: target, ...(id ? { id } : {}), ...(rowId ? { rowId } : {}), ready, ...(draftWhy ? { draftWhy } : {}), ...(w.sha ? { sha: w.sha } : {}), ...done, ...delivery(m.id, (done as { queued?: unknown }).queued) },
+      { kind: input.kind, path: target, ...(id ? { id } : {}), ...(rowId ? { rowId } : {}), ...(requirement ? { requirement } : {}), ready, ...(draftWhy ? { draftWhy } : {}), ...(w.sha ? { sha: w.sha } : {}), ...done, ...delivery(m.id, (done as { queued?: unknown }).queued) },
       201,
     );
   };

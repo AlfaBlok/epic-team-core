@@ -1,11 +1,13 @@
 import type { DB } from "../db.js";
 import { isTestRow } from "../review/queueNow.js";
+import { snoozedNow } from "../inbox/asks.js";
 import { rowLabelledUrgent } from "../review/ready.js";
+import { snoozeOfCell } from "../review/rows.js";
 import { stageOfTicket } from "../review/urgentInWork.js";
 import type { Ticket } from "./ticketIndex.js";
 import { MAX_TRIES, requestIdsIn, ticketKey, type QueueTicket, type TicketQueue, type TicketState } from "./ticketQueue.js";
 
-const ORDER: TicketState[] = ["received", "working", "answer_ready", "in_inbox", "closed"];
+const ORDER: TicketState[] = ["received", "working", "answer_ready", "snoozed", "in_inbox", "closed"];
 
 /**
  * E948-S294: the one owner of every ticket (the owner, 7 Dec: "there is some guy that is owning the ticket ... making sure
@@ -58,8 +60,24 @@ export interface TicketWatchReport {
   dead: number;
   /** stuck-list wakes sent this tick (at most WAKES_PER_TICK). */
   woken?: number;
+  /** how long this tick took, start to end (ms): plain code and one database, never an LLM call (E948-S294 round 3). */
+  ms?: number;
   errors: string[];
 }
+
+/** what the watcher costs, over its last ticks (his vn_a58b7ba9: "Every minute seems super heavy"). */
+export interface TicketWatchCost {
+  ticks: number;
+  avgMs: number;
+  maxMs: number;
+  /** share of one CPU core the watcher takes at its one-minute pace, in percent. */
+  coreSharePct: number;
+  llmCalls: 0;
+  since?: string;
+}
+
+/** the last ticks kept for the cost line (an hour at one a minute). */
+const COST_TICKS = 60;
 
 const CLOSED = /^(done|dropped|superseded|cancel+ed|closed|folded|moved|dismissed|parked|deferred|draft)\b/i;
 /** a ticket filed at intake waits this long for the index to hold its row before "row gone" can close it. */
@@ -68,8 +86,15 @@ const GONE_GRACE_MS = 15 * 60_000;
 export const WAKES_PER_TICK = 2;
 const mins = (ms: number) => Math.max(1, Math.round(ms / 60_000));
 
+/** his snooze on the row (` — snoozed until: <date>` on its status) while it still runs, else undefined. */
+export function snoozeOf(t: Ticket | undefined, now: number = Date.now()): string | undefined {
+  const until = snoozeOfCell(t?.status ?? "");
+  return until && snoozedNow(until, now) ? until : undefined;
+}
+
 /** where the ticket stands now, read from its row, its card and its worker run. */
-export function observedState(t: Ticket | undefined, card: CardSeen | undefined, run: { alive: boolean } | undefined): TicketState {
+export function observedState(t: Ticket | undefined, card: CardSeen | undefined, run: { alive: boolean } | undefined, now: number = Date.now()): TicketState {
+  if (t && snoozeOf(t, now) && !CLOSED.test((t.state || t.status || "").trim())) return "snoozed";
   if (card?.inInbox) return "in_inbox";
   if (!t) return "closed";
   const s = (t.state || t.status || "").trim();
@@ -82,8 +107,10 @@ export function observedState(t: Ticket | undefined, card: CardSeen | undefined,
 export function createTicketWatch(d: TicketWatchDeps) {
   const now = () => d.now?.() ?? new Date();
   let lastReport: TicketWatchReport | undefined;
+  const took: { at: string; ms: number }[] = [];
 
   async function tick(): Promise<TicketWatchReport> {
+    const started = performance.now();
     const at = now();
     const r: TicketWatchReport = { at: at.toISOString(), checked: 0, moved: 0, retried: 0, dead: 0, errors: [] };
     const err = (k: string, e: unknown) => r.errors.length < 20 && r.errors.push(`${k}: ${(e instanceof Error ? e.message : String(e)).slice(0, 200)}`);
@@ -139,7 +166,7 @@ export function createTicketWatch(d: TicketWatchDeps) {
           }
           if (d.inScope && !d.inScope(t)) continue;
           const run = d.runOf(t.repo, t.id);
-          seen.push({ key: m, t, card, run, state: observedState(t, card, run) });
+          seen.push({ key: m, t, card, run, state: observedState(t, card, run, at.getTime()) });
         }
         if (!seen.length) continue;
         const live = seen.filter((x) => x.state !== "closed");
@@ -158,8 +185,9 @@ export function createTicketWatch(d: TicketWatchDeps) {
           ...(own?.title ? { title: own.title } : {}),
           urgent: seen.some((x) => rowLabelledUrgent(x.t?.title ?? "", (x.t?.his_words ?? []).join(" \n ")) || !!x.card?.urgent),
           requestIds: requestIdsIn(own?.title ?? "", words),
-          why: imported ? "imported" : !t ? "row gone" : state === "in_inbox" ? "its card is in his inbox" : `row ${(t.state || t.status || "").slice(0, 60)}`,
+          why: imported ? "imported" : !t ? "row gone" : state === "snoozed" ? `he snoozed its card until ${snoozeOf(t, at.getTime())}` : state === "in_inbox" ? "its card is in his inbox" : `row ${(t.state || t.status || "").slice(0, 60)}`,
           imported,
+          ...(state === "snoozed" && lead.t ? { snoozedUntil: snoozeOf(lead.t, at.getTime()) } : {}),
         });
         if (after && after.state !== had.state) r.moved++;
         // a held card that reached him past its hold: the gate's findings go on the ticket once
@@ -216,11 +244,22 @@ export function createTicketWatch(d: TicketWatchDeps) {
     } catch (e) {
       err("prune", e);
     }
+    r.ms = Math.round(performance.now() - started);
+    took.push({ at: r.at, ms: r.ms });
+    if (took.length > COST_TICKS) took.shift();
     lastReport = r;
     return r;
   }
 
-  return { tick, last: () => lastReport };
+  /** the watcher's cost over its last ticks, at the pace it runs (ms between ticks, 60 000 by default). */
+  function cost(everyMs = 60_000): TicketWatchCost {
+    const n = took.length;
+    const sum = took.reduce((a, b) => a + b.ms, 0);
+    const avg = n ? sum / n : 0;
+    return { ticks: n, avgMs: Math.round(avg), maxMs: n ? Math.max(...took.map((x) => x.ms)) : 0, coreSharePct: Math.round((avg / everyMs) * 10_000) / 100, llmCalls: 0, ...(n ? { since: took[0]!.at } : {}) };
+  }
+
+  return { tick, last: () => lastReport, cost };
 }
 
 /** the newest worker run the console launched for a row (cycle_worker_launch), alive while it has not ended (6 h at most). */

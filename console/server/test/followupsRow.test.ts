@@ -111,6 +111,8 @@ describe("E948-S24 followups in the row", () => {
     expect(f.completes).toBe("E59-2");
     expect(parseFollowups("Next steps: started E901-S1").started).toEqual([{ ref: "E901-S1" }]);
     expect(parseFollowups("followups: none")).toEqual({ started: [], suggested: [] });
+    // E948-S291: a code named in the reason of "none (…)" is not a started follow-up (E948-S293's card read E948-S290 as running)
+    expect(parseFollowups("followups: none (the single ticket path he named on 20:17Z is E948-S290's card, not redone here); confirm: yes — his own urgent card").started).toEqual([]);
   });
 
   it("ticks a Done-means line and closes a goal's Status", () => {

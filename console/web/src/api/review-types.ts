@@ -204,7 +204,7 @@ export interface ReviewItem {
  */
 export interface ReviewTicket {
   urgency: "urgent" | "normal";
-  state: "received" | "working" | "answer_ready" | "in_inbox" | "closed";
+  state: "received" | "working" | "answer_ready" | "snoozed" | "in_inbox" | "closed";
   deadlineAt?: string;
   attempts: number;
   rounds?: number;

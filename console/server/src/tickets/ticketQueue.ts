@@ -14,7 +14,12 @@ import { topicPage, topicWords, urlsIn } from "../inbox/sameTopic.js";
  * timing, retries, comments and the one urgency label. Dropped, the next pass rebuilds it from the spines.
  */
 
-export type TicketState = "received" | "working" | "answer_ready" | "in_inbox" | "closed";
+/**
+ * `snoozed`: he snoozed its card himself (` — snoozed until: <date>` on the row's status). It waits by his choice: no step
+ * deadline runs, no retry, no stuck list, never late or lost, until the date passes or his press moves the row; then it
+ * comes back to the state its row shows, on a fresh step clock (E948-S294).
+ */
+export type TicketState = "received" | "working" | "answer_ready" | "snoozed" | "in_inbox" | "closed";
 export type Urgency = "urgent" | "normal";
 
 /** the owner's numbers: minutes per step. Urgent: 1 + 15 + 4 = 20; normal: 10 + 200 + 30 = 240 (4 h). */
@@ -27,7 +32,7 @@ export const TOTAL_MIN: Record<Urgency, number> = { urgent: 20, normal: 240 };
 export const MAX_TRIES = 3;
 /** an open urgent ticket this long past its due time with no card counts as lost. */
 export const LOST_AFTER_MS = 4 * 60 * 60_000;
-const ORDER: TicketState[] = ["received", "working", "answer_ready", "in_inbox", "closed"];
+const ORDER: TicketState[] = ["received", "working", "answer_ready", "snoozed", "in_inbox", "closed"];
 const STEPS = ["received", "working", "answer_ready"] as const;
 
 /** how long the review gate may hold a card: an urgent one at most its answer_ready step, every other card 30 minutes. */
@@ -78,6 +83,7 @@ interface Row {
   test: number;
   filed_at: string;
   inbox_at: string | null;
+  snoozed_until: string | null;
   closed_at: string | null;
   updated_at: string;
 }
@@ -110,6 +116,8 @@ export interface QueueTicket {
   deadAt?: string;
   filedAt: string;
   inboxAt?: string;
+  /** his snooze on its card ends then (state `snoozed`). */
+  snoozedUntil?: string;
   closedAt?: string;
   requestIds: string[];
   test: boolean;
@@ -164,6 +172,8 @@ export function ensureTicketQueue(db: DB): void {
     );
     CREATE INDEX IF NOT EXISTS ticket_queue_events_key ON ticket_queue_events (key, at);
   `);
+  const cols = (db.prepare("PRAGMA table_info(ticket_queue)").all() as { name: string }[]).map((c) => c.name);
+  if (!cols.includes("snoozed_until")) db.exec("ALTER TABLE ticket_queue ADD COLUMN snoozed_until TEXT");
 }
 
 const iso = (ms: number) => new Date(ms).toISOString();
@@ -183,7 +193,7 @@ const upTo = (u: Urgency, s: TicketState) => {
 };
 /** a step's deadline: on the filing's clock (finishing early gives the slack to the next step), never before now. */
 const deadlineFor = (u: Urgency, s: TicketState, filedAt: string, now: number): string | null =>
-  s === "in_inbox" || s === "closed" ? null : iso(Math.max(now, ms(filedAt) + upTo(u, s) * 60_000));
+  s === "in_inbox" || s === "closed" || s === "snoozed" ? null : iso(Math.max(now, ms(filedAt) + upTo(u, s) * 60_000));
 /**
  * a new step's deadline: never less than a minute from now; a ticket the watcher imports (a row filed before the queue
  * knew it) whose step deadline is already past gets a fresh clock for that step (its due time stays honest).
@@ -222,6 +232,7 @@ export function toTicket(r: Row): QueueTicket {
     ...(r.dead_at ? { deadAt: r.dead_at } : {}),
     filedAt: r.filed_at,
     ...(r.inbox_at ? { inboxAt: r.inbox_at } : {}),
+    ...(r.snoozed_until ? { snoozedUntil: r.snoozed_until } : {}),
     ...(r.closed_at ? { closedAt: r.closed_at } : {}),
     requestIds: json<string[]>(r.request_ids, []),
     test: !!r.test,
@@ -399,6 +410,8 @@ export interface Observed {
   why?: string;
   /** the first look at a ticket the watcher just imported: a past step deadline starts a fresh clock. */
   imported?: boolean;
+  /** with state `snoozed`: the date or minute his snooze ends. */
+  snoozedUntil?: string;
 }
 
 export interface QueueSummary {
@@ -567,7 +580,23 @@ export function createTicketQueue(db: DB, o: { now?: () => Date; topicOf?: Topic
     const u = (f.urgency ?? r.urgency) as Urgency;
     const from = ORDER.indexOf(r.state);
     const to = ORDER.indexOf(ob.state);
-    if (to > from) {
+    if (ob.state === "snoozed") {
+      // his snooze: waiting by his choice, no clock, any miss and the stuck list cleared
+      const until = ob.snoozedUntil ?? null;
+      if (r.state !== "snoozed" || until !== r.snoozed_until) {
+        Object.assign(f, { state: "snoozed", snoozed_until: until, deadline_at: null, attempts: 0, stale_since: null, dead_at: null, woke_at: null });
+        if (r.state !== "snoozed") f.state_since = at;
+        event(key, r.state, "snoozed", ob.why ?? `snoozed by him until ${until ?? "?"}`, at);
+      }
+    } else if (r.state === "snoozed") {
+      // the snooze ended (its date, or his press): the state its row shows now, on a fresh step clock
+      const back = ob.state;
+      const d = back === "in_inbox" || back === "closed" ? null : iso(t + STEP_MIN[u][back as (typeof STEPS)[number]] * 60_000);
+      Object.assign(f, { state: back, state_since: at, snoozed_until: null, deadline_at: d, attempts: 0, stale_since: null, dead_at: null, woke_at: null });
+      if (back === "in_inbox" && !r.inbox_at) f.inbox_at = at;
+      if (back === "closed") f.closed_at = at;
+      event(key, "snoozed", back, ob.why ?? "snooze ended", at);
+    } else if (to > from) {
       // forward: a new step, its own deadline; a miss shown before is cleared (tries used stay)
       Object.assign(f, { state: ob.state, state_since: at, deadline_at: stepDeadline(u, ob.state, r.filed_at, t, ob.imported), stale_since: null, dead_at: null, woke_at: null });
       if (ob.state === "in_inbox" && !r.inbox_at) f.inbox_at = at;
@@ -589,7 +618,7 @@ export function createTicketQueue(db: DB, o: { now?: () => Date; topicOf?: Topic
     return (
       db
         .prepare(
-          `SELECT * FROM ticket_queue WHERE state NOT IN ('closed', 'in_inbox') AND dead_at IS NULL AND deadline_at IS NOT NULL AND deadline_at < ?
+          `SELECT * FROM ticket_queue WHERE state NOT IN ('closed', 'in_inbox', 'snoozed') AND dead_at IS NULL AND deadline_at IS NOT NULL AND deadline_at < ?
            ORDER BY CASE urgency WHEN 'urgent' THEN 0 ELSE 1 END, deadline_at`,
         )
         .all(at.toISOString()) as Row[]
@@ -652,7 +681,7 @@ export function createTicketQueue(db: DB, o: { now?: () => Date; topicOf?: Topic
   function summary(at: Date = new Date(now()), days = 7): QueueSummary {
     const t = at.getTime();
     const rs = db.prepare("SELECT * FROM ticket_queue WHERE urgency = 'urgent' AND test = 0 AND filed_at >= ?").all(iso(t - days * 86_400_000)) as Row[];
-    const open = (r: Row) => r.state !== "closed" && r.state !== "in_inbox";
+    const open = (r: Row) => r.state !== "closed" && r.state !== "in_inbox" && r.state !== "snoozed";
     const lostOf = (r: Row) => !!r.dead_at || (open(r) && !r.card_id && t > ms(r.due_at) + LOST_AFTER_MS);
     const lateOf = (r: Row) => (r.inbox_at ? ms(r.inbox_at) > ms(r.due_at) : open(r) && t > ms(r.due_at));
     const bad = rs.filter((r) => lostOf(r) || lateOf(r));
@@ -672,7 +701,7 @@ export function createTicketQueue(db: DB, o: { now?: () => Date; topicOf?: Topic
 
   /** tickets on the stuck list whose Delivery Manager was not woken yet (never TEST): urgent first, oldest first. */
   const unwoken = (): QueueTicket[] =>
-    (db.prepare("SELECT * FROM ticket_queue WHERE dead_at IS NOT NULL AND woke_at IS NULL AND test = 0 AND state NOT IN ('closed', 'in_inbox') ORDER BY CASE urgency WHEN 'urgent' THEN 0 ELSE 1 END, dead_at").all() as Row[]).map(toTicket);
+    (db.prepare("SELECT * FROM ticket_queue WHERE dead_at IS NOT NULL AND woke_at IS NULL AND test = 0 AND state NOT IN ('closed', 'in_inbox', 'snoozed') ORDER BY CASE urgency WHEN 'urgent' THEN 0 ELSE 1 END, dead_at").all() as Row[]).map(toTicket);
   const markWoke = (key: string) => set(key, { woke_at: iso(now()), updated_at: iso(now()) });
 
   return { resolve, file, match, fold, possibleSameTopic, observe, unwoken, markWoke, due, retry, comment, list, get, events, byKey, prune, summary };
