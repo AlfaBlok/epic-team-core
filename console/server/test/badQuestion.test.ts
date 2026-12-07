@@ -158,3 +158,34 @@ describe("a review card sent back as a Bad question", () => {
     db.close();
   });
 });
+
+describe("a held post sent back as a Bad question", () => {
+  it("goes back to its writer as a new iteration with the bad question words (never scheduled, never dropped) and is counted", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "console-badpost-"));
+    const db = openDb(path.join(tmp, "console.db"));
+    const store = createStore(db);
+    const m = store.createMilestone({ title: "Launch week", repo: "social", path: "docs/spines/root.md", owner: "", paused: false });
+    const id = "post~social~P-0063";
+    const card = { id, kind: "post", title: "TEST post", liveUrl: "/posts/social/P-0063", ref: "P-0063", repo: "social", path: "data/posts.md", milestoneId: m.id, status: "held", state: "review", createdAt: "2026-12-07", links: [], closes: { row: "", epic: "", openRows: [], openAsks: [] }, verdict: { kind: "card" }, post: { tenantId: "social", repo: "social", id: "P-0063", title: "TEST post", text: "Words.", images: [], project: { name: "TEST" } } } as const;
+    const calls: string[] = [];
+    const write = { action: "revise", id: "P-0063", commit: "abc1234", push: { ok: true } as never, files: [] };
+    const posts = {
+      list: async () => [card as never],
+      get: async () => card as never,
+      schedule: async () => (calls.push("schedule"), { item: card as never, write }),
+      relaunch: async (_id: string, feedback: string) => (calls.push(`relaunch:${feedback}`), { item: { ...card, state: "relaunched" } as never, write }),
+      deny: async () => (calls.push("deny"), { item: card as never, write }),
+    };
+    const counted: { ref: string; team?: string; kind: string; words?: string; what: string }[] = [];
+    const review = createReview(db, { store, reposRoot: tmp, writer: createSpineWriter(), live: { fetch: web({}).f, consoleHosts: [] }, posts: () => posts, onBadQuestion: () => (d) => void counted.push(d) });
+    const r = await review.deny(id, "too salesy", { badQuestion: true });
+    expect("error" in r ? r : r.item).toMatchObject({ state: "relaunched" });
+    expect(calls).toEqual(["relaunch:bad question: rewrite this card or drop it. His words: too salesy"]);
+    expect(counted[0]).toMatchObject({ ref: "P-0063", team: "Launch week", kind: "card", words: "too salesy", what: "TEST post" });
+    // Decline on a held post still drops it (the third outcome), unchanged
+    await review.deny(id, "");
+    expect(calls[1]).toBe("deny");
+    db.close();
+    fs.rmSync(tmp, { recursive: true, force: true });
+  });
+});

@@ -6,7 +6,7 @@ import { openDb, type DB } from "../src/db.js";
 import { createSpineWriter } from "../src/inbox/spineWrite.js";
 import { createStore } from "../src/store.js";
 import { confirmsCheck, createReview, type ReviewItem } from "../src/review/review.js";
-import { closeGoalStatus, parksPress, parseFollowups, reopenGoalStatus, tickDoneMeans } from "../src/review/followups.js";
+import { closeGoalStatus, namedWork, parksPress, parseFollowups, reopenGoalStatus, tickDoneMeans } from "../src/review/followups.js";
 import { computeReviewRows } from "../src/review/rows.js";
 import { makeRepo, spineText, web } from "./reviewFixture.js";
 
@@ -78,6 +78,16 @@ const byRef = async (review: ReturnType<typeof setup>["review"], ref: string) =>
   await review.list({ wait: true });
   return (await review.list()).find((i) => i.ref === ref) as ReviewItem;
 };
+
+describe("E948-S287 namedWork reads the work a No names", () => {
+  it("names the work after a No or a Keep looking, never a No that defers or leaves things", () => {
+    expect(namedWork("No: we search plots that keep 120 m²")).toBe("Search plots that keep 120 m²");
+    expect(namedWork("No: build the smaller one instead")).toBe("Build the smaller one instead");
+    expect(namedWork("Keep looking: more Dutch homes, further out")).toBe("Keep looking: more Dutch homes, further out");
+    for (const l of ["No: park it", "No: keep it as is", "No: leave it", "No: ask me again later", "No", "Park: show me more first", "Not yet: look again next month", "Yes: we search plots", "Later: plan it in spring", "No: the page stays, nothing is built"])
+      expect(namedWork(l), l).toBeUndefined();
+  });
+});
 
 describe("E948-S243 parksPress reads his real buttons", () => {
   it("parks on every not-now button he pressed, starts on the yes ones", () => {
@@ -292,7 +302,6 @@ describe("E948-S69 a decision button writes his pick", () => {
 
   // E948-S243: the five real presses that started steps his card meant parked (five cards in two worlds). The page sent them as started; the console now parks them whatever the page sends.
   it.each([
-    ["Keep looking: more Dutch homes, further out"],
     ["Park: show me more first"],
     ["Park: keep the year as a plan"],
     ["Park it: the page stays, nothing is built"],
@@ -304,6 +313,33 @@ describe("E948-S69 a decision button writes his pick", () => {
     expect(r.item.followupRows?.map((x) => x.status)).toEqual(["draft", "draft"]);
     expect(repo.originLog()[0]).toBe(`Review E959-S3: Sam chose "${choice}", step complete, 0 started, 2 parked (Sam, via console)`);
     expect(woke).toEqual([]);
+  });
+
+  // E948-S287 (he closed E948-S282 starting "a No that names work starts that work"): the card's steps still park, the named work starts
+  it.each([
+    ["No: we search plots that keep 120 m²", "Search plots that keep 120 m²"],
+    ["Keep looking: more Dutch homes, further out", "Keep looking: more Dutch homes, further out"],
+  ])("a No that names work parks the card's steps and starts that work: %s", async (choice, title) => {
+    const { review, woke } = setup();
+    const s3 = await byRef(review, "E959-S3");
+    const r = await review.complete(s3.id, { park: [0, 1], choice });
+    if ("error" in r) throw new Error(r.message);
+    expect(r.item.followupRows?.map((x) => [x.title, x.status])).toEqual([
+      ["Confirm and fix leads N1-N4", "draft"],
+      ["Isolated box per customer", "draft"],
+      [title, "ready"],
+    ]);
+    expect(repo.originLog()[0]).toBe(`Review E959-S3: Sam chose "${choice}", step complete, 1 started, 2 parked (Sam, via console)`);
+    expect(woke).toHaveLength(1);
+  });
+
+  it("a No that names work on a card with no next step starts that work as its own row", async () => {
+    const { review, woke } = setup();
+    const s5 = await byRef(review, "E959-S5");
+    const r = await review.complete(s5.id, { choice: "No: we search plots that keep 120 m²", plan: "Do: buy the Tejeda plot" });
+    if ("error" in r) throw new Error(r.message);
+    expect(r.item.followupRows).toEqual([{ ref: expect.stringMatching(/^E959-S\d+$/), title: "Search plots that keep 120 m²", status: "ready" }]);
+    expect(woke).toHaveLength(1);
   });
 
   it("a Park press on a card with no next step starts no plan row", async () => {

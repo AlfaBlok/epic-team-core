@@ -10,7 +10,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-/** he rejected the Mac sync, the team signs in itself: none of its words or buttons are on the page. */
+/** until he adds a site, the page shows no Mac command or Re-sync (the command lives only in a waiting Add a site row). */
 function expectNoMacSync() {
   const text = document.body.textContent ?? "";
   for (const w of [/Sync browser auth/i, /Get command/, /auth-sync/, /Re-sync/, /Terminal app/, /Mac list/]) expect(text).not.toMatch(w);

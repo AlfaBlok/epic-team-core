@@ -677,6 +677,26 @@ function confirmsOnly(decision: string, label: string): boolean {
   const step = i < 0 ? "" : label.slice(i + 1).trim();
   return !/^(plan|build|start|make|add|ship|fix|try|test|run|write|do|launch|send|go|change|move|redo|rework|book|buy|set up)\b/i.test(step);
 }
+/**
+ * E948-S287 (the owner closed E948-S282 starting it: "a No that names work starts that work"): the same words the server's
+ * press reads (server/src/review/followups.ts namedWork). A No or Keep looking that names new work after its colon parks
+ * the card's own steps and starts that work, so its button reads Keeps going.
+ */
+const NAMES_WORK_ANSWER = /^(?:no|nope|keep looking)\b/i;
+const WORK_VERB = /^(?:search|look|find|plan|build|start|make|add|ship|fix|try|test|run|write|do|launch|send|change|move|redo|rework|book|buy|set up|price|compare|draft|design|research|scout|contact|call|list|go|get|focus|switch|use|show|keep (?:searching|looking))\b/i;
+const DEFERS = /\b(?:later|again|next (?:week|month|year)|remind me|ask me)\b/i;
+const PARK_STEP = /^(?:park|drop|stop|leave|not now|not yet|keep it parked)\b/i;
+export function namedWork(label: string): string | undefined {
+  const i = label.indexOf(":");
+  if (i < 0) return undefined;
+  const answer = label.slice(0, i).trim().replace(/^["'“]+/, "");
+  const step = label.slice(i + 1).trim().replace(/["'”.]+$/, "").trim();
+  if (!step || !NAMES_WORK_ANSWER.test(answer) || PARK_STEP.test(step) || DEFERS.test(step)) return undefined;
+  if (/^keep looking\b/i.test(answer)) return `Keep looking: ${step}`;
+  const work = step.replace(/^(?:(?:instead|then|so),?\s+|we\s+|the team\s+|let'?s\s+|you\s+)+/i, "").trim();
+  if (!WORK_VERB.test(work)) return undefined;
+  return work.charAt(0).toUpperCase() + work.slice(1);
+}
 export type DecisionChoice = { label: string; sub: string; start: boolean; recommended: boolean; goesOn: boolean; fate: string };
 /** `running`: follow-ups already started from this card that are still open (the item's `started`, live or running). */
 export function decisionChoices(face: Pick<CardFace, "decision" | "options" | "next">, running: { title: string; covers?: string }[] = []): DecisionChoice[] | undefined {
@@ -717,7 +737,7 @@ export function decisionChoices(face: Pick<CardFace, "decision" | "options" | "n
   if (!list) return undefined;
   const goesOn = (label: string) => {
     if (running.length) return true;
-    if (parks(label)) return false;
+    if (parks(label)) return !!namedWork(label);
     if (next.length) return !!startTitles;
     return !/:\s*(keep|close)\b/i.test(label) && !confirmsOnly(decision, label);
   };
@@ -726,7 +746,9 @@ export function decisionChoices(face: Pick<CardFace, "decision" | "options" | "n
     const on = goesOn(label);
     const fate = FEEDBACK_OPTION.test(label.trim()) ? "" : on ? KEEPS_GOING : ENDS_HERE;
     const tail = !fate ? "" : on ? `${already} Its next round comes back to you as a new card.` : " This card leaves your inbox and does not come back.";
-    return { label, start: !parks(label), sub: `${subOf(label, !parks(label))}${tail}`, recommended: rec(label), goesOn: on, fate };
+    const work = parks(label) ? namedWork(label) : undefined;
+    const sub = work ? `The team starts: ${work}.${titles ? ` ${titles} ${next.length === 1 ? "stays" : "stay"} parked on the goal.` : ""}` : subOf(label, !parks(label));
+    return { label, start: !parks(label), sub: `${sub}${tail}`, recommended: rec(label), goesOn: on, fate };
   });
   // the team's recommendation leads (filled); with none named, the first option does
   if (!out.some((c) => c.recommended)) out[0].recommended = true;
@@ -1250,7 +1272,10 @@ function ReviewCardBody({ closedRefs, band, ...card }: CardProps & { closedRefs?
       )}
       {/* E948-S278 iteration 2 (vn_3b66bcc6, "A merge is a merge ... We are keeping both into one single card"): every card
           folded into this one shows here whole, its title, what it delivered, its link and its question. */}
-      {!!face.merged?.length && <MergedCards merged={face.merged} item={item} />}
+      {!!face.merged?.length && !face.madeFrom?.length && <MergedCards merged={face.merged} item={item} />}
+      {/* E948-S278 iteration 3 (vn_4d878ee8, "creates a third guy ... and supersedes them"): this card was written new from
+          the cards merged into it; it names them in one quiet line and never shows them stacked. */}
+      {!!face.madeFrom?.length && <MadeFrom parts={face.madeFrom} />}
       {/* vn_e751eeeb: the steps his answer decides, one plain sentence a line (never joined after their own full stops). */}
       {next.length > 0 && choices && (
         <section className="mt-3 text-sm text-foreground/85" data-testid="review-decision-next">
@@ -1464,7 +1489,7 @@ function ReviewCardBody({ closedRefs, band, ...card }: CardProps & { closedRefs?
             {ACTION.duplicate.label}
           </CardButton>
         )}
-        {/*Bad question on every card (never a held post's): it goes back to its owner to rewrite or drop, never an answer. */}
+        {/*Bad question on every card (a held post has its own): it goes back to its owner to rewrite or drop, never an answer. */}
         {item.state === "review" && !item.id.startsWith("post~") && (
           <CardButton variant="outline" {...props("bad")} onClick={() => void act("bad", () => api.badQuestionReviewItem(item.id, feedback.trim())).then((ok) => ok && setFeedback(""))} title={ACTION.bad.hint} data-testid="card-bad-question">
             {ACTION.bad.label}
@@ -1631,6 +1656,10 @@ function PostReviewCardBody(card: CardProps) {
               {/* the third outcome: the held post is not sent. */}
               <Button variant="outline" className={BTN} disabled={busy} title="The post is not sent." onClick={() => setDenyOpen(true)} data-testid="review-deny">
                 ✕ {ACTION.decline.label}
+              </Button>
+              {/* Bad question on a held post too: one press, never sent, back to its writer to rewrite or drop. */}
+              <Button variant="outline" className={BTN} {...props("bad")} title={ACTION.bad.postHint} onClick={() => void act("bad", () => api.badQuestionReviewItem(item.id, ""))} data-testid="card-bad-question">
+                {ACTION.bad.label}
               </Button>
             </div>
   );
@@ -1889,6 +1918,16 @@ export function MergedCards({ merged, item }: { merged: MergedCard[]; item: Pick
         </div>
       ))}
     </section>
+  );
+}
+
+/** E948-S278 iteration 3: the cards a merged card was made from, one quiet line (their content is all in the card above). */
+export function MadeFrom({ parts }: { parts: { ref: string; title: string }[] }) {
+  return (
+    <p className="m-0 mt-3 border-t pt-2 text-xs leading-snug text-muted-foreground" data-testid="review-made-from">
+      {`One card made from ${parts.length === 2 ? "two" : parts.length} cards, everything they held is above: `}
+      {parts.map((p) => p.title.replace(/\.$/, "")).join(" · ")}
+    </p>
   );
 }
 

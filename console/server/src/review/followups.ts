@@ -66,6 +66,28 @@ export function parksPress(label: string): boolean {
   return PARK_ANSWER.test(answer) || PARK_STEP.test(step);
 }
 
+/**
+ * E948-S287 (the owner closed E948-S282 starting it: "a No that names work starts that work"; the Tejeda card's
+ * "No: we search plots that keep 120 m²" read Ends here): a No that names new work after its colon, or a Keep looking
+ * with words after it, still parks the card's own next steps, and starts the work it names as one new row. A No that
+ * only defers or leaves things ("No: keep it as is", "No: park it", "No: ask me again later") names no work.
+ * The web's review.tsx namedWork reads the same words for the button's Keeps going line.
+ */
+const NAMES_WORK_ANSWER = /^(?:no|nope|keep looking)\b/i;
+const WORK_VERB = /^(?:search|look|find|plan|build|start|make|add|ship|fix|try|test|run|write|do|launch|send|change|move|redo|rework|book|buy|set up|price|compare|draft|design|research|scout|contact|call|list|go|get|focus|switch|use|show|keep (?:searching|looking))\b/i;
+const DEFERS = /\b(?:later|again|next (?:week|month|year)|remind me|ask me)\b/i;
+export function namedWork(label: string): string | undefined {
+  const i = label.indexOf(":");
+  if (i < 0) return undefined;
+  const answer = label.slice(0, i).trim().replace(/^["'“]+/, "");
+  const step = label.slice(i + 1).trim().replace(/["'”.]+$/, "").trim();
+  if (!step || !NAMES_WORK_ANSWER.test(answer) || PARK_STEP.test(step) || DEFERS.test(step)) return undefined;
+  if (/^keep looking\b/i.test(answer)) return `Keep looking: ${step}`;
+  const work = step.replace(/^(?:(?:instead|then|so),?\s+|we\s+|the team\s+|let'?s\s+|you\s+)+/i, "").trim();
+  if (!WORK_VERB.test(work)) return undefined;
+  return work.charAt(0).toUpperCase() + work.slice(1);
+}
+
 export function parseFollowups(cell: string | undefined): FollowupsCell {
   const out: FollowupsCell = { started: [], suggested: [] };
   const m = cell ? LABEL.exec(cell) : null;

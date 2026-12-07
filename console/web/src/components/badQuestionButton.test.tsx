@@ -98,4 +98,31 @@ describe("Bad question on every inbox card", () => {
     fireEvent.click(within(card).getByTestId("card-bad-question"));
     await waitFor(() => expect(spy).toHaveBeenCalledWith("rv_bad", ""));
   });
+
+  it("a held post has it too, beside Schedule and Decline: one press, back to its writer, never sent", async () => {
+    const item: ReviewItem = {
+      id: "post~social~P-0063", kind: "post", title: "TEST post", liveUrl: "/posts/social/P-0063", ref: "P-0063", repo: "social", path: "data/posts.md", state: "review", status: "held", createdAt: "2026-12-07", milestoneId: "ms_c", verdict: { kind: "card" },
+      post: { tenantId: "social", repo: "social", id: "P-0063", kind: "post", platform: "Reddit", community: "r/test", slot: "2099-11-04 09:00", title: "TEST post", text: "Words.", images: [], project: { name: "TEST social", url: "https://social.example.com/" }, campaign: "Week 1", pageUrl: "/posts/social/P-0063" },
+    } as ReviewItem;
+    vi.spyOn(api, "listReviewItems").mockImplementation(async (q?: { state?: string }) => (q?.state ? [] : [item]));
+    const spy = vi.spyOn(api, "badQuestionReviewItem").mockResolvedValue({ ...item, state: "relaunched" });
+    const schedule = vi.spyOn(api, "completeReviewItem");
+    const deny = vi.spyOn(api, "denyReviewItem");
+    render(
+      <MemoryRouter>
+        <WaitingForReview fold="review" />
+      </MemoryRouter>,
+    );
+    const card = await screen.findByTestId("review-card");
+    expect(card.getAttribute("data-kind")).toBe("post");
+    expect(within(card).getByTestId("review-schedule")).toBeTruthy();
+    expect(within(card).getByTestId("review-deny")).toBeTruthy();
+    const b = within(card).getByTestId("card-bad-question");
+    expect(b.textContent).toBe(ACTION.bad.label);
+    expect(b.getAttribute("title")).toBe(ACTION.bad.postHint);
+    fireEvent.click(b);
+    await waitFor(() => expect(spy).toHaveBeenCalledWith("post~social~P-0063", ""));
+    expect(schedule).not.toHaveBeenCalled();
+    expect(deny).not.toHaveBeenCalled();
+  });
 });

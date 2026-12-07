@@ -17,7 +17,7 @@ import { createPagesReader, pageParentProblem } from "../pagesIndex.js";
 import { splitCardFiles } from "../desk/attachLimits.js";
 import { activeMark, noteMarksOf, type NoteMark } from "./noteMarks.js";
 import { pageNotesFor, pageNotesOf, type PageNote } from "./pageNotes.js";
-import { cardFor, goalSentenceOf, mergedCard, mergedInto, plainName, plainNamesOf, projectOf, repoCards, screenshotPath, targetGoals, treeOf, type CardFace, type TargetGoal, type Sibling } from "./face.js";
+import { cardFor, goalSentenceOf, madeFromOf, mergedCard, mergedInto, plainName, plainNamesOf, projectOf, repoCards, screenshotPath, targetGoals, treeOf, type CardFace, type TargetGoal, type Sibling } from "./face.js";
 import { ownerName } from "../identity.js";
 import { askedOutput, cutUrgentLead, readyOf, rowLabelledUrgent, SMALL_SURE } from "./ready.js";
 import { aboutOf } from "../inbox/about.js";
@@ -739,11 +739,15 @@ export function computeReviewRows(store: Pick<Store, "listMilestones">, reposRoo
                 })(),
                 // E948-S278 iteration 2 (vn_3b66bcc6, "We are keeping both into one single card"): each folded card, whole
                 ...(() => {
+                  // iteration 3 (vn_4d878ee8): once the merged card is written (`made_from:` names every folded row), it is
+                  // the one card he reads; until then each folded card stays whole under it, so nothing is lost meanwhile
+                  const made = madeFromOf(card.madeFrom);
                   const merged = (foldsInto.get(r.id) ?? []).flatMap((f) => {
                     const fc = cardFor(g.dir, f.rel, f.id, f.cells, cards);
                     const m = fc ? mergedCard(f.id, fc.fields, evidenceLabelOf(fc.fields)) : undefined;
                     return m ? [m] : [];
                   });
+                  if (made.length && merged.every((m) => made.some((x) => x.ref === m.ref))) return { madeFrom: made };
                   return merged.length ? { merged } : {};
                 })(),
                 ...(card.options?.length ? { options: card.options } : {}),

@@ -290,6 +290,8 @@ export interface CardFace {
   ready?: { why: "ready" | "deadline" | "urgent" | "output" | "asked"; whyText: string; where: string; url: string };
   /** E948-S278 (vn_3b66bcc6, "We are keeping both into one single card"): every card folded into this one, kept whole. */
   merged?: MergedCard[];
+  /** E948-S278 iteration 3 (vn_4d878ee8): this card was written new from these cards and supersedes them (server face.ts madeFrom). */
+  madeFrom?: { ref: string; title: string }[];
 }
 
 /** a card folded into another, shown whole inside it (server review/face.ts MergedCard). */

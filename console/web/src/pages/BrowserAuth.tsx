@@ -58,7 +58,7 @@ export const profileNameOf = (s: AuthSite) => s.profileLabel ?? s.sourceProfile;
  * the Mac 'Sync browser auth' path, so this page never offers its command, its Get command button or a Re-sync: it
  * shows the sign-ins the team holds, and a row can still be cleared.
  */
-export const TEAM_SIGNS_IN = "The team signs in itself with the Team Browser and the logins in Bitwarden. A site only your own browser gets into: add it above and send it with one tap.";
+export const TEAM_SIGNS_IN = "The team signs in itself with the Team Browser and the logins in Bitwarden. A site only your own browser gets into: add it above and run its one command on your Mac.";
 
 const EGRESS_POLL_MS = 30_000;
 

@@ -21,7 +21,7 @@ export const ACTION = {
   // The owner's note on a card, 6 Dec 01:55Z: "I want a button to signal bad question. I don't get this card".
   // One press takes the card off his inbox, sends it back to its owner to rewrite or drop (never an answer, never done),
   // with his words from the note box when he wrote or said some, and is counted per team per week.
-  bad: { label: "Bad question", hint: "It leaves your inbox. Its owner rewrites it or drops it. Words in the box go with it.", said: "Sent back as a bad question", words: "bad question" },
+  bad: { label: "Bad question", hint: "It leaves your inbox. Its owner rewrites it or drops it. Words in the box go with it.", said: "Sent back as a bad question", words: "bad question", postHint: "It is not sent. Its writer rewrites it or drops it." },
   decline: { label: "Decline", hint: "It closes as a no. A reason is optional.", placeholder: "Why not? (optional) Your words are kept with it." },
 } as const;
 

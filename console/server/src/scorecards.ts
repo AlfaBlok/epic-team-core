@@ -154,6 +154,20 @@ const LIVE_SOURCES = new Map<string, LiveSource>();
 export function registerLiveKeyResult(kind: string, source: LiveSource): void {
   LIVE_SOURCES.set(kind, source);
 }
+/**
+ * when a live key result was last stamped, per spec and answer. An unchanged answer keeps its stamp for up to
+ * an hour, so a rebuild that read the same count sends the same bytes (the same ETag, a 304) instead of a new 1.18 MB
+ * answer that differs only in this one time; a changed answer, or an hour gone, stamps it again.
+ */
+const LIVE_RESTAMP_MS = 3600_000;
+const liveStamps = new Map<string, { answer: string; at: number }>();
+export function liveMeasuredAt(key: string, a: { value: string; state: string; note?: string }, now = Date.now()): string {
+  const answer = JSON.stringify([a.value, a.state, a.note ?? null]);
+  const was = liveStamps.get(key);
+  if (was && was.answer === answer && now - was.at < LIVE_RESTAMP_MS) return new Date(was.at).toISOString();
+  liveStamps.set(key, { answer, at: now });
+  return new Date(now).toISOString();
+}
 /** every key result with a `live` spec read now: its value and colour replace the file's; a failed read keeps them. */
 export async function applyLiveKeyResults<T extends { nodes: ScorecardNode[] }>(body: T): Promise<T> {
   const all: ScorecardRow[] = [];
@@ -173,7 +187,7 @@ export async function applyLiveKeyResults<T extends { nodes: ScorecardNode[] }>(
         if (!a) return;
         r.value = a.value;
         r.state = a.state;
-        r.measuredAt = new Date().toISOString();
+        r.measuredAt = liveMeasuredAt(`kr:${JSON.stringify(spec)}`, a);
         if (a.note) r.note = a.note;
         else delete r.note;
       } catch {
@@ -566,8 +580,9 @@ export function buildScorecards(
         ...(r.source ? { source: r.source } : {}),
         ...(r.by ? { by: r.by } : {}),
         ...(r.note || live?.note ? { note: r.note ?? live?.note } : {}),
-        // a line read live is measured now (it read "nothing measures this yet" though its check reads it).
-        ...(live ? { measuredAt: new Date().toISOString() } : {}),
+        // a line read live is measured now (it read "nothing measures this yet" though its check reads it); an
+        // unchanged reading keeps its stamp up to an hour, so an unchanged answer keeps its ETag.
+        ...(live ? { measuredAt: liveMeasuredAt(`line:${p.id}:${live.label}`, live) } : {}),
         work: (Array.isArray(r.work) ? r.work : []).filter((c): c is string => typeof c === "string" && !!c.trim()).map((c) => {
           const m = /^([\w.-]+):(.+)$/.exec(c.trim());
           const [rr, code] = m ? [m[1], m[2]] : [repo, c.trim()];
@@ -605,8 +620,9 @@ export function buildScorecards(
         ...(k.target ? { target: k.target } : {}),
         ...(k.doneMeans ? { doneMeans: k.doneMeans.replace(/^[\w.-]+:/, "") } : {}),
         ...(!ticked && k.live && typeof k.live === "object" && typeof k.live.kind === "string" ? { live: k.live } : {}),
-        // a ticked box is read from its spine now; otherwise the daily measure's stamp, none when nothing measures it
-        ...(ticked ? { measuredAt: new Date().toISOString() } : typeof k.measuredAt === "string" && k.measuredAt ? { measuredAt: k.measuredAt } : {}),
+        // a ticked box is read from its spine now (its stamp kept up to an hour while it stays ticked, so an unchanged
+        // answer keeps its ETag); otherwise the daily measure's stamp, none when nothing measures it
+        ...(ticked ? { measuredAt: liveMeasuredAt(`box:${p.id}:${k.doneMeans}`, { value: "done", state: "green" }) } : typeof k.measuredAt === "string" && k.measuredAt ? { measuredAt: k.measuredAt } : {}),
         ...(krEvidence(k.evidence) ? { evidence: krEvidence(k.evidence) } : {}),
         ...(krFrom(k.targetFrom, k.fromUrl) ? { from: krFrom(k.targetFrom, k.fromUrl) } : {}),
         ...(k.decides === true ? { decides: true } : {}),

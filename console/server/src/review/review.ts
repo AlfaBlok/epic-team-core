@@ -30,7 +30,7 @@ import type { NoteMark } from "./noteMarks.js";
 import { CARD_FIELDS_RULE, FEATURE_LIST_RULE } from "./cardRule.js";
 import { parsePostCardId, type PostCard, type PostCardInfo, type PostReview, type PostWriteResult } from "./postCards.js";
 export { CARD_FIELDS_RULE, FEATURE_LIST_RULE };
-import { addDecisionRow, addSwitchedOnRow, closeGoalStatus, parkProposedGoal, parksPress, readyProposedGoal, releaseWaiting, reopenGoalStatus, setSwitchedCell, tickDoneMeans, writeFollowups, type FollowupPick, type FollowupRow, type Suggestion } from "./followups.js";
+import { addDecisionRow, addSwitchedOnRow, closeGoalStatus, namedWork, parkProposedGoal, parksPress, readyProposedGoal, releaseWaiting, reopenGoalStatus, setSwitchedCell, tickDoneMeans, writeFollowups, type FollowupPick, type FollowupRow, type Suggestion } from "./followups.js";
 import { targetGoals } from "./face.js";
 import { AttachError, ATTACH_MAX_PER_MESSAGE } from "../desk/attachLimits.js";
 import type { Attachments } from "../desk/attachments.js";
@@ -913,6 +913,9 @@ export function createReview(db: DB, o: ReviewOptions) {
     // what is live; it has nothing to build, so it starts no "Do: Does …?" row. A Yes that names work still starts one.
     const confirms = !!chose && !!pick.plan && confirmsCheck(decisionWords(pick.plan), chose);
     if (chose && pick.plan && !sug.length && !keeps && !confirms && !parkPressed) picks.push({ title: decisionWords(pick.plan), why: `you chose ${chose}`, start: true });
+    // E948-S287: a No that names work ("No: we search plots that keep 120 m²") parks the card's steps and starts that work
+    const work = chose && parkPressed ? namedWork(chose) : undefined;
+    if (work && !picks.some((p) => p.start && p.title.toLowerCase() === work.toLowerCase())) picks.push({ title: work, why: `you chose ${chose}`, start: true });
     const by = who();
     let made: FollowupRow[] = [];
     let released: string[] = [];
@@ -1319,7 +1322,7 @@ export function createReview(db: DB, o: ReviewOptions) {
    * (closed, never done); a held post is not posted (Don't post). Nobody is woken: there is no next round.
    */
   async function deny(id: string, reason: string, opts: { duplicate?: boolean; badQuestion?: boolean } = {}): Promise<ActionResult> {
-    if (opts.badQuestion && !parsePostCardId(id)) return badQuestion(id, reason);
+    if (opts.badQuestion) return parsePostCardId(id) ? badQuestionPost(id, reason) : badQuestion(id, reason);
     if (parsePostCardId(id)) return postAction(o.posts?.(), (p) => p.deny(id));
     if (opts.duplicate) return duplicate(id, reason);
     const r = fresh(id);
@@ -1470,6 +1473,25 @@ export function createReview(db: DB, o: ReviewOptions) {
       }
     }
     return { item: { ...item, state: "relaunched", status: `active (relaunched by ${by} ${at.slice(0, 10)}: ${words})`, ...(w.write.sha ? { sha: w.write.sha } : {}) } };
+  }
+
+  /**
+   * Bad question on a held post. Never scheduled, never declined for him: the post goes back to its writer as a
+   * new iteration whose words say "bad question: rewrite this card or drop it" (his reason after them), so the Writer (or
+   * the Engager, for a reply) is woken to rewrite it or drop it. Counted per team per week like every Bad question press.
+   */
+  async function badQuestionPost(id: string, reason: string): Promise<ActionResult> {
+    const r = await postAction(o.posts?.(), (p) => p.relaunch(id, badQuestionWords(reason)));
+    if ("error" in r) return r;
+    const it = r.item as ReviewItem & { post?: { title?: string; text?: string; repo?: string; id?: string } };
+    const team = it.milestoneId ? store.getMilestone(it.milestoneId)?.title : undefined;
+    const what = (it.post?.title || it.title || it.post?.text || BAD_QUESTION_LABEL).slice(0, 200);
+    try {
+      await o.onBadQuestion?.()?.({ ref: it.ref ?? id, ...(it.repo ? { repo: it.repo } : {}), ...(it.post?.id ? { row: it.post.id } : {}), ...(team ? { team } : {}), what, ...(reason.trim() ? { words: reason.trim() } : {}), kind: "card", at: new Date().toISOString() });
+    } catch {
+      /* the post is back with its writer; only the weekly count misses it */
+    }
+    return r;
   }
 
   /** a post card's Schedule or New iteration, through the social writer; the card leaves the list at once. */

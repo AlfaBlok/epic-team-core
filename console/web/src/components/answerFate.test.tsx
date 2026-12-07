@@ -37,4 +37,17 @@ describe("E948-S282 each answer says if it comes back", () => {
     const cs = decisionChoices({ decision: "Do we go? We recommend yes.", options: ["Yes: go", "No: say what to change"], next: [] })!;
     expect(cs.find((c) => c.label.startsWith("No"))!.fate).toBe("");
   });
+  // E948-S287 (he closed E948-S282 starting "a No that names work starts that work")
+  it("a No that names work keeps going: it starts that work and the card's own steps stay parked", () => {
+    const cs = decisionChoices({
+      decision: "Do we price the Tejeda town hall plot? We recommend yes.",
+      options: ["Yes: price the Tejeda plot", "No: we search plots that keep 120 m²"],
+      next: [step("price the Tejeda town hall plot")],
+    })!;
+    const no = cs.find((c) => c.label.startsWith("No"))!;
+    expect(no.fate).toBe(KEEPS_GOING);
+    expect(no.start).toBe(false);
+    expect(no.sub).toMatch(/^The team starts: Search plots that keep 120 m²\. price the Tejeda town hall plot stays parked on the goal\./);
+    expect(decisionChoices({ decision: "Do we go? We recommend yes.", options: ["Yes: go", "No: keep it as is"], next: [] })!.find((c) => c.label.startsWith("No"))!.fate).toBe(ENDS_HERE);
+  });
 });

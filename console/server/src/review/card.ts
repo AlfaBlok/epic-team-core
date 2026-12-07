@@ -115,6 +115,12 @@ export interface CardFields {
   exampleOf?: string;
   /** The ask this row fed: once that ask is answered, the row closes itself. */
   fed?: string;
+  /**
+   * E948-S278 iteration 3 (vn_4d878ee8, "creates a third guy ... and supersedes them"): `made_from:` the cards this
+   * merged card was made from, one `<row>: <its title>` a line (scripts/card_merge.py writes it). The inbox then shows
+   * this card alone, never the parts stacked under it.
+   */
+  madeFrom?: string[];
   /** `from:` the persona that sent it, with `from settings:`, `from line:` and `runs:`. */
   from?: CardFrom;
   /**
@@ -187,6 +193,7 @@ const KEYS: [RegExp, keyof CardFields | "skip"][] = [
   [/^(source|where it came from|where it comes from|came from|comes from|origin|raised by)$/, "source"],
   [/^(decision|the decision|you decide|your decision|decide|the ask for you|your call)$/, "decision"],
   [/^(options|choices|buttons|decision options)$/, "options"],
+  [/^(made from|merged from)$/, "madeFrom"],
   [/^(objective|objectives|serves|serves objective)$/, "objective"],
   [/^(deadline|due|due by|reply by|answer by)$/, "deadline"],
   [/^(ready|ready at|where it is|find it at)$/, "ready"],
@@ -280,15 +287,15 @@ export function parseCard(text: string): CardFields | undefined {
   const fm = frontMatter(text);
   if (!fm) return undefined;
   const out: CardFields = { delivered: [], next: [] };
-  let list: "delivered" | "next" | "options" | undefined;
+  let list: "delivered" | "next" | "options" | "madeFrom" | undefined;
   let any = false;
   for (const raw of fm) {
     if (!raw.trim() || /^\s*#/.test(raw)) continue;
     const item = /^\s*[-*]\s+(.*)$/.exec(raw);
     if (item && list) {
-      if (list === "options") {
+      if (list === "options" || list === "madeFrom") {
         const o = unquote(item[1]);
-        if (o) (out.options ??= []).push(o);
+        if (o) (out[list] ??= []).push(o);
       } else if (list === "delivered") {
         const d = deliveredOf(item[1]);
         if (d) out.delivered.push(d);
@@ -317,6 +324,10 @@ export function parseCard(text: string): CardFields | undefined {
     const v = unquote(kv[2]);
     if (key === "next" && /^none\.?$/i.test(v)) {
       out.nextNone = true;
+      continue;
+    }
+    if (key === "madeFrom") {
+      list = "madeFrom";
       continue;
     }
     if (key === "options") {
@@ -433,6 +444,10 @@ export function hasVerb(text: string): boolean {
  * decision 30). One place, so the rule text every brief carries (cardRule.ts) and the gate never disagree.
  */
 export const CARD_LIMITS = { title: 12, goal: 12, deliveredMin: 1, deliveredMax: 3, delivered: 12, source: 20, decision: 15, next: 12, after: 12, name: 8, look: 14 } as const;
+
+/** the most delivered lines a card may have: three, or six on a card made from others (`made_from:`, E948-S278). */
+export const MERGED_DELIVERED_MAX = 6;
+export const deliveredMaxOf = (c: { madeFrom?: string[] }): number => ((c.madeFrom?.length ?? 0) > 1 ? MERGED_DELIVERED_MAX : CARD_LIMITS.deliveredMax);
 
 /** What is not plain in one card text, or undefined (no `;`, `(`, `/`, `|` outside links; no row code, path or "approve"). */
 export function plainProblem(label: string, text: string, max: number): string | undefined {
@@ -556,7 +571,9 @@ export function gateProblems(g: GateInput): string[] {
   }
   add(need(c.goal, "the goal of this task"));
   if (c.goal) add(plainProblem("the goal of this task", c.goal, CARD_LIMITS.goal));
-  if (c.delivered.length < CARD_LIMITS.deliveredMin || c.delivered.length > CARD_LIMITS.deliveredMax) out.push(`it has ${c.delivered.length} delivered lines, it needs ${CARD_LIMITS.deliveredMin} to ${CARD_LIMITS.deliveredMax}`);
+  // E948-S278 iteration 3 ("includes everything they had"): a card made from others keeps their points, up to six lines
+  const most = deliveredMaxOf(c);
+  if (c.delivered.length < CARD_LIMITS.deliveredMin || c.delivered.length > most) out.push(`it has ${c.delivered.length} delivered lines, it needs ${CARD_LIMITS.deliveredMin} to ${most}`);
   c.delivered.forEach((d, i) => add(plainProblem(`delivered line ${i + 1}`, d.text, CARD_LIMITS.delivered)));
   add(need(g.project, "the project name"));
   if (g.project) add(plainProblem("the project name", g.project, 8));

@@ -19,7 +19,7 @@ import { HTTPException } from "hono/http-exception";
 import type { ZodSchema, z } from "zod";
 import { createTactics } from "./tactics.js";
 import { DEFAULT_TENANT, defaultDbPath, ensureTenancy, openDb, type DB } from "./db.js";
-import { createStore, forTenant, UnknownReference, type Milestone, type Persona, type Run } from "./store.js";
+import { createStore, forTenant, UnknownReference, type Milestone, type Persona, type Run, type Store } from "./store.js";
 import * as s from "./schemas.js";
 import { logToggle, toggleActorFor, worldToggleRefusal } from "./assignmentToggle.js";
 import { locate } from "./adapters/milestone.js";
@@ -167,6 +167,7 @@ import { anthropicPairJudge, borderlinePairs, callOf, EPIC_JUDGE_SYSTEM, EPIC_SU
 import { anthropicSpokenJudge, mountSpokenAnswers } from "./inbox/spokenAnswers.js";
 import type { WaitingItem } from "./inbox/waiting.js";
 import { anthropicStoreFile, ANTHROPIC_TEXT_MODEL, textModelProvider } from "./textModel.js";
+import { anthropicMerger, mergeCards, type MergeCall, type MergePart } from "./review/cardMerge.js";
 import { anthropicQcJudge, mountQcJudge, type QcJudge } from "./review/qc.js";
 import { secretFromFile } from "./auth/signedHook.js";
 import { createTokenWatch, type TokenFile, type TokenWatch } from "./t3/tokenWatch.js";
@@ -537,6 +538,8 @@ export function createApp(
     sameMeaningJudge?: PairJudge;
     /** E948-S206 round 3: the judge of two cards of one epic (tests pass their own). */
     sameSubjectJudge?: PairJudge;
+    /** E948-S278 iteration 3: the card merger (tests pass a fake; default Claude Haiku on the console key). */
+    cardMerger?: MergeCall;
     indexer?: { mode: IndexerLaunchMode; port: string | number; revision?: string; onLaunched?: (h: IndexerHandle) => void };
     readModel?: {
       mode?: "worker" | "in-process" | "none";
@@ -2300,13 +2303,31 @@ export function createApp(
   // one build shared by every reader for 20 s (the kept answer below, the idle marks, the objectives block, key results):
   // each was its own full build, about 0.25 s of CPU on a quiet host, seconds on a busy one.
   const scorecardsBuilt = answerCache<ScorecardsBody>({ ttlMs: 20_000 });
+  // the home scorecards are one answer for every reader, so they are built as the console, never inside the request
+  // that happened to ask first. Inside a request the store reads only that caller's world: a build started from the
+  // owner's social world lost the home world's milestones and one from the home world lost the social world's, so each
+  // epic's milestone and teams blinked in and out between builds and the 1.18 MB answer changed every few minutes.
+  // Its milestones are the owner's own worlds' (the home world and every internal one), never a customer's or a tester's.
+  const ownWorldsStore = createStore(db, { tenant: tenantScope });
+  const ownWorldIds = () =>
+    new Set([DEFAULT_TENANT, ...(db.prepare("SELECT id FROM tenants WHERE plan = 'internal'").all() as { id: string }[]).map((t) => t.id)]);
+  const ownWorldsMilestones: Pick<Store, "listMilestones" | "listAssignments" | "getPersona"> = {
+    listMilestones: (f) => {
+      const own = ownWorldIds();
+      return ownWorldsStore.listMilestones(f).filter((m) => own.has(ownWorldsStore.worldOfMilestone(m.id)));
+    },
+    listAssignments: (f) => ownWorldsStore.listAssignments(f),
+    getPersona: (id) => ownWorldsStore.getPersona(id),
+  };
   const scorecardsNow = () =>
-    scorecardsBuilt.get("home", async () => {
-      const job: ScorecardsJob = { body: withMilestones(await pursuits.get(), store, pursuitEffort), reposRoot: read.reposRoot, homeDir: pursuits.homeDir() ?? undefined, homeRepo: homeRepo() };
-      const done = await runOffOrHere<ScorecardsDone>("scorecards", job);
-      scorecardFiles = done.files;
-      return applyLiveKeyResults(done.body);
-    });
+    outsideRequest(() =>
+      scorecardsBuilt.get("home", async () => {
+        const job: ScorecardsJob = { body: withMilestones(await pursuits.get(), ownWorldsMilestones, pursuitEffort), reposRoot: read.reposRoot, homeDir: pursuits.homeDir() ?? undefined, homeRepo: homeRepo() };
+        const done = await runOffOrHere<ScorecardsDone>("scorecards", job);
+        scorecardFiles = done.files;
+        return applyLiveKeyResults(done.body);
+      }),
+    );
   // objectives below green, idle or not: the idle pill, and the Delivery Manager's regular wake reads its milestone's.
   const idleWatch = createIdleWatch({
     scorecards: scorecardsNow,
@@ -2328,7 +2349,8 @@ export function createApp(
   // the request only sends bytes. Rebuilt when a spine, a scorecard file or the objectives file changes (checked every
   // 15 s, at most one build a minute) and every 3 minutes whatever changed (milestones, asks, idle marks).
   const keptScorecards = keptJson({
-    build: async () => greenHistory(await idleWatch.decorate(await scorecardsNow())),
+    // as the console: the idle marks read milestones and runs, which a request's world would narrow
+    build: () => outsideRequest(async () => greenHistory(await idleWatch.decorate(await scorecardsNow()))),
     checkMs: 15_000,
     minGapMs: 60_000,
     everyMs: 3 * 60_000,
@@ -2795,6 +2817,26 @@ export function createApp(
       return c.json({ sure: epic ? EPIC_SURE : MEANING_SURE, border: MEANING_BORDER, ...(epic ? { epic: true } : {}), verdicts: verdicts.map((v) => ({ key: v.key, same: v.same, confidence: v.confidence, call: v.call })) });
     } catch (e) {
       return c.json({ error: String((e as Error)?.message ?? e).slice(0, 300) }, 502);
+    }
+  });
+  // E948-S278 iteration 3 (vn_4d878ee8, "creates a third guy ... the mixture of the two"): one new card from the cards
+  // folded together (scripts/card_merge.py writes it into the repo; the key stays here)
+  api.post("/cards/merge", async (c) => {
+    const b = (await c.req.json().catch(() => ({}))) as { parts?: unknown };
+    const str = (v: unknown, n = 2000) => (typeof v === "string" ? v.slice(0, n) : undefined);
+    const parts: MergePart[] = (Array.isArray(b.parts) ? b.parts : []).slice(0, 8).flatMap((p: Record<string, unknown>) => {
+      const ref = str(p?.ref, 40);
+      const title = str(p?.title, 400);
+      if (!ref || !title) return [];
+      const list = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string").map((x) => x.slice(0, 600)).slice(0, 12) : []);
+      return [{ ref, title, goal: str(p.goal), source: str(p.source), delivered: list(p.delivered), evidence: str(p.evidence), look: str(p.look), decision: str(p.decision), options: list(p.options) }];
+    });
+    if (parts.length < 2) return c.json({ error: "parts: two cards or more, each {ref, title, delivered, …}" }, 400);
+    try {
+      const r = await mergeCards(opts.cardMerger ?? anthropicMerger(anthropicKey), parts);
+      return c.json(r);
+    } catch (e) {
+      return c.json({ error: String((e as Error)?.message ?? e).slice(0, 600) }, 502);
     }
   });
   api.get("/inbox/same-meaning", (c) => c.json({ sure: MEANING_SURE, border: MEANING_BORDER, epicSure: EPIC_SURE, borderline: borderlinePairs().slice(0, 100), merged: mergedPairs().slice(0, 100), sameSubject: epicMerged().slice(0, 100) }));

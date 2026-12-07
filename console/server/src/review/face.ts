@@ -66,6 +66,11 @@ export interface CardFace {
    * came from, what it delivered, its link and its question. The fold keeps one card on his list, never less content.
    */
   merged?: MergedCard[];
+  /**
+   * E948-S278 iteration 3 (vn_4d878ee8, "creates a third guy that is not either one ... and supersedes them"): this card
+   * IS the merge, written new from every card folded into it (its `made_from:`); the parts are named here, never shown.
+   */
+  madeFrom?: { ref: string; title: string }[];
 }
 
 /** a card folded into another one, shown whole inside it (E948-S278). */
@@ -95,6 +100,13 @@ export function mergedCard(ref: string, card: CardFields, evidenceLabel: string)
     ...(card.decision ? { decision: card.decision } : {}),
   };
 }
+
+/** `made_from:` lines (`<row>: <title>`) as refs and titles. */
+export const madeFromOf = (lines: string[] | undefined): { ref: string; title: string }[] =>
+  (lines ?? []).flatMap((l) => {
+    const m = /^([A-Z][A-Z0-9]*-[A-Z]*\d+)\s*:\s*(.*)$/.exec(l.trim());
+    return m ? [{ ref: m[1], title: m[2].trim() }] : [];
+  });
 
 /** a goal a follow-up names (`in:` or a spine file), found in the repo's docs/spines. */
 export interface TargetGoal {
