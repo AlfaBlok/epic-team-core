@@ -274,3 +274,20 @@ export function reachedInboxAt(o: { entered?: string; gatePassed?: string; snooz
   if (Number.isFinite(back) && back <= (o.now ?? Date.now()) && back > at) at = back;
   return new Date(at).toISOString();
 }
+
+/**
+ * (the owner, 7 Dec ~00:45Z, his phone card read "54 min in inbox": "This now shows and it says that it's been
+ * one hour in the inbox. It's not true, man."): a card's age counts from when he first saw it, not from when the server
+ * listed it. A sight belongs to one stay in his inbox: this is that stay's start, the time its row turned `review`
+ * (`entered`), or the end of a snooze he set when that came later. A sight from an earlier stay (before the snooze, or
+ * before the card was sent back and came back) does not count. Undefined when nothing is known.
+ */
+export function seenEpoch(o: { entered?: string; inboxAt?: string; snoozeEnd?: string; now?: number }): string | undefined {
+  const t = (s?: string) => (s ? Date.parse(/^\d{4}-\d{2}-\d{2}$/.test(s) ? `${s}T00:00:00Z` : s) : NaN);
+  const entered = t(o.entered);
+  let at = Number.isFinite(entered) ? entered : t(o.inboxAt);
+  if (!Number.isFinite(at)) return undefined;
+  const back = t(o.snoozeEnd);
+  if (Number.isFinite(back) && back <= (o.now ?? Date.now()) && back > at) at = back;
+  return new Date(at).toISOString();
+}

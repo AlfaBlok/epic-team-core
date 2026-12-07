@@ -1,6 +1,6 @@
 import { execFile } from "../spawnHost.js";
 import { runnerDispatcher, type Dispatcher } from "./dispatcher.js";
-import { type HostId, workerHost } from "../identity.js";
+import { type HostId, homeRepo, workerHost } from "../identity.js";
 
 /**
  * pick on the LAUNCH host. A persona whose thread launches on the worker server asks the worker server's own dispatcher client
@@ -68,6 +68,26 @@ export function hostDispatchersFromEnv(t: SshTarget | undefined, env: NodeJS.Pro
   if (!t || env.CONSOLE_VPS3_DISPATCHER === "0") return undefined;
   return { [workerHost()]: vps3Dispatcher(t, { remote: env.CONSOLE_VPS3_DISPATCHER || undefined }) };
 }
+
+/**
+ * a queued worker's own worktree on the worker server, made before its thread launches, so no worker ever starts
+ * in (and commits into) the console's shared checkout. Runs the home repo's `scripts/<worker host>_disk.py worktree
+ * <repo> <name>` there over the same ssh access (the main disk, slim, fetched from origin); its last stdout line is the new path.
+ */
+export const WORKTREE_CLIENT = (): string => `python3 "$HOME/github/${homeRepo()}/scripts/${workerHost()}_disk.py" worktree`;
+export function sshWorktree(t: SshTarget, o: { exec?: Exec; timeoutMs?: number; remote?: string } = {}): (repo: string, name: string) => Promise<string> {
+  const exec = o.exec ?? sshExec;
+  return async (repo, name) => {
+    const out = await exec(sshArgv(t, o.remote || WORKTREE_CLIENT(), [repo, name]), o.timeoutMs ?? 180_000);
+    const path = out.trim().split("\n").pop()?.trim() ?? "";
+    if (!path.startsWith("/")) throw new Error(`worktree ${repo} ${name}: no path in ${JSON.stringify(out.slice(-200))}`);
+    return path;
+  };
+}
+
+/** the worker's worktree name: its row, then `-w` and its run id's first 8 hex (a re-launch never meets an old checkout). */
+export const workerWorktreeName = (ticket: string, runId: string): string =>
+  `${ticket.replace(/[^A-Za-z0-9-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60) || "worker"}-w${runId.replace(/^run_/, "").replace(/[^a-f0-9]/gi, "").slice(0, 8)}`;
 
 /** the worker server's /proc/meminfo over the same ssh access (the worker ceiling's room reading). */
 export function sshMeminfo(t: SshTarget, o: { exec?: Exec; timeoutMs?: number } = {}): () => Promise<string> {

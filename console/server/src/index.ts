@@ -20,7 +20,7 @@ import { createStore } from "./store.js";
 import { McpT3Client } from "./t3/client.js";
 import { gitRunner } from "./cycle/repoPull.js";
 import { envDispatcher } from "./t3/dispatcher.js";
-import { hostDispatchersFromEnv, sshHostLoad, sshMeminfo } from "./t3/hostDispatcher.js";
+import { hostDispatchersFromEnv, sshHostLoad, sshMeminfo, sshWorktree } from "./t3/hostDispatcher.js";
 import { createWorkerRoom, memAvailableMb, roomyMaxFromEnv } from "./cycle/workerRoom.js";
 import { hostGit } from "./cycle/preWake.js";
 import { realScanner } from "./usage/collector.js";
@@ -197,6 +197,8 @@ const app = createApp(db, {
     // the worker server-cap -> the main server wake fallback and the console worker route), never a standing setting.
     capFallback: process.env.CONSOLE_CAP_FALLBACK === "1",
     hostDispatchers: hostDispatchersFromEnv(vps3Ssh),
+    // each queued worker starts in its own worktree on the worker server (CONSOLE_WORKER_WORKTREE=0 = the root, as before).
+    workerWorktree: vps3Ssh && process.env.CONSOLE_WORKER_WORKTREE !== "0" ? sshWorktree(vps3Ssh) : undefined,
     // the worker server target, only when configured (a ssh destination for the tunnel, or a direct MCP URL).
     worker,
     cadenceTickMs: process.env.CONSOLE_SCHEDULER === "0" ? 0 : 60_000, // cadence wakes, every host

@@ -14,7 +14,7 @@ import { isCredentialRefusal, ROTATE_HINT } from "../t3/tokenWatch.js";
 import { T3BusyError, busyKind, errorText, isT3Unavailable, isThreadBusy, matchProject, sendFailureText, type T3Client, type T3Project, type T3ScheduledTask } from "../t3/client.js";
 import type { Dispatcher } from "../t3/dispatcher.js";
 import { roomLine, type Room } from "./workerRoom.js";
-import { pickerFor } from "../t3/hostDispatcher.js";
+import { pickerFor, workerWorktreeName } from "../t3/hostDispatcher.js";
 import { createIdleStopper } from "./idleStop.js";
 import { holdsEveryRow, goalCeilingReason, isFirst, plainHold, queueOrder, reasonHoldsEveryRow, QUEUE_MAX_MS, QUEUE_RETRY_MS } from "./workQueue.js";
 import { milestoneRanks } from "../inbox/priority.js";
@@ -44,7 +44,7 @@ import { prepareCheckout, preWakeLine, staleSessionReason, type HostGit, type Pr
 import { createEnvironments, migrateEnvironments } from "./environments.js";
 import { FOLLOW_UP_MARK } from "./followUp.js";
 import { briefNewestWords, readTicketContext } from "./ticketContext.js";
-import { workersOffText, getWorkerLaunch, migrateWorkerLaunch, saveWorkerLaunch, workerMessage, workerSummary, workerThreadTitle, type WorkerLaunchInput } from "./workerLaunch.js";
+import { workersOffText, worktreeLine, getWorkerLaunch, migrateWorkerLaunch, saveWorkerLaunch, workerMessage, workerSummary, workerThreadTitle, type WorkerLaunchInput } from "./workerLaunch.js";
 import { getHandover, handoverMessage, handoverTitle, migrateHandover, saveHandover, threadUrl, type Handover, type HandoverInput } from "./handover.js";
 import {
   bootstrapPrompt,
@@ -78,6 +78,12 @@ export interface CycleOptions {
   dispatcher?: Dispatcher;
   /** a launch host's own dispatcher (the worker server: its client gates on the worker server memory, reserves centrally); unset = `dispatcher`. */
   hostDispatchers?: Partial<Record<HostId, Dispatcher>>;
+  /**
+   * make a queued worker's own worktree on the worker server (`repo` = the checkout's folder name, `name` = row
+   * plus run) and return its path; the thread then starts there, never in the shared checkout the console pulls. A failure
+   * launches at the project root as before (logged, and the pre-commit guard still refuses a worker's commit there).
+   */
+  workerWorktree?: (repo: string, name: string) => Promise<string>;
   /** world-aware `pick --world --persona` (env CONSOLE_PROVIDER_PICK=on); off = plain `pick`, as before. */
   providerPick?: boolean;
   /** the worker server target (a persona with host the worker server wakes there; undefined = not configured, such wakes fail). */
@@ -2768,7 +2774,15 @@ export function createCycle(db: DB, store: Store, o: CycleOptions) {
       db.prepare("INSERT OR REPLACE INTO cycle_seat_hold (run_id, seat) VALUES (?, ?)").run(runId, seat);
       const project = await resolveProject(m.repo, host);
       const message = workerMessage({ base: baseFor(host), runId, parentRunId: run.parentRunId!, ticket: spec.ticket!, brief: spec.brief!, deckUrl: deckUrlOf(m), where: host, context: readTicketContext(o.repoDir?.(m), spec.ticket!), newest: briefNewestWords(o.repoDir?.(m), spec.brief!) });
-      const { threadId } = await clientFor(host).launchThread({ projectId: project.id, title: workerThreadTitle(spec.ticket!, spec.title), message, modelSelection: picked.modelSelection });
+      const worktree = queue ? await workerWorktreeFor(project, spec.ticket!, runId) : undefined;
+      const launch = (worktreePath?: string) =>
+        clientFor(host).launchThread({ projectId: project.id, title: workerThreadTitle(spec.ticket!, spec.title), message: worktreePath ? `${message}\n${worktreeLine(worktreePath)}` : message, modelSelection: picked.modelSelection, ...(worktreePath ? { worktreePath } : {}) });
+      // T3 refusing to bind the worktree (not T3 down) launches at the root as before, never a lost worker.
+      const { threadId } = await launch(worktree).catch((e) => {
+        if (!worktree || isT3Unavailable(e) || isDeferrable(e)) throw e;
+        console.log(`worker ${runId}: T3 refused worktree ${worktree} (${errorText(e)}); launching at the project root`);
+        return launch();
+      });
       rememberThread(db, threadId, picked.stamp);
       stampRun(db, runId, picked.stamp);
       stampHost(db, runId, host);
@@ -2794,6 +2808,19 @@ export function createCycle(db: DB, store: Store, o: CycleOptions) {
     }
   }
   const tryWorker = async (runId: string): Promise<Run> => (await tryWorkerEx(runId)).run;
+
+  /** the queued worker's own worktree path, or undefined (no maker, no checkout path, or it failed: logged). */
+  async function workerWorktreeFor(project: T3Project, ticket: string, runId: string): Promise<string | undefined> {
+    const root = project.workspaceRoot;
+    if (!o.workerWorktree || !root) return undefined;
+    const repo = root.replace(/\/+$/, "").split("/").pop()!;
+    try {
+      return await o.workerWorktree(repo, workerWorktreeName(ticket, runId));
+    } catch (e) {
+      console.log(`worker ${runId} (${ticket}): no own worktree (${errorText(e)}); launching at the project root`);
+      return undefined;
+    }
+  }
 
   /** Release a held seat whatever the run's outcome (a launch that failed after its pick). */
   async function releaseSeatHoldNow(runId: string) {

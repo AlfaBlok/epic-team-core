@@ -385,6 +385,8 @@ export interface ApiClient {
   getCounts(): Promise<CountsView>;
   /** the owner opened this chat: its unread goes to 0. */
   markChatSeen(target: ChatSeenTarget): Promise<{ key: string; seenAt: string; unread: number }>;
+  /** first sight: his browser showed these review cards: each card's age counts from his first sight. */
+  markReviewSeen(ids: string[]): Promise<{ marked: number }>;
   /** phone notifications: the console's key and this login's devices. */
   getPush(): Promise<PushInfo>;
   subscribePush(subscription: PushSubscriptionJSON, device?: string): Promise<{ ok: boolean }>;

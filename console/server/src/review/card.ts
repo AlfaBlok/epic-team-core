@@ -211,7 +211,9 @@ const keyOf = (raw: string): keyof CardFields | "skip" | undefined => {
 
 const unquote = (s: string) => {
   const t = s.trim();
-  return /^".*"$|^'.*'$/.test(t) ? t.slice(1, -1).trim() : t;
+  // a YAML single-quoted value writes its apostrophe twice (`'can''t'`): the card shows it once
+  if (/^'.*'$/.test(t)) return t.slice(1, -1).replace(/''/g, "'").trim();
+  return /^".*"$/.test(t) ? t.slice(1, -1).trim() : t;
 };
 
 /** The front matter block of a markdown file (between the first two `---` lines at its very top), or undefined. */

@@ -853,14 +853,15 @@ export function createStore(raw: DB, opts: { tenant?: string } = {}) {
 
     // Runs
     /** Newest first; 500 rows unless `limit`. With `since` (ISO, started at or after) and no `limit`, no cap. */
-    listRuns(f: { milestoneId?: string; assignmentId?: string; parentRunId?: string; since?: string; limit?: number } = {}) {
-      return memoReadOn(raw, ["runs"], `runs\0${tenant}\0${JSON.stringify([f.milestoneId, f.assignmentId, f.parentRunId, f.since, f.limit])}`, () => {
+    listRuns(f: { milestoneId?: string; assignmentId?: string; parentRunId?: string; threadId?: string; since?: string; limit?: number } = {}) {
+      return memoReadOn(raw, ["runs"], `runs\0${tenant}\0${JSON.stringify([f.milestoneId, f.assignmentId, f.parentRunId, f.since, f.limit, f.threadId])}`, () => {
         // only the given filters are in the WHERE, so SQLite can use runs_assignment / runs_milestone
         // (`@a IS NULL OR assignment_id = @a` forced a scan and sort of every run on each call).
         const by: [string | undefined, string][] = [
           [f.milestoneId, "milestone_id = @m"],
           [f.assignmentId, "assignment_id = @a"],
           [f.parentRunId, "parent_run_id = @p"],
+          [f.threadId, "thread_id = @th"], // the run a T3 thread works (the shared-checkout commit guard)
           [f.since, "started_at >= @s"],
         ];
         const where = by.filter(([v]) => v !== undefined && v !== null).map(([, c]) => c);
@@ -870,6 +871,7 @@ export function createStore(raw: DB, opts: { tenant?: string } = {}) {
             ...(f.milestoneId != null ? { m: f.milestoneId } : {}),
             ...(f.assignmentId != null ? { a: f.assignmentId } : {}),
             ...(f.parentRunId != null ? { p: f.parentRunId } : {}),
+            ...(f.threadId != null ? { th: f.threadId } : {}),
             ...(f.since != null ? { s: f.since } : {}),
             t: tenant,
             limit: f.limit ?? (f.since ? -1 : 500),

@@ -121,8 +121,46 @@ const OUR_BROWSERS = /\b(?:team(?:'s)? browser|server browser)\b/i;
 const MONTH = "(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)";
 const DATE = `(?:\\b\\d{1,2}(?:st|nd|rd|th)?\\s+${MONTH}\\b|\\b${MONTH}\\s+\\d{1,2}(?:st|nd|rd|th)?\\b|\\b20\\d\\d-\\d\\d-\\d\\d\\b)`;
 const GO_LIVE = "(?:\\bopen(?:s|ing)?\\b|\\blaunch(?:es|ed|ing)?\\b|\\bgo(?:es)?[ -]live\\b|\\bgoing live\\b|\\blive (?:on|from)\\b|\\bpublish(?:es|ing)?\\b|\\bposts?\\b|\\breleas(?:e|es|ing)\\b)";
-/** A go-live word and a date in one clause (no full stop or dash between them). */
-const DATED_GO_LIVE = new RegExp(`${GO_LIVE}[^.;—]{0,80}?${DATE}|${DATE}[^.;—]{0,80}?${GO_LIVE}`, "i");
+const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+/** On the ask's own day, words that say the dated thing already happened (his notes of that morning, a send, a save). */
+const HAPPENED = /\b(?:notes?|messages?|calls?|emails?|mails?)\s+(?:of|from|at)\b|\b(?:was|were|sent|saved|said|asked|recorded|happened|arrived|came in|broke|failed|stopped|got stuck)\b|\bthis morning\b|\bearlier\b|\bago\b/i;
+/** The day a date names, its year read against the ask's day (a bare "6 Dec" is the nearest 6 December). */
+function dateDay(d: string, ref: string): string | undefined {
+  const iso = /\b(20\d\d-\d\d-\d\d)\b/.exec(d);
+  if (iso) return iso[1];
+  const dm = /(\d{1,2})(?:st|nd|rd|th)?\s+([a-z]+)/i.exec(d) ?? undefined;
+  const md = dm ? undefined : /([a-z]+)\s+(\d{1,2})/i.exec(d) ?? undefined;
+  const day = Number(dm ? dm[1] : md?.[2]);
+  const mon = MONTHS.indexOf((dm ? dm[2] : md?.[1] ?? "").slice(0, 3).toLowerCase());
+  if (mon < 0 || !(day >= 1 && day <= 31)) return undefined;
+  const r = Date.parse(`${ref}T00:00:00Z`);
+  let y = new Date(r).getUTCFullYear();
+  const at = (yy: number) => Date.UTC(yy, mon, day);
+  if (at(y) - r > 183 * 864e5) y -= 1;
+  else if (r - at(y) > 183 * 864e5) y += 1;
+  return new Date(at(y)).toISOString().slice(0, 10);
+}
+/**
+ * A go-live word and a date in one clause, where the date can still be an opening: a date that names
+ * when something already happened (before the ask's day, or that day with words saying it happened, like
+ * "6 Dec: your notes of 10:17") is not a go-live date. One path, every ask.
+ */
+export function datedGoLive(said: string, since?: string): boolean {
+  const ref = since && /^\d{4}-\d\d-\d\d$/.test(since) ? since : new Date().toISOString().slice(0, 10);
+  const re = new RegExp(DATE, "gi");
+  const before = new RegExp(`${GO_LIVE}[^.;—]{0,80}$`, "i");
+  const after = new RegExp(`^[^.;—]{0,80}?${GO_LIVE}`, "i");
+  for (const m of said.matchAll(re)) {
+    const head = said.slice(Math.max(0, m.index - 120), m.index);
+    const tail = said.slice(m.index + m[0].length, m.index + m[0].length + 120);
+    if (!before.test(head) && !after.test(tail)) continue;
+    const day = dateDay(m[0], ref);
+    if (day && day < ref) continue;
+    if (day === ref && HAPPENED.test(tail.split(/[.;—]/)[0] ?? "")) continue;
+    return true;
+  }
+  return false;
+}
 /** His own date, said as his: the ask may carry it. */
 const HIS_DATE = () => new RegExp(String.raw`\b(?:you|${ownerPattern()})\s+(?:set|chose|picked|named|gave|asked for)\b[^.;—]{0,40}\b(?:date|day|deadline)\b|\byour (?:date|deadline)\b`, "i");
 
@@ -484,7 +522,7 @@ function wordsProblem(a: GateAsk): string | undefined {
   if (kind !== "approve" && kind !== "decide") return undefined;
   const said = text(a.question, a.recommend, ...(a.options ?? []));
   // 3. a go-live date he did not set
-  if (DATED_GO_LIVE.test(said) && !HIS_DATE().test(text(said, a.contextText, a.why)))
+  if (datedGoLive(said, a.since || undefined) && !HIS_DATE().test(text(said, a.contextText, a.why)))
     return `it carries a go-live date ${ownerName()} did not set (a dated opening or a dated batch of posts): the team just goes, no ask (root L-56)`;
   const all = text(a.question, a.contextText, a.context, a.why, a.impact, a.risk, a.recommend, ...(a.options ?? []), a.steps);
   // 2. it re-states what he already decided

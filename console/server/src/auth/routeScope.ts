@@ -415,6 +415,7 @@ export const TENANT_SAFE: [string, RegExp][] = [
   // spine rows of the request-scoped store's milestones only, so another world's card id is not found (404); POST is a
   // refresh hint that stores nothing. routeJudge.test.ts (both directions)
   ["GET|POST", /^\/api\/review-items$/],
+  ["POST", /^\/api\/review-items\/seen$/], // his first sight of cards: a mark only, an unknown id is skipped
   // E948-S248: the inbox's Compact now button, the caller's own world only (inbox/compactNow.ts reads the world from the scope)
   ["GET|POST", /^\/api\/inbox\/compact\/now$/],
   ["GET", /^\/api\/red-line$/], // the world's own red line (its milestones' checkouts only)
@@ -522,6 +523,7 @@ export const DOOR_SAFE: [string, RegExp][] = [
   ["GET", new RegExp(`^/api/waiting-on-owner/${ID}$`)],
   ["POST", new RegExp(`^/api/waiting-on-owner/${ID}/(respond|snooze)$`)],
   ["GET|POST", /^\/api\/review-items$/],
+  ["POST", /^\/api\/review-items\/seen$/], // his first sight of cards: a mark only, an unknown id is skipped
   ["GET|POST", /^\/api\/inbox\/compact\/now$/], // E948-S248 Compact now, the caller's own world (a door login is refused by the handler: owner only)
   ["GET", /^\/api\/review-goals(\/closed)?$/],
   ["POST", /^\/api\/(review-goals\/reopen|closed-cards\/comment|review-items\/reopen)$/],

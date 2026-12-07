@@ -51,6 +51,8 @@ describe("Stalled item", () => {
     expect((await screen.findByTestId("status-item-question")).textContent).toBe("Should a team member work on it?");
     expect(screen.getByTestId("stalled-leave-off").textContent).toContain("Leave it off");
     expect(screen.queryByRole("button", { name: /^(?:Yes|No|Answer)\b/ })).toBeNull();
+    // a goal whose team is off has no url of its own: the card opens the goal's page
+    expect(screen.getByTestId("status-item-link").getAttribute("href")).toBe("/milestones/ms_15?tab=summary");
     fireEvent.click(screen.getByTestId("stalled-switch-on"));
     await vi.waitFor(() => expect(update).toHaveBeenCalledWith("as_d", { enabled: true }));
   });

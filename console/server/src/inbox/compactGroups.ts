@@ -113,6 +113,9 @@ interface MergeableItem {
   title: string;
   createdAt: string;
   inboxSince?: string;
+  /** first sight: his first sight of the card in this stay (review.ts). */
+  seenAt?: string;
+  unseen?: boolean;
   liveUrl: string;
   links: { url: string; title?: string }[];
   face?: CardFace;
@@ -138,6 +141,9 @@ export function mergeCompact<T extends MergeableItem>(items: T[], file: CompactF
     const first = listed[0];
     const latest = listed.map((i) => i.createdAt).sort().at(-1) ?? first.createdAt;
     const since = listed.map((i) => i.inboxSince).filter((x): x is string => !!x).sort()[0];
+    // first sight: the topic card is new to him while any of its cards is; else its age counts from his first sight of any
+    const unseen = listed.some((i) => i.unseen);
+    const seen = unseen ? undefined : listed.map((i) => i.seenAt).filter((x): x is string => !!x).sort()[0];
     const merged = {
       ...first,
       id: c.id,
@@ -147,6 +153,8 @@ export function mergeCompact<T extends MergeableItem>(items: T[], file: CompactF
       links: [{ url: c.evidence.url, title: c.evidence.label }],
       createdAt: latest,
       ...(since ? { inboxSince: since } : {}),
+      seenAt: seen,
+      unseen: unseen || undefined,
       suggested: [],
       started: [],
       lineWith: undefined,

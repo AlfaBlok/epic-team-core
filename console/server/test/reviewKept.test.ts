@@ -35,6 +35,8 @@ function setup(start = "2026-12-05T16:25:00Z") {
   return { d, status, pressed, tick: (min: number) => (t += min * 60_000) };
 }
 
+const linksOf = (out: unknown[], id: string) => (out as { id: string; links?: unknown }[]).find((i) => i.id === id)?.links;
+
 describe("kept cards (E948-S253)", () => {
   it("a card sent back to work without his press stays, buttons off, with its new-version line", () => {
     const { d, status, tick } = setup();
@@ -84,6 +86,24 @@ describe("kept cards (E948-S253)", () => {
     // a row the team raised on its own is held quietly with the team, as before
     const theirs = card("e6-s1", { title: "Tidy the logs", verdict: { kind: "needs-evidence" } });
     expect(keep(d, [], [theirs]).map((i) => i.id)).toEqual([]);
+  });
+
+  it("a quiet line keeps the one page its card opens, so no card in his inbox is without one", () => {
+    const { d, status } = setup();
+    // a row he asked for that went back to work before he saw a version: the page its card file points at
+    const back = card("e907-s4", { state: "pending_live", verdict: { kind: "card" }, face: undefined });
+    const quiet = { ...d, pageOf: (_repo: string, ref: string) => (ref === "E907-S4" ? "https://pages.example/trip/?focus=best#best" : undefined) };
+    keep(quiet, [], [{ ...back, verdict: { kind: "needs-evidence" } }]);
+    status.set("E907-S4", "blocked: waits on his answer");
+    const out = keep(quiet, [], []);
+    expect(out).toHaveLength(1);
+    expect(linksOf(out, "e907-s4")).toEqual([{ url: "https://pages.example/trip/?focus=best#best", title: "Open the page" }]);
+    expect((out[0] as unknown as { liveUrl: string }).liveUrl).toBe("https://pages.example/trip/?focus=best#best");
+    // a held card's own link comes first; with no page anywhere the line has none (never a made-up one)
+    const held = card("e907-s5", { verdict: { kind: "needs-evidence" }, face: { about: "Trip", title: "x", evidence: { url: "https://pages.example/own/" } } });
+    expect(linksOf(keep(d, [], [held]), "e907-s5")).toEqual([{ url: "https://pages.example/own/", title: "Open the page" }]);
+    const bare = card("e907-s6", { verdict: { kind: "needs-evidence" }, face: { about: "Trip", title: "x" } });
+    expect(linksOf(keep(d, [], [bare]), "e907-s6")).toEqual([]);
   });
 
   it("his press, a close, a snooze or the row gone ends the kept card", () => {

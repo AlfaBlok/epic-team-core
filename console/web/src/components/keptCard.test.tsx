@@ -39,6 +39,17 @@ describe("E948-S253 kept cards", () => {
     expect(container.querySelector("[data-testid=review-title]")).toBeNull();
   });
 
+  it("a quiet line still opens its one page; with none it shows no link", () => {
+    const k = { kind: "updating" as const, since, backBy, late: true, subject: "Phones", shown: false };
+    const item = { ...sampleReview(), face: undefined, links: [{ url: "https://pages.example/phones/?focus=best#best", title: "Open the page" }], liveUrl: "https://pages.example/phones/?focus=best#best", kept: k };
+    const { getByTestId, unmount } = render(<MemoryRouter><ReviewCard item={item} /></MemoryRouter>);
+    expect(getByTestId("kept-link").getAttribute("href")).toBe("https://pages.example/phones/?focus=best#best");
+    unmount();
+    const bare = { ...sampleReview(), face: undefined, links: [], liveUrl: "", kept: k };
+    const { container } = render(<MemoryRouter><ReviewCard item={bare} /></MemoryRouter>);
+    expect(container.querySelector("[data-testid=kept-link]")).toBeNull();
+  });
+
   it("turns red past its limit", () => {
     const k = { kind: "checking" as const, since, backBy: "2026-12-05T17:10:00Z", late: false, subject: "Trip", shown: false };
     expect(keptWords(k, new Date("2026-12-05T17:00:00Z").getTime()).late).toBe(false);

@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode, type TextareaHTMLAttributes } from "react";
+import { useEffect, useRef, useState, type ReactNode, type TextareaHTMLAttributes } from "react";
 import { Check, Clock, Copy } from "lucide-react";
 import { api, type MilestoneStatus, type Run, type RunOutcome } from "@/api";
 import { worldSwitching } from "@/api/real";
@@ -8,6 +8,7 @@ import { useOpenAsks } from "@/components/status";
 import { Badge, type BadgeProps } from "@/components/ui/badge";
 import { formatDateTime, formatRelative } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { useMarkSeen } from "@/lib/cardSeen";
 import { useCampaignScope } from "@/lib/campaign";
 import { ownerName } from "@/lib/identity";
 
@@ -118,7 +119,15 @@ export function cardAgeWords(iso: string | null | undefined, now: Date = new Dat
   return `${Math.floor(days / 365)} yr in inbox`;
 }
 
-export function CardAge({ iso, className, what = "issued" }: { iso?: string | null; className?: string; what?: string }) {
+export function CardAge({ iso, className, what = "issued", fresh, seenId }: { iso?: string | null; className?: string; what?: string; /** first sight: not seen yet: reads "new" */ fresh?: boolean; /** first sight: the review card this age marks seen once on his screen */ seenId?: string }) {
+  const ref = useRef<HTMLElement>(null);
+  useMarkSeen(ref, fresh ? seenId : undefined);
+  if (fresh)
+    return (
+      <span ref={ref} title="new: its age counts from when you first see it" className={cn("whitespace-nowrap text-xs font-medium text-foreground", className)} data-testid="issued-age" data-card-age="" data-card-new="">
+        new
+      </span>
+    );
   const words = cardAgeWords(iso);
   if (!iso || !words) return null;
   return (

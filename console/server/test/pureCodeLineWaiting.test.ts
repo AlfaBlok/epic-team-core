@@ -378,7 +378,9 @@ describe("E948-S43: the ask gate on the API and on the spine read", () => {
     const { call } = boot();
     const { m, run } = await seed(call);
     const head = git(origin, ["rev-parse", "main"]);
-    const r = await raise(call, m, run, "Memo opens to strangers on 12 November", "declare Memo live for testers on 12 November");
+    // a go-live date still ahead (a date already past names what happened, not an opening)
+    const soon = new Date(Date.now() + 30 * 864e5).toLocaleDateString("en-GB", { day: "numeric", month: "long", timeZone: "UTC" });
+    const r = await raise(call, m, run, `Memo opens to strangers on ${soon}`, `declare Memo live for testers on ${soon}`);
     expect(r.status).toBe(422);
     expect(r.json.error?.code ?? r.json.code).toBe("ask_not_his");
     expect(JSON.stringify(r.json)).toMatch(/go-live date Sam did not set/);

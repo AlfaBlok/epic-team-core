@@ -1007,6 +1007,9 @@ const mockMail = () => ({
     async testPush() {
       return ok(pushEndpoints.size ? { ok: true, sent: pushEndpoints.size } : { ok: false, sent: 0, error: "this device is not subscribed" });
     },
+    async markReviewSeen(ids) {
+      return ok({ marked: ids.length });
+    },
     async markChatSeen(target) {
       return ok({ key: target.chat === "desk" ? "team" : `milestone:${target.id}`, seenAt: now().toISOString(), unread: 0 });
     },

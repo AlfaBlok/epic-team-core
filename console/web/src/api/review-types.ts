@@ -135,6 +135,10 @@ export interface ReviewItem {
   inboxSince?: string;
   /** when it actually reached his inbox (after its check, after a snooze he set): the age on the card. */
   inboxAt?: string;
+  /** first sight: when he first saw it in this stay in his inbox: the age on the card counts from it. */
+  seenAt?: string;
+  /** first sight: he has not seen it yet in this stay: the card reads "new" until his browser shows it. */
+  unseen?: boolean;
   decidedAt?: string;
   feedback?: string;
   relaunchRunId?: string;
@@ -284,6 +288,18 @@ export interface CardFace {
   deadline?: { at: string; why?: string };
   /** something he was waiting on is ready: why he waits, where it is, the one link to open it. It leads his inbox. */
   ready?: { why: "ready" | "deadline" | "urgent" | "output" | "asked"; whyText: string; where: string; url: string };
+  /** E948-S278 (vn_3b66bcc6, "We are keeping both into one single card"): every card folded into this one, kept whole. */
+  merged?: MergedCard[];
+}
+
+/** a card folded into another, shown whole inside it (server review/face.ts MergedCard). */
+export interface MergedCard {
+  ref: string;
+  title: string;
+  source?: string;
+  delivered: { ok: boolean; text: string }[];
+  evidence?: { url: string; label: string; look?: string };
+  decision?: string;
 }
 
 /** a note left inside a page's own feedback box: date (YYYY-MM-DD), time (HH:MM UTC) when kept, his words, the page. */

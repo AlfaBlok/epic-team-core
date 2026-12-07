@@ -398,6 +398,7 @@ export function createRealClient(): ApiClient {
     getRunHosts: ({ range }) => call("GET", `/runs/hosts${qs({ range })}`),
     getCounts: () => call("GET", "/counts"),
     markChatSeen: (target) => call("POST", "/chat/seen", target),
+    markReviewSeen: (ids) => call("POST", "/review-items/seen", { ids }),
     getPush: () => call("GET", "/push"),
     subscribePush: (subscription, device) => call("POST", "/push/subscribe", { subscription, ...(device ? { device } : {}) }),
     unsubscribePush: (endpoint) => call("POST", "/push/unsubscribe", { endpoint }),

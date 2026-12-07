@@ -2341,6 +2341,9 @@ export function StatusItemRow(props: { item: PendingItem; milestone?: string }) 
   );
 }
 
+/** the goal's own page, for a card that carries no page of its own. */
+const goalPage = (milestoneId: string) => `/milestones/${encodeURIComponent(milestoneId)}?tab=summary`;
+
 function StatusItemBody({ item, milestone }: { item: PendingItem; milestone?: string }) {
   if (item.kind === "monitor_alert") return <MonitorAlertCard item={item} />;
   const action = pendingAction(item);
@@ -2373,6 +2376,12 @@ function StatusItemBody({ item, milestone }: { item: PendingItem; milestone?: st
         <a className={CARD_LINK} href={item.url} target="_blank" rel="noreferrer" data-testid="status-item-link">
           {faceLabel({ ask: item.ask }, item.url)} ↗
         </a>
+      )}
+      {/* a goal whose team is off carries no url of its own: its card opens the goal's page, so no card is without one. */}
+      {!item.url && item.kind === "stalled" && (
+        <Link className={CARD_LINK} to={goalPage(item.milestoneId)} data-testid="status-item-link">
+          Open the goal ↗
+        </Link>
       )}
       {/* every Blocked card gives its info (what waits on the owner), not only the ready stamp. */}
       {item.detail && <p className="mt-1 text-sm leading-relaxed text-foreground/85" data-testid="status-item-detail">{item.detail}</p>}
@@ -2663,6 +2672,10 @@ function MonitorAlertBody({ item }: { item: PendingItem }) {
         <span data-testid="monitor-alert-state">{m?.why.includes("stop") ? "Stopped" : "Check overdue"}</span>
       </CardMeta>
       <div className={CARD_TITLE}>{item.title.replace(/^Monitor alert:\s*/, "")}</div>
+      {/* an alert has no page of its own: it opens the goal it watches, so no card is without a page. */}
+      <Link className={CARD_LINK} to={goalPage(item.milestoneId)} data-testid="monitor-alert-link">
+        Open the goal ↗
+      </Link>
       {item.detail && <p className="mt-1 text-sm leading-relaxed text-foreground/85" data-testid="monitor-alert-detail">{item.detail}</p>}
       {asks.length > 0 && (
         <ul className="mt-3 grid gap-1" data-testid="monitor-alert-asks">

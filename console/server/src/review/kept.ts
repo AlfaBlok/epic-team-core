@@ -191,6 +191,8 @@ export interface KeepDeps {
   test?: boolean;
   /** the world whose inbox this is: each world keeps only its own cards. */
   world?: string;
+  /** the page the row's card file points at (its `evidence:` link), so a quiet line still opens a page. */
+  pageOf?: (repo: string, ref: string) => string | undefined;
 }
 
 const HELD = (i: KeepItem) => i.verdict.kind === "needs-evidence" || i.verdict.kind === "needs-rewriting" || i.verdict.kind === "fails-qc" || (i.verdict.kind === "card" && i.state !== "review");
@@ -299,7 +301,7 @@ export function keep<T extends KeepItem>(d: KeepDeps, shown: T[], all: T[]): T[]
         out.push({ ...i, state: "review", verdict: { kind: "card", reason: `${note}${found ? ` The check found: ${found}` : ""}`.slice(0, 800) }, landed: { since, note }, inboxSince: laterOf(i.inboxSince, since) } as T);
         continue;
       }
-      out.push(quietLine(i, { ...m, ...(heldUrgent(i.face) ? { urgent: true } : {}), ...(heldDecision(i.face) ? { decision: true } : {}) }));
+      out.push(quietLine(i, pageFor(d, i), { ...m, ...(heldUrgent(i.face) ? { urgent: true } : {}), ...(heldDecision(i.face) ? { decision: true } : {}) }));
     }
     // quiet lines of rows that went back to work before he ever saw a version
     for (const r of rows) {
@@ -311,7 +313,8 @@ export function keep<T extends KeepItem>(d: KeepDeps, shown: T[], all: T[]): T[]
       }
       if (/^review\b/i.test(s!.trim())) continue;
       const since = r.held_at ?? at;
-      out.push(quietLine({ id: r.id, ref: r.ref, repo: r.repo, path: r.path, title: r.subject ?? r.ref, status: s, state: "pending_live", verdict: { kind: "card" } } as T, mark("updating", since, r.subject ?? r.ref, false)));
+      const q = { id: r.id, ref: r.ref, repo: r.repo, path: r.path, title: r.subject ?? r.ref, status: s, state: "pending_live", verdict: { kind: "card" } } as T;
+      out.push(quietLine(q, pageFor(d, q), mark("updating", since, r.subject ?? r.ref, false)));
     }
     return out;
   } catch {
@@ -319,8 +322,22 @@ export function keep<T extends KeepItem>(d: KeepDeps, shown: T[], all: T[]): T[]
   }
 }
 
-/** The quiet line: the row's ids and its subject only, never the failing card's face, links or summary. */
-function quietLine<T extends KeepItem>(i: T, kept: KeptMark): T {
+/** the one page a quiet line opens: the held card's own link, else the row's card file's; none when neither has one. */
+function pageFor(d: KeepDeps, i: KeepItem): string | undefined {
+  const own = linkOf(i.face);
+  if (own) return own;
+  try {
+    return d.pageOf?.(i.repo, i.ref) || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The quiet line: the row's ids and its subject, never the failing card's face or summary; it keeps the one page the
+ * card opens, so no card in his inbox is without a page (the owner, 6 Dec: "never want to see a card that has no URL").
+ */
+function quietLine<T extends KeepItem>(i: T, page: string | undefined, kept: KeptMark): T {
   return {
     id: i.id,
     ref: i.ref,
@@ -330,8 +347,8 @@ function quietLine<T extends KeepItem>(i: T, kept: KeptMark): T {
     status: i.status,
     state: "review",
     verdict: { kind: "card" },
-    links: [],
-    liveUrl: "",
+    links: page ? [{ url: page, title: "Open the page" }] : [],
+    liveUrl: page ?? "",
     createdAt: kept.since,
     inboxSince: kept.since,
     closes: { row: i.ref, epic: "", openRows: [], openAsks: [] },

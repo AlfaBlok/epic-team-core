@@ -38,6 +38,7 @@ import {
 import { cn } from "@/lib/utils";
 import { useSkin } from "@/lib/skin";
 import { CardAge, cardAgeWords } from "@/components/common";
+import { reviewAge } from "@/lib/cardSeen";
 import { lazyPage } from "@/lib/lazyPage";
 import { spineViewHref } from "@/lib/nodes";
 import { useHomeTab, useWheelPages, WheelPagesTab } from "@/components/wheelPages";
@@ -1179,7 +1180,11 @@ export function SlimInbox({ rows, showSet = true, loading, sortKey }: { rows: In
                   <span className="block text-xs text-muted-foreground [overflow-wrap:anywhere]">
                     {r.kind === "ask" ? "waiting on you" : "ready for your review"}
                     {/* its age right after what it is, the one CardAge every card shows */}
-                    {r.since && cardAgeWords(r.since) ? <> · <CardAge iso={r.since} what="reached your inbox" /></> : null}
+                    {(() => {
+                      // first sight: a review card reads "new" until he first sees it, then counts from that sight
+                      const a = r.kind === "review" ? reviewAge((r as { item?: ReviewItem }).item ?? { id: r.id, inboxAt: r.since }) : { since: r.since, fresh: false };
+                      return a.fresh || (a.since && cardAgeWords(a.since)) ? <> · <CardAge iso={a.since} fresh={a.fresh} seenId={r.id} what="reached your inbox" /></> : null;
+                    })()}
                     {showSet ? ` · ${r.pursuit ? (r.node && r.node !== r.pursuit ? `${titleOf(r.pursuit)} › ${titleOf(r.node)}` : titleOf(r.pursuit)) : `outside every ${SET_NAME.one.toLowerCase()}`}` : r.node ? ` · ${r.node.name}` : ""}
                   </span>
                 </span>
@@ -1398,11 +1403,11 @@ function Crumbs({ ix, node }: { ix: ScorecardIndex; node: ScorecardNode }) {
 /** Kanban: Ready, Running, Waiting from the spines' ledgers, Review from the inbox's cards. */
 function Kanban({ body, node, reviews }: { body: ScorecardsBody; node: ScorecardNode; reviews: InboxRow[] }) {
   const q = boardOf(body, node);
-  const cols: { id: string; title: string; items: { key: string; code?: string; title: string; sub?: string; href?: string; since?: string }[] }[] = [
+  const cols: { id: string; title: string; items: { key: string; code?: string; title: string; sub?: string; href?: string; since?: string; fresh?: boolean }[] }[] = [
     { id: "ready", title: "Ready", items: q.filter((r) => r.state === "ready").map((r) => ({ key: `${r.repo}:${r.code}`, code: r.code, title: r.title, sub: r.epicCode ?? r.epic })) },
     { id: "running", title: "Running", items: q.filter((r) => r.state === "running").map((r) => ({ key: `${r.repo}:${r.code}`, code: r.code, title: r.title, sub: r.status })) },
     { id: "waiting", title: "Waiting", items: q.filter((r) => r.state === "waiting").map((r) => ({ key: `${r.repo}:${r.code}`, code: r.code, title: r.title, sub: r.status })) },
-    { id: "review", title: "Your review", items: reviews.map((r) => ({ key: r.id, code: r.code, title: r.title, href: scorecardHref(node.id, "inbox"), since: r.since })) },
+    { id: "review", title: "Your review", items: reviews.map((r) => ({ key: r.id, code: r.code, title: r.title, href: scorecardHref(node.id, "inbox"), ...reviewAge((r as { item?: ReviewItem }).item ?? { id: r.id, inboxAt: r.since }) })) },
   ];
   // an empty Board says what goes there in one plain line (root L-100: every tab is a fixed point of knowledge).
   if (cols.every((c) => !c.items.length))
@@ -1425,7 +1430,7 @@ function Kanban({ body, node, reviews }: { body: ScorecardsBody; node: Scorecard
                 <span className="block text-sm text-foreground [overflow-wrap:anywhere]">{i.title}</span>
                 <span className="block text-xs text-muted-foreground [overflow-wrap:anywhere]">
                   {/* a card waiting on him shows its age first, the one CardAge */}
-                  {i.since && cardAgeWords(i.since) ? <><CardAge iso={i.since} what="reached your inbox" />{i.code || i.sub ? " · " : ""}</> : null}
+                  {i.fresh || (i.since && cardAgeWords(i.since)) ? <><CardAge iso={i.since} fresh={i.fresh} seenId={c.id === "review" ? i.key : undefined} what="reached your inbox" />{i.code || i.sub ? " · " : ""}</> : null}
                   {[i.code, i.sub].filter(Boolean).join(" · ")}
                 </span>
               </>

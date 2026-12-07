@@ -57,13 +57,15 @@ export function CardMeta({
   kind,
   since,
   sinceWhat = "reached your inbox",
+  fresh,
+  seenId,
   kindTestId,
   children,
   right,
   className,
   about,
   ...rest
-}: { kind: ReactNode; since?: string | null; sinceWhat?: string; kindTestId?: string; children?: ReactNode; right?: ReactNode; className?: string; about?: string | null } & Omit<HTMLAttributes<HTMLDivElement>, "children">) {
+}: { kind: ReactNode; since?: string | null; sinceWhat?: string; /** first sight: not seen yet, reads "new" */ fresh?: boolean; /** first sight: the review card marked seen when its age is on screen */ seenId?: string; kindTestId?: string; children?: ReactNode; right?: ReactNode; className?: string; about?: string | null } & Omit<HTMLAttributes<HTMLDivElement>, "children">) {
   return (
     <>
     <AboutLine about={about} />
@@ -71,7 +73,7 @@ export function CardMeta({
       <span className="font-medium text-foreground" data-card-kind-word="" data-testid={kindTestId}>
         {kind}
       </span>
-      <CardAge iso={since} what={sinceWhat} />
+      <CardAge iso={since} what={sinceWhat} fresh={fresh} seenId={seenId} />
       {children}
       {right && <span className="ml-auto flex items-center gap-2">{right}</span>}
     </div>

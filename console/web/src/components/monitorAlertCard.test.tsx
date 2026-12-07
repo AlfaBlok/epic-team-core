@@ -28,11 +28,18 @@ describe("T8-S35 monitor alert card", () => {
     expect(within(card).getByText("Stopped")).toBeTruthy();
     expect(within(card).getByText("Reddit always-on writing stopped: waits on home_repo/T46-A4")).toBeTruthy();
     expect(within(card).getByTestId("monitor-alert-detail").textContent).toBe("since 2026-10-27 15:39Z (6 days)");
-    const link = within(card).getByRole("link");
+    const link = within(card).getAllByRole("link").find((a) => a.textContent?.includes("home_repo/T46-A4"))!;
     expect(link.getAttribute("href")).toBe("https://team.example.com/milestones/ms_e46?tab=waiting");
     expect(link.textContent).toContain("home_repo/T46-A4");
     expect(within(card).getByTestId("monitor-alert-ask-state").textContent).toBe("snoozed until 2026-11-04");
     expect(within(card).queryByTestId("monitor-alert-next")).toBeNull();
+  });
+
+  it("opens the goal it watches, so no alert card is without a page", () => {
+    render(<MemoryRouter><MonitorAlertCard item={ALERT} /></MemoryRouter>);
+    const open = screen.getByTestId("monitor-alert-link");
+    expect(open.getAttribute("href")).toBe("/milestones/ms_zs?tab=summary");
+    expect(open.textContent).toContain("Open the goal");
   });
 
   it("with no ask, says the Delivery Manager writes one or clears the item", () => {

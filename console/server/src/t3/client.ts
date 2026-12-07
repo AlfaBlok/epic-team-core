@@ -53,6 +53,8 @@ export interface T3Client {
     title: string;
     message?: string;
     modelSelection?: T3ModelSelection;
+    /** start the thread in this existing worktree of the project (a worker's own), never the shared checkout. */
+    worktreePath?: string;
   }): Promise<{ threadId: string }>;
   sendToThread(threadId: string, message: string, clientRequestId?: string, mode?: T3SendMode): Promise<void>;
   readThreadStatus(threadId: string): Promise<T3ThreadState>;
@@ -443,12 +445,12 @@ export class McpT3Client implements T3Client {
   async runScheduledTaskNow(id: string) {
     await this.call("run_scheduled_task_now", { taskId: id });
   }
-  async launchThread(input: { projectId: string; title: string; message?: string; modelSelection?: T3ModelSelection }) {
+  async launchThread(input: { projectId: string; title: string; message?: string; modelSelection?: T3ModelSelection; worktreePath?: string }) {
     const r = await this.call("t3_thread_launch", {
       projectId: input.projectId,
       title: input.title,
       runtimeMode: "full-access",
-      workspaceStrategy: { type: "root" },
+      workspaceStrategy: input.worktreePath ? { type: "existing_worktree", worktreePath: input.worktreePath } : { type: "root" },
       ...(input.modelSelection ? { modelSelection: input.modelSelection } : {}),
       ...(input.message ? { message: input.message } : {}),
     });

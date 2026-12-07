@@ -60,6 +60,40 @@ export interface CardFace {
   deadline?: CardDeadline;
   /** something he is waiting on is ready: the card leads his inbox, set apart, and he is told once (review/ready.ts). */
   ready?: CardReady;
+  /**
+   * E948-S278 iteration 2 (the owner 7 Dec, vn_3b66bcc6: "A merge is a merge ... We're not discarding either. We are
+   * keeping both into one single card"): every card folded into this row, kept whole inside it: its title, where it
+   * came from, what it delivered, its link and its question. The fold keeps one card on his list, never less content.
+   */
+  merged?: MergedCard[];
+}
+
+/** a card folded into another one, shown whole inside it (E948-S278). */
+export interface MergedCard {
+  ref: string;
+  title: string;
+  source?: string;
+  delivered: DeliveredLine[];
+  evidence?: { url: string; label: string; look?: string };
+  decision?: string;
+}
+
+/** `done (folded into X)` / `merged into X`: the row whose card now carries this one. Superseded and moved are not merges. */
+const MERGED_INTO = /\b(?:folded|merged)\s+into\s+(?:row\s+)?([A-Z][A-Z0-9]*-[A-Z]*\d+)\b/;
+export const mergedInto = (status: string): string | undefined => MERGED_INTO.exec(status)?.[1];
+
+/** the merged part of a folded row's card: what it said, nothing dropped. */
+export function mergedCard(ref: string, card: CardFields, evidenceLabel: string): MergedCard | undefined {
+  const title = (card.title ?? "").trim();
+  if (!title && !card.delivered.length) return undefined;
+  return {
+    ref,
+    title,
+    ...(card.source ? { source: card.source } : {}),
+    delivered: card.delivered,
+    ...(card.evidenceUrl ? { evidence: { url: card.evidenceUrl, label: evidenceLabel, ...(card.look ? { look: card.look } : {}) } } : {}),
+    ...(card.decision ? { decision: card.decision } : {}),
+  };
 }
 
 /** a goal a follow-up names (`in:` or a spine file), found in the repo's docs/spines. */

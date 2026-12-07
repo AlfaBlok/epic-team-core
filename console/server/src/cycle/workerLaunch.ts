@@ -66,6 +66,10 @@ export const saveWorkerLaunch = (db: DB, runId: string, i: WorkerLaunchInput, at
 export const workerSummary = (ticket: string, title?: string | null, host: string = mainHost()) => `${ticket} ${title || "worker"} (console launch on ${host})`;
 export const workerThreadTitle = (ticket: string, title?: string | null) => `${ticket}: ${title || "worker"}`.slice(0, 120);
 
+/** the line a worker started in its own worktree reads last: that checkout is its one place to work. */
+export const worktreeLine = (path: string): string =>
+  `Your thread starts in your own worktree ${path}, made for this run from origin/main: work and commit only there (it is your worktree for any worktree step the brief names), never in the repo's shared checkout, whose pre-commit hook refuses a worker's commit.`;
+
 /** The first message of the worker's thread: the manager's brief plus how this worker reports (it has no parent thread). */
 export function workerMessage(o: { base: string; runId: string; parentRunId: string; ticket: string; brief: string; deckUrl?: string; where?: string; context?: string; newest?: string }): string {
   const h = "-H 'content-type: application/json'";

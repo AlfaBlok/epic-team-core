@@ -5753,6 +5753,7 @@ export function createApp(
       milestoneId: c.req.query("milestoneId"),
       assignmentId: c.req.query("assignmentId"),
       parentRunId: c.req.query("parentRunId"),
+      threadId: c.req.query("threadId"),
       since: sinceQ === undefined ? undefined : new Date(sinceQ).toISOString(),
       limit,
     };

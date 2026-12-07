@@ -15,7 +15,7 @@ import { SNOOZE_UNTIL, snoozedNow, snoozeMinute } from "../inbox/asks.js";
 import { byMilestonePriority, storeRanks } from "../inbox/priority.js";
 import type { PriorityLookup } from "../inbox/jordiPriority.js";
 import { resolveRepo } from "../adapters/repos.js";
-import { inboxSince, inboxSinceOf, keepInboxSinceIn, reachedInboxAt } from "./inboxSince.js";
+import { inboxSince, inboxSinceOf, keepInboxSinceIn, reachedInboxAt, seenEpoch } from "./inboxSince.js";
 import type { SpineWrite, SpineWriter } from "../inbox/spineWrite.js";
 import { serverTimingOf, timeWrites } from "../inbox/spineWrite.js";
 import type { ReadModelHost } from "../readModel/host.js";
@@ -23,6 +23,7 @@ import { hooks } from "../plug/hooks.js";
 import { approveCell, CLOSED_BY_PRESS, computeReviewRows, denyCell, editRowStatus, heldAsRepeat, ledgerLines, movedInto, MOVED_ON, relaunchCell, snoozeCell, TEST_REPO, type DoneMeansLine, type ReviewCloses, type ClosedGoal, type ReviewGoal, type ReviewPayload, type ReviewRow, type ReviewStarted, type ReviewTag, type ReviewVerdict } from "./rows.js";
 import type { CardFace } from "./face.js";
 import { heldPastLimit, keep, landsAtOnce, type KeptMark } from "./kept.js";
+import { fullLinksIn } from "../inbox/cardLink.js";
 import { rowStatus } from "./followups.js";
 import type { NoteMark } from "./noteMarks.js";
 import { CARD_FIELDS_RULE, FEATURE_LIST_RULE } from "./cardRule.js";
@@ -33,6 +34,7 @@ import { targetGoals } from "./face.js";
 import { AttachError, ATTACH_MAX_PER_MESSAGE } from "../desk/attachLimits.js";
 import type { Attachments } from "../desk/attachments.js";
 import { hostOf, ownerName, ownerPattern, sites } from "../identity.js";
+import { currentAuth, type AuthContext } from "../auth/identity.js";
 import { stripInline } from "../adapters/markdown.js";
 import { createAskLogReader } from "../inbox/askRepeat.js";
 import { queuedLine, type QueueRow, type Queued } from "./queueNow.js";
@@ -118,6 +120,13 @@ export interface ReviewItem {
    * check (at most the 30 minute hold), then the end of a snooze he set (review/inboxSince.ts reachedInboxAt).
    */
   inboxAt?: string;
+  /**
+   * first sight: when the owner first saw this card in this stay in his inbox (his own browser drew it, POST
+   * /review-items/seen), the time its age counts from. Absent until he has seen it: the card then reads "new".
+   */
+  seenAt?: string;
+  /** first sight: he has not seen it in this stay yet: the card reads "new" (absent = no sight is kept for it, as a post card). */
+  unseen?: boolean;
   links: ReviewLink[];
   snoozedUntil?: string;
   /** the row was in review before the list read the spine and never reached the owner: the folded backlog list only. */
@@ -401,6 +410,21 @@ export function ensureReviewInboxSince(db: DB): void {
   });
 }
 
+/**
+ * first sight: when the owner first saw each card, one line per card and stay (`epoch`, review/inboxSince.ts seenEpoch).
+ * The first sight is kept, a later one ignored. An observation of his screen, not a decision: nothing in the repo reads it.
+ */
+export function ensureReviewSeen(db: DB): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS review_seen (
+      id TEXT NOT NULL,
+      epoch TEXT NOT NULL,
+      seen_at TEXT NOT NULL,
+      PRIMARY KEY (id, epoch)
+    );
+  `);
+}
+
 type LiveRow = { ok: number; status: number | null; error: string | null; checked_at: string; plan: string | null };
 
 export interface ReviewOptions {
@@ -455,6 +479,11 @@ export type ActionResult = { item: ReviewItem } | { error: 404 | 409 | 422 | 502
 export function createReview(db: DB, o: ReviewOptions) {
   ensureReviewLive(db);
   if (!o.inboxSince) ensureReviewInboxSince(db);
+  ensureReviewSeen(db);
+  const seenGet = db.prepare("SELECT seen_at FROM review_seen WHERE id = ? AND epoch = ?");
+  const seenPut = db.prepare("INSERT OR IGNORE INTO review_seen (id, epoch, seen_at) VALUES (?, ?, ?)");
+  // first sight: each card's stay start, as the last list found it: a sight is filed under it
+  const epochOf = new Map<string, string>();
   const { store } = o;
   const now = () => o.now?.() ?? new Date();
   const iso = () => now().toISOString();
@@ -671,6 +700,13 @@ export function createReview(db: DB, o: ReviewOptions) {
       const qc = i.face?.qc;
       const inboxAt = reachedInboxAt({ entered: i.inboxSince, gatePassed: qc?.pass ? qc.checkedAt : undefined, snoozeEnd: rowOf.get(i.id)?.snoozedUntil, now: nowMs });
       if (inboxAt) i.inboxAt = inboxAt;
+      const epoch = seenEpoch({ entered: i.inboxSince, inboxAt, snoozeEnd: rowOf.get(i.id)?.snoozedUntil, now: nowMs });
+      if (!epoch) continue;
+      epochOf.set(i.id, epoch);
+      const seen = (seenGet.get(i.id, epoch) as { seen_at: string } | undefined)?.seen_at;
+      // never before it reached him (a sight while the check still held it counts from its arrival)
+      if (seen) i.seenAt = inboxAt && inboxAt > seen ? inboxAt : seen;
+      else i.unseen = true;
     }
     const q = f.state ?? "review";
     if (q === "all") return [...items, ...(await postCards())];
@@ -722,7 +758,18 @@ export function createReview(db: DB, o: ReviewOptions) {
         return false;
       }
     };
-    return keep({ db, now, statusOf, pressedSince, test, world: o.world?.() ?? store.tenant ?? "" }, mine, test ? all : all.filter((i) => !i.test)) as ReviewItem[];
+    // a quiet line keeps the page its row's card file points at
+    const pageOf = (repo: string, ref: string) => {
+      const dir = resolveRepo(o.reposRoot, repo)?.path;
+      if (!dir) return undefined;
+      try {
+        const m = /^evidence:\s*(.+)$/m.exec(fs.readFileSync(path.join(dir, "docs", "cards", `${ref}.md`), "utf8"));
+        return fullLinksIn(m?.[1]).find((u) => /^https?:\/\//.test(u) && !/github\.com\//i.test(u));
+      } catch {
+        return undefined;
+      }
+    };
+    return keep({ db, now, statusOf, pressedSince, pageOf, test, world: o.world?.() ?? store.tenant ?? "" }, mine, test ? all : all.filter((i) => !i.test)) as ReviewItem[];
   }
 
   /** the caller's world's held posts the Writer is done with, as cards (never snoozed, never a gate verdict). */
@@ -845,7 +892,10 @@ export function createReview(db: DB, o: ReviewOptions) {
     // a choice that keeps or closes what is live ("Yes: keep it", "Yes: close it") has no next step, so it starts no row
     // (a row "Do: Is this …? (you chose Yes: keep it)" had nothing to build)
     const keeps = !!chose && /:\s*(keep|close)\b/i.test(chose);
-    if (chose && pick.plan && !sug.length && !keeps && !parkPressed) picks.push({ title: decisionWords(pick.plan), why: `you chose ${chose}`, start: true });
+    // a Yes to a check question ("Does every card open a page?", "Yes: every card opens a page") confirms
+    // what is live; it has nothing to build, so it starts no "Do: Does …?" row. A Yes that names work still starts one.
+    const confirms = !!chose && !!pick.plan && confirmsCheck(decisionWords(pick.plan), chose);
+    if (chose && pick.plan && !sug.length && !keeps && !confirms && !parkPressed) picks.push({ title: decisionWords(pick.plan), why: `you chose ${chose}`, start: true });
     const by = who();
     let made: FollowupRow[] = [];
     let released: string[] = [];
@@ -1533,7 +1583,18 @@ export function createReview(db: DB, o: ReviewOptions) {
     return out;
   }
 
-  return { list, get, card, cardFresh, recheck, approve, complete, relaunch, deny, snooze, hint, rows, goals, closedGoals, reopen, toItem, screenshot, closeSelf };
+  /** first sight: the owner's browser drew these cards; each one's first sight in its stay is kept. Unknown ids are skipped. */
+  function markSeen(ids: string[]): { marked: number } {
+    const at = iso();
+    let marked = 0;
+    for (const id of ids) {
+      const epoch = epochOf.get(id);
+      if (epoch) marked += seenPut.run(id, epoch, at).changes;
+    }
+    return { marked };
+  }
+
+  return { markSeen, list, get, card, cardFresh, recheck, approve, complete, relaunch, deny, snooze, hint, rows, goals, closedGoals, reopen, toItem, screenshot, closeSelf };
 }
 
 /** the verdict's reason as status words: no backticks, brackets or pipes (the status cell ends at `)`). */
@@ -1593,6 +1654,19 @@ const completeIn = z
 const cardFiles = z.array(z.string().trim().max(40)).max(ATTACH_MAX_PER_MESSAGE).optional();
 const relaunchIn = z.object({ feedback: z.string().trim().max(RELAUNCH_MAX).default(""), attachments: cardFiles }).strict().refine((b) => !!b.feedback || !!b.attachments?.length);
 const denyIn = z.object({ reason: z.string().trim().max(RELAUNCH_MAX).default(""), attachments: cardFiles, /** E948-S139 Duplicate or already answered */ duplicate: z.boolean().optional(), /**Bad question */ badQuestion: z.boolean().optional() }).strict();
+
+const seenIn = z.object({ ids: z.array(z.string().trim().min(1).max(300)).min(1).max(300) }).strict();
+/**
+ * first sight: is this request the owner's own eyes? A world owner's login (any way in), never a run's
+ * call, never a headless browser (a quality check or a screenshot draws his inbox too). Auth off (tests, a bare
+ * console): any caller but a run or a headless browser.
+ */
+export function ownerSight(run: string | undefined, userAgent: string | undefined, auth: AuthContext | undefined = currentAuth()): boolean {
+  if (run || /headless|playwright|puppeteer/i.test(userAgent ?? "")) return false;
+  if (!auth || auth.mode === "off") return true;
+  const i = auth.identity;
+  return i.kind === "session" && i.role === "owner";
+}
 
 export const HINT_MESSAGE =
   "nothing is stored here any more: the review list is read from the spine. Set the row's Status to `review` and put the live link in its Latest Evidence cell; the console re-read the spines.";
@@ -1691,6 +1765,22 @@ export function mountReview(
     if ("error" in r) return c.json(fail(r), r.error);
     return c.json({ ...r.item, snoozedUntil: r.item.snoozedUntil ?? null });
   });
+  // first sight: his browser drew these cards on his screen (`{ids}`); each card's age counts from its first sight. Only an
+  // owner's own login marks: never a persona run, the host token (the team's screenshots) or a headless browser.
+  api.post("/review-items/seen", async (c) => {
+    if (!ownerSight(c.req.header("x-console-run") || c.req.header("x-run-id"), c.req.header("user-agent")))
+      return c.json({ error: { code: "owner_only", message: `only ${ownerName()}'s own browser marks a card seen` } }, 403);
+    const p = seenIn.safeParse(await c.req.json().catch(() => undefined));
+    if (!p.success) return c.json({ error: { code: "validation_error", message: 'body is {"ids":["<card id>", …]}' } }, 400);
+    const ids = new Set<string>();
+    const merged = p.data.ids.filter(isMergedId);
+    if (merged.length) {
+      const items = await review.list({ state: "review" });
+      for (const id of merged) for (const m of mergedMembers(id, items, compact?.())?.members ?? []) ids.add(m.id);
+    }
+    for (const id of p.data.ids) if (!isMergedId(id)) ids.add(id);
+    return c.json(review.markSeen([...ids]));
+  });
   // no longer a store. A worker's report is only a hint: the spines are re-read.
   api.post("/review-items", async (c) => {
     const b = (await c.req.json().catch(() => undefined)) as { milestoneId?: unknown } | undefined;
@@ -1772,4 +1862,15 @@ export function mountReview(
     if ("error" in r) return c.json(fail(r), r.error);
     return c.json(r.item);
   });
+}
+
+/** the pick answers a yes/no check of what is live (Does/Is/Are/Did … ?) with a Yes that names no new work. */
+export function confirmsCheck(plan: string, chose: string): boolean {
+  const q = plan.replace(/^(do|plan):\s*/i, "").trim();
+  if (!/^(does|do (?:you|the|all|every)|is|are|did|has|have|was|were|can you see|can you open)\b/i.test(q)) return false;
+  const i = chose.indexOf(":");
+  const answer = (i < 0 ? chose : chose.slice(0, i)).trim().replace(/^["'“]+/, "");
+  if (!/^(yes|yep|right|correct|it does|they do|looks good|i see it)\b/i.test(answer)) return false;
+  const step = i < 0 ? "" : chose.slice(i + 1).trim();
+  return !/^(plan|build|start|make|add|ship|fix|try|test|run|write|do|launch|send|go|change|move|redo|rework|book|buy|set up)\b/i.test(step);
 }

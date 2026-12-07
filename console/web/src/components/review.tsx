@@ -9,7 +9,7 @@ import { ACTION, PRESS, pressProps, type Pressing } from "@/components/cardActio
 import { Link } from "react-router-dom";
 import { Check, Loader2, X } from "lucide-react";
 import { api, type ReviewItem } from "@/api";
-import type { CardFace, CardPageNote, ClosedCardRef, ClosedGoal, KeptMark, PostCardInfo, TreeLine } from "@/api/review-types";
+import type { CardFace, CardPageNote, ClosedCardRef, MergedCard, ClosedGoal, KeptMark, PostCardInfo, TreeLine } from "@/api/review-types";
 import { mutate, useQuery } from "@/lib/data";
 import { milestoneBookHref } from "@/lib/book";
 import { deckHref } from "@/lib/deck";
@@ -52,6 +52,13 @@ import { keepPlace } from "@/lib/keepPlace";
 import { unmarkSent, useKeepSent, useSent } from "@/lib/sentRows";
 import { SentOr, SentRow } from "@/components/sentRow";
 import { FoldChevron } from "@/components/foldChevron";
+import { reviewAge, type Seeable } from "@/lib/cardSeen";
+
+/** first sight: a review card's age: "new" until he first sees it, then counted from that first sight. */
+const ageProps = (i: Seeable) => {
+  const a = reviewAge(i);
+  return { since: a.since, fresh: a.fresh, seenId: i.id, sinceWhat: i.seenAt ? "you first saw it" : "reached your inbox" };
+};
 
 /** the server adds the milestone's title to each card it lists. */
 type Listed = ReviewItem & { milestoneTitle?: string };
@@ -1009,10 +1016,17 @@ function KeptReview(props: CardProps & { closedRefs?: Set<string> }) {
       {w.text}
     </p>
   );
+  // a quiet line still opens its one page, so no card in his inbox is without one
+  const page = props.item.links?.[0]?.url || props.item.liveUrl;
   if (!k.shown || !props.item.face)
     return (
       <article className={CARD_FRAME} data-card-shell="review" data-testid="review-card" data-review-id={props.item.id} data-row={props.item.ref} data-kept={k.kind}>
         {band}
+        {page && (
+          <a className={CARD_LINK} href={page} target="_blank" rel="noreferrer" data-testid="kept-link">
+            Open the page ↗
+          </a>
+        )}
       </article>
     );
   // every button and box of the last version is off (a disabled fieldset); its links still open
@@ -1122,7 +1136,7 @@ function ReviewCardBody({ closedRefs, band, ...card }: CardProps & { closedRefs?
   return (
     <article className={CARD_FRAME} data-card-shell="review" data-testid="review-card" data-review-id={item.id} data-row={item.ref}>
       {/* vn_7c5aa36e, vn_4d2a86f9: its age right after the kind word, from when it reached his inbox, as on every card */}
-      <CardMeta about={face.about ?? aboutFrom(face.title)} kind={isDecisionCard(face) ? CARD_WORD.decision : CARD_WORD.review} kindTestId="review-kind-word" since={item.inboxAt ?? item.inboxSince ?? item.createdAt} data-testid="review-crumb">
+      <CardMeta about={face.about ?? aboutFrom(face.title)} kind={isDecisionCard(face) ? CARD_WORD.decision : CARD_WORD.review} kindTestId="review-kind-word" {...ageProps(item)} data-testid="review-crumb">
         {face.project.url ? <A href={face.project.url}>{face.project.name}</A> : <span>{face.project.name}</span>}
         {/* on a phone the long objective tag wraps inside the card, never past its edge */}
         {/* E948-S168: an urgent card says Urgent in its meta line, never only "High priority" */}
@@ -1200,6 +1214,9 @@ function ReviewCardBody({ closedRefs, band, ...card }: CardProps & { closedRefs?
           {face.evidence.look}
         </p>
       )}
+      {/* E948-S278 iteration 2 (vn_3b66bcc6, "A merge is a merge ... We are keeping both into one single card"): every card
+          folded into this one shows here whole, its title, what it delivered, its link and its question. */}
+      {!!face.merged?.length && <MergedCards merged={face.merged} item={item} />}
       {/* vn_e751eeeb: the steps his answer decides, one plain sentence a line (never joined after their own full stops). */}
       {next.length > 0 && choices && (
         <section className="mt-3 text-sm text-foreground/85" data-testid="review-decision-next">
@@ -1475,7 +1492,7 @@ function ReviewCardBody({ closedRefs, band, ...card }: CardProps & { closedRefs?
 function OldCard({ item }: { item: Listed }) {
   return (
     <CardShell as="article" kind="review" data-testid="review-card" data-review-id={item.id} data-row={item.ref}>
-      <CardMeta kind="Review" about={aboutFrom(item.title)} since={item.inboxAt ?? item.inboxSince ?? item.createdAt}>
+      <CardMeta kind="Review" about={aboutFrom(item.title)} {...ageProps(item)}>
         {milestoneLabel(item.milestoneTitle) && <span>{milestoneLabel(item.milestoneTitle)}</span>}
       </CardMeta>
       <div className={CARD_TITLE}>
@@ -1580,7 +1597,7 @@ function PostReviewCardBody(card: CardProps) {
     <CardShell as="article" kind="post" data-testid="review-card" data-review-id={item.id} data-kind="post">
       {/* E948-S60: the one shell: the kind word first, then the project and the campaign, like every card. */}
       {/* how long: from the commit that made it held; an old server's day-only date reads in days */}
-      <CardMeta about={aboutFrom(p.kind === "outreach" ? p.thread?.title : undefined, p.title, p.campaign)} kind={p.kind === "outreach" ? "Reply" : "Post"} since={item.inboxAt ?? item.inboxSince ?? item.createdAt?.replace(/T00:00:00(?:\.000)?Z$/, "")} data-testid="review-crumb">
+      <CardMeta about={aboutFrom(p.kind === "outreach" ? p.thread?.title : undefined, p.title, p.campaign)} kind={p.kind === "outreach" ? "Reply" : "Post"} {...ageProps({ ...item, createdAt: item.createdAt?.replace(/T00:00:00(?:\.000)?Z$/, "") })} data-testid="review-crumb">
         {p.project.url ? <A href={p.project.url}>{p.project.name}</A> : <span>{p.project.name}</span>}
         {campaignHref ? <A href={campaignHref}>{p.campaign}</A> : <span>{p.campaign}</span>}
         <span>waiting for you</span>
@@ -1778,6 +1795,60 @@ function noteWhen(n: CardPageNote): string {
   if (isNaN(d.getTime())) return n.date;
   const day = d.toLocaleDateString(undefined, { day: "numeric", month: "short" });
   return n.time ? `${day} ${d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", hour12: false })}` : day;
+}
+
+/**
+ * E948-S278 iteration 2 (the owner 7 Dec, vn_3b66bcc6: "We're not discarding either. We are keeping both into one single
+ * card"): the cards folded into this one, each whole under a quiet rule: its title, where it came from, what it
+ * delivered, its link and what to look at, its question. Same type and marks as the card's own lines.
+ */
+export function MergedCards({ merged, item }: { merged: MergedCard[]; item: Pick<ReviewItem, "github" | "path" | "milestoneId" | "face"> }) {
+  return (
+    <section className="mt-3 border-t pt-2" data-testid="review-merged">
+      <div className="text-xs text-muted-foreground">{merged.length === 1 ? "Merged into this card, kept whole:" : `${merged.length} cards merged into this one, each kept whole:`}</div>
+      {merged.map((m, i) => (
+        <div key={m.ref} className={cn("mt-1.5", i > 0 && "border-t border-border/60 pt-2")} data-testid="review-merged-card" data-row={m.ref}>
+          {m.title && (
+            <p className="m-0 text-[15px] font-medium leading-snug text-foreground">
+              <CardText text={m.title} item={item} />
+            </p>
+          )}
+          {m.source && (
+            <p className="m-0 mt-1 text-[13px] leading-snug text-foreground/80">
+              <span className="font-medium text-foreground">Came from: </span>
+              <CardText text={m.source} item={item} />
+            </p>
+          )}
+          {!!m.delivered.length && (
+            <ul className="m-0 mt-1 list-none p-0 text-sm text-foreground/85">
+              {m.delivered.map((d, j) => (
+                <li key={j} className="flex gap-2 py-0.5" data-ok={d.ok}>
+                  <span className={cn("mt-[3px] shrink-0", d.ok ? "text-emerald-700 dark:text-emerald-400" : "text-muted-foreground")}>
+                    {d.ok ? <Check className="h-4 w-4" aria-label="done" /> : <X className="h-4 w-4" aria-label="not done" />}
+                  </span>
+                  <span className="min-w-0">
+                    <CardText text={d.text} item={item} />
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+          {m.evidence?.url && (
+            <a className={CARD_LINK} href={m.evidence.url} target="_blank" rel="noreferrer" data-testid="review-merged-go">
+              {m.evidence.label} ↗
+            </a>
+          )}
+          {m.evidence?.look && <p className="m-0 mt-1 text-sm text-muted-foreground">{m.evidence.look}</p>}
+          {m.decision && (
+            <p className="m-0 mt-1 text-sm text-foreground/85">
+              <span className="text-muted-foreground">Its question: </span>
+              <CardText text={m.decision} item={item} />
+            </p>
+          )}
+        </div>
+      ))}
+    </section>
+  );
 }
 
 /** his notes left in the page's own feedback box, newest first: when, his words, a link to the page. */

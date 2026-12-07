@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { openDb, type DB } from "../src/db.js";
 import { createSpineWriter } from "../src/inbox/spineWrite.js";
 import { createStore } from "../src/store.js";
-import { createReview, type ReviewItem } from "../src/review/review.js";
+import { confirmsCheck, createReview, type ReviewItem } from "../src/review/review.js";
 import { closeGoalStatus, parksPress, parseFollowups, reopenGoalStatus, tickDoneMeans } from "../src/review/followups.js";
 import { computeReviewRows } from "../src/review/rows.js";
 import { makeRepo, spineText, web } from "./reviewFixture.js";
@@ -333,5 +333,25 @@ describe("E948-S69 a decision button writes his pick", () => {
     expect(r.item.followupRows ?? []).toEqual([]);
     expect(repo.rowLine(EPIC, "E959-S5")).toContain(`chose Yes: keep it)`);
     expect(woke).toEqual([]);
+  });
+
+  it("a Yes to a check question confirms what is live and starts no row ('Do: Does every card you see now open a page')", async () => {
+    const { review, woke } = setup();
+    const s5 = await byRef(review, "E959-S5");
+    const r = await review.complete(s5.id, { choice: "Yes: every card opens a page", plan: "Do: Does every card you see now open a page" });
+    if ("error" in r) throw new Error(r.message);
+    expect(r.item.followupRows ?? []).toEqual([]);
+    expect(repo.rowLine(EPIC, "E959-S5")).toContain(`chose Yes: every card opens a page)`);
+    expect(woke).toEqual([]);
+  });
+
+  it("confirmsCheck: a check answered Yes is a confirmation; a Yes that names work, a No or a Do-we question is not", () => {
+    expect(confirmsCheck("Do: Does every card you see now open a page", "Yes: every card opens a page")).toBe(true);
+    expect(confirmsCheck("Do: Is the date right now", "Yes: I see it")).toBe(true);
+    expect(confirmsCheck("Do: Are the ages true now", "Yes")).toBe(true);
+    expect(confirmsCheck("Do: Does the page work", "Yes: build the next one")).toBe(false);
+    expect(confirmsCheck("Do: Does every card open a page", "No: say which card still has none")).toBe(false);
+    expect(confirmsCheck("Do: Do we plan the town day", "Yes: plan it")).toBe(false);
+    expect(confirmsCheck("Plan: build the price lookup", "Yes: plan it")).toBe(false);
   });
 });

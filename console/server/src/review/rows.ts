@@ -17,7 +17,7 @@ import { createPagesReader, pageParentProblem } from "../pagesIndex.js";
 import { splitCardFiles } from "../desk/attachLimits.js";
 import { activeMark, noteMarksOf, type NoteMark } from "./noteMarks.js";
 import { pageNotesFor, pageNotesOf, type PageNote } from "./pageNotes.js";
-import { cardFor, goalSentenceOf, plainName, plainNamesOf, projectOf, repoCards, screenshotPath, targetGoals, treeOf, type CardFace, type TargetGoal, type Sibling } from "./face.js";
+import { cardFor, goalSentenceOf, mergedCard, mergedInto, plainName, plainNamesOf, projectOf, repoCards, screenshotPath, targetGoals, treeOf, type CardFace, type TargetGoal, type Sibling } from "./face.js";
 import { ownerName } from "../identity.js";
 import { askedOutput, cutUrgentLead, readyOf, saysTopPriority, SMALL_SURE } from "./ready.js";
 import { aboutOf } from "../inbox/about.js";
@@ -618,6 +618,16 @@ export function computeReviewRows(store: Pick<Store, "listMilestones">, reposRoo
           const dep = r.headers.findIndex((h) => /^depends/i.test(h));
           byCode.set(r.id, { title: r.col.title >= 0 ? stripInline(r.cells[r.col.title] ?? "") : "", status: r.col.status >= 0 ? stripInline(r.cells[r.col.status] ?? "") : "", dependsOn: dep >= 0 ? stripInline(r.cells[dep] ?? "") : "" });
         }
+      // E948-S278 iteration 2: the rows folded into each row of the folder (a merge keeps both cards in one)
+      const foldsInto = new Map<string, { rel: string; id: string; cells: string[] }[]>();
+      for (const { rel: fr, doc } of docs)
+        for (const x of doc?.rows ?? []) {
+          const into = x.col.status >= 0 ? mergedInto(stripInline(x.cells[x.col.status] ?? "")) : undefined;
+          if (!into || into === x.id) continue;
+          const list = foldsInto.get(into) ?? [];
+          if (!list.some((f) => f.id === x.id)) list.push({ rel: fr, id: x.id, cells: x.cells });
+          foldsInto.set(into, list);
+        }
       for (const { rel, doc } of docs) {
         if (seen.has(rel)) continue;
         seen.add(rel);
@@ -726,6 +736,15 @@ export function computeReviewRows(store: Pick<Store, "listMilestones">, reposRoo
                   const urls = [card.evidenceUrl, ...[...evidence.matchAll(/https?:\/\/[^\s)\]|>"]+/g)].map((x) => x[0])];
                   const notes = pageNotesFor(doc.pageNotes, r.id, urls);
                   return notes.length ? { pageNotes: notes.map(({ refs: _r, ...n }) => n) } : {};
+                })(),
+                // E948-S278 iteration 2 (vn_3b66bcc6, "We are keeping both into one single card"): each folded card, whole
+                ...(() => {
+                  const merged = (foldsInto.get(r.id) ?? []).flatMap((f) => {
+                    const fc = cardFor(g.dir, f.rel, f.id, f.cells, cards);
+                    const m = fc ? mergedCard(f.id, fc.fields, evidenceLabelOf(fc.fields)) : undefined;
+                    return m ? [m] : [];
+                  });
+                  return merged.length ? { merged } : {};
                 })(),
                 ...(card.options?.length ? { options: card.options } : {}),
                 ...(card.deadline ? { deadline: card.deadline } : {}),
