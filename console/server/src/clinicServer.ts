@@ -32,6 +32,7 @@ import { ensureClinicPlans } from "./clinicPlan.js";
 import { endedCalls } from "./clinicMeter.js";
 import { calendarLive, mountCalendarHandover } from "./clinicCalendar.js";
 import { mountApptInvites } from "./clinicAppointmentInvite.js";
+import { phoneMissed } from "./clinicPhoneMissed.js";
 import { cloudflareSender } from "./auth/emailAccess.js";
 import { keyFile } from "./identity.js";
 import { sudoReadOrWait } from "./secretCache.js";
@@ -148,6 +149,14 @@ export function createClinicServer(o: ClinicServerOpts) {
   // the appointment invites: the main console's pump reads and marks them (staff), the calendar file is public
   mountApptInvites(api, demo.appt);
   api.get("/clinic-de/where", (c) => c.json({ host: CLINIC_HOST_NAME, counts: counts(db) }));
+  // phone calls that never reached her (ElevenLabs' own list, the server's key): counts per clinic only, staff port.
+  api.get("/clinic-de/phone-missed", async (c) => {
+    try {
+      return c.json(await phoneMissed({ db, key: o.key, days: Number(c.req.query("days") || 7), ...(o.now ? { now: o.now } : {}) }));
+    } catch (e) {
+      return c.json({ error: { code: "unavailable", message: (e as Error).message.slice(0, 120) } }, 503);
+    }
+  });
 
   const health = (c: any) => c.json({ ok: true, host: CLINIC_HOST_NAME });
   const fonts = (c: any) => {
