@@ -1,5 +1,5 @@
 import type { ApiClient, DayGoalBody } from "./client";
-import type { ReviewItem } from "./review-types";
+import type { ReviewItem, UrgentInWork } from "./review-types";
 import { seed, type MockDb } from "./seed";
 import type { AddTeamServiceInput, CountsView, TeamServiceSecret, TeamService, TeamSkill, TicketSession, ChatRead, ChatAttachment, DeskChat, DeskMessage, RepoFreshness, ApprovalGrant, ApprovalsView, GrantInput, Assignment, AuthSite, HostsView, HostWake, AuthSync, Milestone, MilestoneStatus, MilestoneStatusView, MilestoneTree, PendingItem, StatusBatch, Run, Ticket, TreeColor, TreeNode, SocialWriteAction, SocialAssetUpload, TesterPayment, TesterWorldResult, FeedbackLink, FeedbackView } from "./types";
 import { nextRunAfter } from "@/lib/format";
@@ -1765,6 +1765,9 @@ const mockMail = () => ({
     },
     async compactNowStatus() {
       return { state: "idle" as const };
+    },
+    async listUrgentInWork() {
+      return ok({ rows: [] as UrgentInWork[] });
     },
     async listReviewItems(q?: { state?: "snoozed" | "pending" | "backlog" }) {
       const snoozed = (i: ReviewItem) => !!i.snoozedUntil && Date.parse(i.snoozedUntil) > Date.now();

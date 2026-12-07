@@ -114,6 +114,7 @@ import { chaptersLine, keyResultLines, objectiveCards, objectivesBlock, objectiv
 import { inboxWarmHealth } from "./warmInbox.js";
 import { keptJson, sendPrepared } from "./keptJson.js";
 import { ticketIndex } from "./tickets/ticketIndex.js";
+import { lastCommitStep, urgentInWork, type HeldCard, type UrgentInWork } from "./review/urgentInWork.js";
 import { type ScorecardsBody, applyLiveKeyResults, buildScorecards, createGreenHistory, createSpineFileReader, createWorkFinder, spineSignature } from "./scorecards.js";
 import { objectiveCardText, tablesSignature } from "./objectivesStore.js";
 // registers the "scorecards" off job here too (the main thread runs it when the tree worker cannot)
@@ -2381,6 +2382,30 @@ export function createApp(
     const index = ticketIndex();
     const tickets = index.tickets({ repo: q("repo"), state: q("state")?.toLowerCase(), world: q("world"), id: q("id"), open: q("open") === "1" });
     return c.json({ index: index.stats() ?? null, count: tickets.length, tickets });
+  });
+  // E948-S289 (the owner 7 Dec ~19:25Z: "is the phone request I made lost again?"): every row filed URGENT and not yet
+  // closed, with its worker, stage and last step, for the status cards at the top of his inbox's Urgent section until
+  // each row's own result card is there. The home world's only (routeScope deny by default); kept 20 s.
+  let urgentMemo: { at: number; body: { rows: UrgentInWork[] } } | undefined;
+  api.get("/urgent/in-work", async (c) => {
+    if (urgentMemo && Date.now() - urgentMemo.at < 20_000) return c.json(urgentMemo.body);
+    // a result card the review gate holds back says why on the late card (it went back to the team, never to him)
+    const held = new Map<string, HeldCard>();
+    try {
+      for (const i of await review.list({ state: "all" })) {
+        const v = i.verdict as { kind?: string; reason?: string; problems?: string[] } | undefined;
+        if (v?.kind && v.kind !== "card" && v.kind !== "test" && i.ref) held.set(`${i.repo}/${i.ref}`, { reason: v.reason ?? v.kind, ...(v.problems?.length ? { problems: v.problems } : {}) });
+      }
+    } catch {
+      /* no review list: the late card says its card is in its check */
+    }
+    const rows = urgentInWork(ticketIndex().tickets({ open: true }), {
+      world: homeWorld(),
+      held: (repo, code) => held.get(`${repo}/${code}`),
+      lastStep: (t) => lastCommitStep(resolveRepo(read.reposRoot, t.repo)?.path, t.id),
+    });
+    urgentMemo = { at: Date.now(), body: { rows } };
+    return c.json(urgentMemo.body);
   });
   // an objective's one where-we-are: docs/scorecards/<id>.md beside its key results, the top of its Context tab.
   api.get("/scorecards/:id/where-we-are", (c) => {

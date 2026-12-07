@@ -20,7 +20,7 @@ import { cardPage, shortTo, useAnswerVoice } from "@/voice/AnswerVoice";
  * a voice note (Send sends it at once, like a card's own box), filed to the card's row or ask and sent to its owner, who
  * may change the decision (a new round). Saved first: the box says so at once and the console writes it in the background.
  */
-export function ThoughtBox({ card, label, onSent, onCancel, testid = "thought" }: { card: ClosedCardRef & { title: string }; label: string; onSent?: () => void; onCancel?: () => void; testid?: string }) {
+export function ThoughtBox({ card, label, onSent, onCancel, testid = "thought", stage, placeholder = "Anything: a last thought, a change, even a different decision." }: { card: ClosedCardRef & { title: string }; label: string; onSent?: () => void; onCancel?: () => void; testid?: string; /** E948-S289: `in_work` for a row still being built (a late urgent card) */ stage?: "in_work"; placeholder?: string }) {
   const [text, setText] = useState("");
   const [state, setState] = useState<{ s: "sending" | "sent" } | { s: "failed"; why: string }>();
   const sending = state?.s === "sending";
@@ -40,7 +40,7 @@ export function ThoughtBox({ card, label, onSent, onCancel, testid = "thought" }
     };
     const off = onPress((n) => n.path === "/closed-cards/comment" && n.state === "landing" && done());
     try {
-      await mutate(() => api.commentClosedCard({ ...card, text: words.trim(), ...(files.ids.length ? { attachments: files.ids } : {}), via }), "inbox");
+      await mutate(() => api.commentClosedCard({ ...card, text: words.trim(), ...(files.ids.length ? { attachments: files.ids } : {}), via, ...(stage ? { stage } : {}) }), "inbox");
       done();
     } catch (e) {
       setState({ s: "failed", why: e instanceof Error ? e.message : String(e) });
@@ -62,7 +62,7 @@ export function ThoughtBox({ card, label, onSent, onCancel, testid = "thought" }
   });
   return (
     <div className="grid gap-2" data-testid={testid}>
-      <WordsBox label={label} boxClassName="min-h-16" placeholder="Anything: a last thought, a change, even a different decision." value={text} onChange={setText} files={files} voice={voice} testid={`${testid}-box`} />
+      <WordsBox label={label} boxClassName="min-h-16" placeholder={placeholder} value={text} onChange={setText} files={files} voice={voice} testid={`${testid}-box`} />
       <div className="flex flex-wrap items-center gap-2">
         <Button size="sm" className={PHONE_TAP} disabled={voice.busy || !files.ready || (!text.trim() && !files.ids.length)} pending={sending} pendingLabel="Sending…" onClick={() => void send(text).catch(() => undefined)} data-testid={`${testid}-send`}>
           Send to the owner

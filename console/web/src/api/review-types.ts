@@ -357,3 +357,22 @@ export interface SentBackCard {
   /** waiting on a timed check until then. */
   checkAt?: string;
 }
+
+/** E948-S289: a request filed URGENT still on its way (GET /api/urgent/in-work), shown in Urgent until its result card is in. */
+export interface UrgentInWork {
+  repo: string;
+  code: string;
+  name: string;
+  stage: "filed" | "in work" | "stuck" | "checking";
+  stageText: string;
+  worker?: string;
+  filedAt?: string;
+  lastStep?: { text: string; at: string };
+  link?: string;
+  /** the spine holding the row: his reply on a late card lands there. */
+  spine?: string;
+  /** when its result is due in his inbox (filed + 30 min). */
+  dueAt?: string;
+  /** past dueAt with no result card: why it is late; the card takes his reply. */
+  late?: { why: string };
+}

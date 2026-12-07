@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { describe, expect, it } from "vitest";
 import { mountTreeAdd } from "../src/status/add.js";
 import type { SpineWriter } from "../src/inbox/spineWrite.js";
-import { goalOf, isTestRow, queueAssignment, queueBrief, queueNow, queuedLine } from "../src/review/queueNow.js";
+import { goalOf, isCanaryRow, isTestRow, queueAssignment, queueBrief, queueNow, queuedLine } from "../src/review/queueNow.js";
 import type { WorkerLaunchInput } from "../src/cycle/workerLaunch.js";
 import { homeRepo } from "../src/identity.js";
 
@@ -66,6 +66,15 @@ describe("queueNow: the row's worker goes into the console's queue at once", () 
     const b = queueBrief({ ref: "E948-S900", title: "TEST queue proof", path: "e.md", repo: "acme/home", why: "added" });
     expect(b).toContain("queue proof, nothing to build");
     expect(b).toContain("Never edit the repo");
+  });
+
+  it("the urgent canary's TEST row gets a brief that runs its worker part, and only a TEST row can be one", () => {
+    const r = { ref: "T907-C3", title: "URGENT: TEST canary 2026-12-07T20:05Z: a made-up urgent request", path: "docs/spines/urgent-canary.md", repo: "acme/test-goal", why: "added" as const };
+    expect(isCanaryRow(r)).toBe(true);
+    expect(isCanaryRow({ ...r, repo: "acme/home", ref: "E907-S3" })).toBe(false);
+    const b = queueBrief(r);
+    expect(b).toContain("scripts/urgent_canary.py work T907-C3 --run <child run id>");
+    expect(b).not.toContain("nothing to build");
   });
 
   it("the wake line tells a Delivery Manager to leave a row already queued", () => {

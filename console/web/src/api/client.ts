@@ -1,4 +1,4 @@
-import type { ClosedGoal, ReviewGoal, ReviewItem, ClosedCard, ClosedCardRef, SentBackCard } from "./review-types";
+import type { ClosedGoal, ReviewGoal, ReviewItem, ClosedCard, ClosedCardRef, SentBackCard, UrgentInWork } from "./review-types";
 import type { Company, CompanyBuild, CompanyInput, CompanySaved, CompanyOps, CompanyPromo, WheelId, WheelNote, WorldInbox, Experiment, Goal } from "./company-types";
 import type { BuildingList } from "./building-types";
 import type { ObjectiveGroup, PersonaGapsBody, ProductView, ProductsBody, PursuitKitBody, PursuitsBody, ScorecardsBody, WhereWeAre, WheelPlan, ObjectiveBlueprint, EngineShare } from "./pursuit-types";
@@ -717,6 +717,8 @@ export interface ApiClient {
   /** "done, waiting for your review" (Team home); approve closes an item, relaunch wakes its persona with the feedback. */
   /** `snoozed` = the items in review the owner snoozed (the default list leaves them out). */
   listReviewItems(q?: { state?: "snoozed" | "pending" | "backlog" }): Promise<ReviewItem[]>;
+  /** E948-S289: the requests filed URGENT still on their way, for the status cards in Urgent. */
+  listUrgentInWork(): Promise<{ rows: UrgentInWork[] }>;
   /** E948-S248 the inbox's Compact now button: this world's merge pass now (start) and its last run (read). */
   compactNow(): Promise<CompactNowRun>;
   compactNowStatus(): Promise<CompactNowRun>;

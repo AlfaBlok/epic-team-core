@@ -609,6 +609,7 @@ export function createRealClient(): ApiClient {
     getSocialMetrics: (tenantId, repo) => call("GET", `/tenants/${encodeURIComponent(tenantId)}/social/metrics${repo ? `?repo=${encodeURIComponent(repo)}` : ""}`),
     getBook: () => call("GET", "/book"),
     listReviewItems: (q) => call("GET", `/review-items${q?.state ? qs({ state: q.state }) : ""}`),
+    listUrgentInWork: () => call("GET", "/urgent/in-work"),
     compactNow: () => call("POST", "/inbox/compact/now"),
     compactNowStatus: () => call("GET", "/inbox/compact/now"),
     snoozeReviewItem: (id, input) => press("POST", `/review-items/${encodeURIComponent(id)}/snooze`, input),

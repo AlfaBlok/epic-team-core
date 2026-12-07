@@ -48,6 +48,9 @@ export interface QueueDeps {
 export const isTestRow = (r: Pick<QueueRow, "repo" | "ref" | "title">) =>
   TEST_REPO.test(r.repo.split("/").pop() ?? "") || TEST_ROW.test(r.ref) || /^TEST\b/i.test(r.title.trim());
 
+/** the hourly urgent canary's TEST row (scripts/urgent_canary.py files it): its worker runs the canary's worker part. */
+export const isCanaryRow = (r: Pick<QueueRow, "repo" | "ref" | "title">) => isTestRow(r) && /\bTEST canary\b/.test(r.title);
+
 const repoName = (x: string) => {
   const n = x.split("/").pop() ?? x;
   return n === "epic-team" ? homeRepo() : n;
@@ -72,6 +75,15 @@ export function queueAssignment(store: QueueDeps["store"], m: Pick<Milestone, "i
 /** the worker's brief (the console adds the ticket context, his newest words, the worker rules and the report protocol). */
 export function queueBrief(r: QueueRow, owner: string = ownerName()): string {
   const repo = r.repo.split("/").pop()!;
+  // (the owner, 7 Dec: "HOW WE FIX FOR EVER?"): the hourly urgent canary's TEST row walks the whole path, so its
+  // worker does a worker's part for real (page, save, card, review) through one command, and nothing else
+  if (isCanaryRow(r))
+    return [
+      `You are a Ticket worker on the TEST row ${r.ref} in ${r.repo}, spine ${r.path}. Your console run id is <child run id>.`,
+      "This row is the hourly urgent canary: a made-up urgent request that walks the whole path to the inbox. Do exactly this and nothing else:",
+      `1. Run \`python3 ~/github/${homeRepo()}/scripts/urgent_canary.py work ${r.ref} --run <child run id>\`.`,
+      `2. PATCH your run with outcome "progressed" and summary "${r.ref} TEST canary: " plus the command's last line (outcome "failed" if it exited non-zero), then stop. Never edit any repo yourself.`,
+    ].join("\n");
   if (isTestRow(r))
     return [
       `You are a Ticket worker on the TEST row ${r.ref} in ${r.repo}, spine ${r.path}. Your console run id is <child run id>.`,

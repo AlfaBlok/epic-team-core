@@ -43,6 +43,7 @@ import { FoldSection, SkeletonCards, SortControl, sortSection, useSectionOpen, u
 import { LimitControl, ListPane, limitList, useListLimit } from "@/components/listPane";
 import { HOLD_MS, isUrgentAsk, SnoozeDate, SnoozeDropdown, SnoozingLinesFor, WaitingCard } from "@/components/waiting";
 import { useWaitingList } from "@/lib/data";
+import { UrgentInWorkCards, useUrgentInWork } from "@/components/urgentInWork";
 import { openCards as stillOpen } from "@/lib/inbox";
 import { withSnoozes } from "@/lib/snooze";
 import type { OwnerPriority, WaitingItem } from "@/api/inbox-types";
@@ -81,6 +82,7 @@ export function WaitingForReview({
   snoozedList = "own",
   lead,
   leadCount = 0,
+  uncounted = 0,
   leadReady = true,
   hideEmpty = false,
   order,
@@ -89,6 +91,8 @@ export function WaitingForReview({
   /** E948-S132: cards drawn first in the section (the Urgent section's asks), counted in its pill. */
   lead?: ReactNode;
   leadCount?: number;
+  /** E948-S289: lead cards drawn but not counted in the pill (Urgent's status cards of requests still in work: nothing to answer yet). */
+  uncounted?: number;
   /** the lead cards' list is in (the section shows no "nothing here" before). */
   leadReady?: boolean;
   /** E948-S132: an empty section is not drawn at all (Urgent: "empty means hidden"). */
@@ -124,7 +128,7 @@ export function WaitingForReview({
   // (the owner 20:27Z: "It should just be at the top on blocked waiting for me or top done waiting for your
   // review"): a card ready for him, or with a deadline, leads this section, never a section of its own; while one is
   // here the section opens by itself (even where the Inbox lands folded).
-  const leads = !!cards?.some((i) => leadsSection(i.face)) || (opens && ((cards?.length ?? 0) > 0 || leadCount > 0));
+  const leads = !!cards?.some((i) => leadsSection(i.face)) || (opens && ((cards?.length ?? 0) > 0 || leadCount + uncounted > 0));
   const now = useMinuteClock(leads);
   // the Team home's section header folds like every section (L-39, remembered); the cards in it are never folded
   const [open, setOpen] = useSectionOpen(fold, true, leads);
@@ -195,7 +199,7 @@ export function WaitingForReview({
   }, [listed, leaving]);
   if ((error as { status?: number } | undefined)?.status === 403) return null;
   // E948-S132: Urgent is drawn only while it holds a card (a Sent row of a card he just pressed keeps it a moment)
-  if (hideEmpty && (!((data || error) && leadReady) || items.length + leadCount + rows.length === 0)) return null;
+  if (hideEmpty && (!((data || error) && leadReady) || items.length + leadCount + uncounted + rows.length === 0)) return null;
   return (
     <>
       <FoldSection
@@ -212,7 +216,7 @@ export function WaitingForReview({
         {error && <ErrorBox error={error} muted />}
         {!data && !error && <SkeletonCards count={undefined} testId={`${testId}-loading`} />}
         {lead}
-        {data && items.length + leadCount === 0 && (hits ? <p className="text-sm text-muted-foreground" data-testid="nothing-matches-review">Nothing here matches “{search.q}”.</p> : <Empty>{empty}</Empty>)}
+        {data && items.length + leadCount + uncounted === 0 && (hits ? <p className="text-sm text-muted-foreground" data-testid="nothing-matches-review">Nothing here matches “{search.q}”.</p> : <Empty>{empty}</Empty>)}
         {rows.length > 0 && (
           <ul className="grid min-w-0 grid-cols-1 gap-[18px]" data-testid="review-feed">
             {rows.map(({ slot, item: i, sent }, n) =>
@@ -324,8 +328,10 @@ export function InboxUrgent() {
     (i: WaitingItem) => !!i.urgent,
   );
   const open = stillOpen(asks, (i) => `ask:${i.id}`);
+  // E948-S289: a request filed URGENT shows here at once, its stage and last step, until its result card replaces it
+  const inWork = useUrgentInWork();
   const qualify = new Set(open.map((i) => i.repo).filter(Boolean)).size > 1;
-  const lead =
+  const asksLead =
     open.length > 0 ? (
       <div className="mb-[18px] grid min-w-0 grid-cols-1 gap-[18px]" data-testid="urgent-asks">
         {open.map((i) => (
@@ -334,6 +340,13 @@ export function InboxUrgent() {
           </div>
         ))}
       </div>
+    ) : undefined;
+  const lead =
+    asksLead || inWork.rows.length ? (
+      <>
+        <UrgentInWorkCards rows={inWork.rows} />
+        {asksLead}
+      </>
     ) : undefined;
   return (
     <WaitingForReview
@@ -347,6 +360,7 @@ export function InboxUrgent() {
       snoozedList="none"
       lead={lead}
       leadCount={open.length}
+      uncounted={inWork.rows.length}
       leadReady={!!fetched || !!error}
       hideEmpty
       order={(cards) => urgentOrder(cards)}
