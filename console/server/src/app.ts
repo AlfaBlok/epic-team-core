@@ -2822,7 +2822,7 @@ export function createApp(
   // E948-S278 iteration 3 (vn_4d878ee8, "creates a third guy ... the mixture of the two"): one new card from the cards
   // folded together (scripts/card_merge.py writes it into the repo; the key stays here)
   api.post("/cards/merge", async (c) => {
-    const b = (await c.req.json().catch(() => ({}))) as { parts?: unknown };
+    const b = (await c.req.json().catch(() => ({}))) as { parts?: unknown; cards?: unknown };
     const str = (v: unknown, n = 2000) => (typeof v === "string" ? v.slice(0, n) : undefined);
     const parts: MergePart[] = (Array.isArray(b.parts) ? b.parts : []).slice(0, 8).flatMap((p: Record<string, unknown>) => {
       const ref = str(p?.ref, 40);
@@ -2833,7 +2833,8 @@ export function createApp(
     });
     if (parts.length < 2) return c.json({ error: "parts: two cards or more, each {ref, title, delivered, …}" }, 400);
     try {
-      const r = await mergeCards(opts.cardMerger ?? anthropicMerger(anthropicKey), parts);
+      const cards = typeof b.cards === "number" && b.cards > 0 ? Math.min(50, Math.floor(b.cards)) : parts.length;
+      const r = await mergeCards(opts.cardMerger ?? anthropicMerger(anthropicKey), parts, cards);
       return c.json(r);
     } catch (e) {
       return c.json({ error: String((e as Error)?.message ?? e).slice(0, 600) }, 502);

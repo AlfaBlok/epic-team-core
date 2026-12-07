@@ -1922,11 +1922,22 @@ export function MergedCards({ merged, item }: { merged: MergedCard[]; item: Pick
 }
 
 /** E948-S278 iteration 3: the cards a merged card was made from, one quiet line (their content is all in the card above). */
-export function MadeFrom({ parts }: { parts: { ref: string; title: string }[] }) {
+export function MadeFrom({ parts }: { parts: { ref: string; title: string; url?: string }[] }) {
   return (
     <p className="m-0 mt-3 border-t pt-2 text-xs leading-snug text-muted-foreground" data-testid="review-made-from">
-      {`One card made from ${parts.length === 2 ? "two" : parts.length} cards, everything they held is above: `}
-      {parts.map((p) => p.title.replace(/\.$/, "")).join(" · ")}
+      {`One card made from ${parts.length === 2 ? "two" : parts.length} cards, everything they held is above. Their pages: `}
+      {parts.map((p, i) => (
+        <span key={p.ref}>
+          {i > 0 && " · "}
+          {p.url ? (
+            <a className="underline underline-offset-2 hover:text-foreground" href={p.url} target="_blank" rel="noreferrer">
+              {p.title.replace(/\.$/, "")}
+            </a>
+          ) : (
+            p.title.replace(/\.$/, "")
+          )}
+        </span>
+      ))}
     </p>
   );
 }

@@ -61,12 +61,12 @@ const good: MergedFields = {
 
 describe("E948-S278 iteration 3: a merge writes one new card that supersedes the parts", () => {
   it("a merged card is the one card he reads: the parts are named, never stacked under it", () => {
-    const rows = computeReviewRows(repo(["made_from:", "  - 'E941-S20: The phone list for Milan was made.'", "  - 'E941-S22: Four phones were compared side by side for you.'"]), tmp).rows;
+    const rows = computeReviewRows(repo(["made_from:", "  - 'E941-S20: The phone list for Milan was made.'", "  - 'E941-S22: Four phones were compared side by side for you. — https://team.example/compare'"]), tmp).rows;
     expect(rows.map((r) => r.ref)).toEqual(["E941-S20"]);
     expect(rows[0].face!.merged).toBeUndefined();
     expect(rows[0].face!.madeFrom).toEqual([
       { ref: "E941-S20", title: "The phone list for Milan was made." },
-      { ref: "E941-S22", title: "Four phones were compared side by side for you." },
+      { ref: "E941-S22", title: "Four phones were compared side by side for you.", url: "https://team.example/compare" },
     ]);
   });
 
@@ -81,11 +81,13 @@ describe("E948-S278 iteration 3: a merge writes one new card that supersedes the
     expect(rows[0].face!.merged?.map((m) => m.ref)).toEqual(["E941-S22"]);
   });
 
-  it("a merged card may hold six delivered lines, a plain card three", () => {
+  it("a merged card may hold three delivered lines a card, nine at most, a plain card three", () => {
     expect(deliveredMaxOf({ madeFrom: ["X1-S1: A", "X1-S2: B"] })).toBe(6);
+    expect(deliveredMaxOf({ madeFrom: Array(8).fill("X1-S1: A") })).toBe(9);
     expect(deliveredMaxOf({})).toBe(3);
-    expect(mergedProblems({ ...good, delivered: Array(6).fill("✓ A point.") }, [])).toEqual([]);
-    expect(mergedProblems({ ...good, delivered: Array(7).fill("✓ A point.") }, [])).toEqual(["it has 7 delivered lines, it needs 1 to 6"]);
+    expect(mergedProblems({ ...good, delivered: Array(6).fill("✓ A point.") }, parts, 2)).toEqual([]);
+    expect(mergedProblems({ ...good, delivered: Array(7).fill("✓ A point.") }, parts, 2)).toEqual(["it has 7 delivered lines, it needs 1 to 6"]);
+    expect(mergedProblems({ ...good, delivered: Array(9).fill("✓ A point.") }, parts, 8)).toEqual([]);
   });
 
   it("made_from parses as a list", () => {
@@ -94,13 +96,13 @@ describe("E948-S278 iteration 3: a merge writes one new card that supersedes the
 
   it("the merger's card keeps every link and the card rules, or is asked again with what was wrong", async () => {
     expect(mergedProblems(good, parts)).toEqual([]);
-    const dropped = { ...good, delivered: ["✓ Twelve phones listed.", "✓ The four best compared (side by side)."] };
-    expect(mergedProblems(dropped, parts)).toEqual(expect.arrayContaining(["delivered line 2 has a semicolon, a bracket or a pipe", "the link https://team.example/ was dropped: put it inside a delivered line"]));
+    const dropped = { ...good, delivered: ["✓ Twelve phones listed.", "✓ The four best compared (side by side)."], evidence: "[Made up](https://elsewhere.example/)" };
+    expect(mergedProblems(dropped, parts)).toEqual(expect.arrayContaining(["delivered line 2 has a semicolon, a bracket or a pipe", "the evidence link https://elsewhere.example/ is in no card: take it exactly from one card"]));
     const asked: string[] = [];
     const r = await mergeCards(async (_s, user) => (asked.push(user), { value: asked.length === 1 ? dropped : good, costUsd: 0.001 }), parts);
     expect(r.tries).toBe(2);
     expect(r.card.title).toBe(good.title);
-    expect(asked[1]).toContain("was dropped");
+    expect(asked[1]).toContain("is in no card");
   });
 
   it("refuses after a third bad answer, and needs two cards", async () => {

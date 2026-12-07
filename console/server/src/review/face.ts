@@ -70,7 +70,7 @@ export interface CardFace {
    * E948-S278 iteration 3 (vn_4d878ee8, "creates a third guy that is not either one ... and supersedes them"): this card
    * IS the merge, written new from every card folded into it (its `made_from:`); the parts are named here, never shown.
    */
-  madeFrom?: { ref: string; title: string }[];
+  madeFrom?: { ref: string; title: string; url?: string }[];
 }
 
 /** a card folded into another one, shown whole inside it (E948-S278). */
@@ -101,11 +101,11 @@ export function mergedCard(ref: string, card: CardFields, evidenceLabel: string)
   };
 }
 
-/** `made_from:` lines (`<row>: <title>`) as refs and titles. */
-export const madeFromOf = (lines: string[] | undefined): { ref: string; title: string }[] =>
+/** `made_from:` lines (`<row>: <title> — <its link>`) as refs, titles and each card's own link. */
+export const madeFromOf = (lines: string[] | undefined): { ref: string; title: string; url?: string }[] =>
   (lines ?? []).flatMap((l) => {
-    const m = /^([A-Z][A-Z0-9]*-[A-Z]*\d+)\s*:\s*(.*)$/.exec(l.trim());
-    return m ? [{ ref: m[1], title: m[2].trim() }] : [];
+    const m = /^([A-Z][A-Z0-9]*-[A-Z]*\d+)\s*:\s*(.*?)(?:\s+—\s+(https?:\/\/\S+))?$/.exec(l.trim());
+    return m ? [{ ref: m[1], title: m[2].trim(), ...(m[3] ? { url: m[3] } : {}) }] : [];
   });
 
 /** a goal a follow-up names (`in:` or a spine file), found in the repo's docs/spines. */

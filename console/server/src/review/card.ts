@@ -445,9 +445,10 @@ export function hasVerb(text: string): boolean {
  */
 export const CARD_LIMITS = { title: 12, goal: 12, deliveredMin: 1, deliveredMax: 3, delivered: 12, source: 20, decision: 15, next: 12, after: 12, name: 8, look: 14 } as const;
 
-/** the most delivered lines a card may have: three, or six on a card made from others (`made_from:`, E948-S278). */
-export const MERGED_DELIVERED_MAX = 6;
-export const deliveredMaxOf = (c: { madeFrom?: string[] }): number => ((c.madeFrom?.length ?? 0) > 1 ? MERGED_DELIVERED_MAX : CARD_LIMITS.deliveredMax);
+/** the most delivered lines a card may have: three, or on a card made from others (`made_from:`, E948-S278) three a card, nine at most. */
+export const MERGED_DELIVERED_MAX = 9;
+export const mergedDeliveredMax = (cards: number): number => Math.min(MERGED_DELIVERED_MAX, CARD_LIMITS.deliveredMax * Math.max(1, cards));
+export const deliveredMaxOf = (c: { madeFrom?: string[] }): number => mergedDeliveredMax(c.madeFrom?.length ?? 0);
 
 /** What is not plain in one card text, or undefined (no `;`, `(`, `/`, `|` outside links; no row code, path or "approve"). */
 export function plainProblem(label: string, text: string, max: number): string | undefined {
@@ -571,7 +572,7 @@ export function gateProblems(g: GateInput): string[] {
   }
   add(need(c.goal, "the goal of this task"));
   if (c.goal) add(plainProblem("the goal of this task", c.goal, CARD_LIMITS.goal));
-  // E948-S278 iteration 3 ("includes everything they had"): a card made from others keeps their points, up to six lines
+  // E948-S278 iteration 3 ("includes everything they had"): a card made from others keeps their points, three lines a card
   const most = deliveredMaxOf(c);
   if (c.delivered.length < CARD_LIMITS.deliveredMin || c.delivered.length > most) out.push(`it has ${c.delivered.length} delivered lines, it needs ${CARD_LIMITS.deliveredMin} to ${most}`);
   c.delivered.forEach((d, i) => add(plainProblem(`delivered line ${i + 1}`, d.text, CARD_LIMITS.delivered)));
