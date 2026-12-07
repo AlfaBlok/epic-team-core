@@ -263,13 +263,13 @@ const HOLD_LIMIT_MS = 30 * 60_000;
  * snooze ends (`snoozeEnd`, ISO or a day, which ends at that day's start, as asks.ts snoozedNow). With no `entered`, the
  * check's time. ISO, or undefined when nothing is known.
  */
-export function reachedInboxAt(o: { entered?: string; gatePassed?: string; snoozeEnd?: string; now?: number }): string | undefined {
+export function reachedInboxAt(o: { entered?: string; gatePassed?: string; snoozeEnd?: string; now?: number; holdMs?: number }): string | undefined {
   const t = (s?: string) => (s ? Date.parse(/^\d{4}-\d{2}-\d{2}$/.test(s) ? `${s}T00:00:00Z` : s) : NaN);
   const entered = t(o.entered);
   const gate = t(o.gatePassed);
   let at = Number.isFinite(entered) ? entered : gate;
   if (!Number.isFinite(at)) return undefined;
-  if (Number.isFinite(entered) && Number.isFinite(gate) && gate > entered) at = Math.min(gate, entered + HOLD_LIMIT_MS);
+  if (Number.isFinite(entered) && Number.isFinite(gate) && gate > entered) at = Math.min(gate, entered + (o.holdMs ?? HOLD_LIMIT_MS)); // an urgent card's hold is shorter (tickets/ticketQueue.ts holdLimitMs)
   const back = t(o.snoozeEnd);
   if (Number.isFinite(back) && back <= (o.now ?? Date.now()) && back > at) at = back;
   return new Date(at).toISOString();

@@ -85,7 +85,7 @@ describe("kept cards (E948-S253)", () => {
     expect(out[0].face?.about).toBe("High roof v2");
     expect(out[0].state).toBe("review");
     expect(out[0].verdict.kind).toBe("card");
-    expect(out[0].landed?.note).toMatch(/waited more than 30 minutes/);
+    expect(out[0].landed?.note).toBe("Reached you before its check passed, so it comes to you as it is."); // E948-S294: no minutes named
   });
 
   it("a card kept in his inbox takes his press", () => {

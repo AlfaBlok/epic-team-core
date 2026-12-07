@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { UrgentInWork } from "@/api/review-types";
-import { stillInWork, UrgentInWorkCards } from "@/components/urgentInWork";
+import { stillInWork, UrgentInWorkLines } from "@/components/urgentInWork";
 
 /** E948-S289 (the owner 7 Dec: "is the request I made lost again?"): an urgent request shows in Urgent at once. */
 const ROW: UrgentInWork = {
@@ -18,34 +18,38 @@ const ROW: UrgentInWork = {
 
 afterEach(cleanup);
 
-describe("urgent requests on their way (E948-S289)", () => {
-  it("draws the ask, its stage, worker and last step", () => {
-    render(<UrgentInWorkCards rows={[ROW]} />);
-    const card = screen.getByTestId("urgent-in-work");
-    expect(card.textContent).toContain("Three light laptops");
-    expect(card.textContent).toContain("A worker is on it");
-    expect(card.textContent).toContain("Worker f1af4337");
+describe("urgent requests in work are grey one-liners that open on tap (E948-S295)", () => {
+  it("draws one closed line per request: its ask and stage, nothing else", () => {
+    render(<UrgentInWorkLines rows={[ROW, { ...ROW, code: "E907-S4", name: "A phone list" }]} />);
+    const lines = screen.getAllByTestId("urgent-in-work");
+    expect(lines).toHaveLength(2);
+    expect(lines[0].textContent).toContain("Three light laptops");
+    expect(lines[0].textContent).toContain("In work");
+    expect(lines[0].className).toContain("text-muted-foreground");
+    expect(screen.queryByTestId("urgent-in-work-open")).toBeNull();
+    expect(screen.queryByRole("textbox")).toBeNull();
+  });
+  it("opens on tap: stage, worker, last step and one comment to the worker", () => {
+    render(<UrgentInWorkLines rows={[{ ...ROW, spine: "docs/spines/root.md" }]} />);
+    fireEvent.click(screen.getByTestId("urgent-in-work-line"));
+    const open = screen.getByTestId("urgent-in-work-open");
+    expect(open.textContent).toContain("A worker is on it");
+    expect(open.textContent).toContain("Worker f1af4337");
     expect(screen.getByTestId("urgent-in-work-step").textContent).toContain("prices read live");
-    expect(card.querySelector("[data-now]")?.textContent).toBe("In work");
+    expect(screen.getByTestId("urgent-comment-send").textContent).toContain("Send to the worker");
+    expect(open.querySelectorAll("button").length).toBeGreaterThan(0);
+    fireEvent.click(screen.getByTestId("urgent-in-work-line"));
+    expect(screen.queryByTestId("urgent-in-work-open")).toBeNull();
   });
   it("goes the moment its result card is in the inbox", () => {
     expect(stillInWork([ROW], [])).toEqual([ROW]);
     expect(stillInWork([ROW], [{ repo: "notes", ref: "E907-S3" }])).toEqual([]);
     expect(stillInWork([ROW], undefined)).toEqual([ROW]);
   });
-});
-
-describe("past 30 minutes the card says it may be delayed, why, and takes his reply (E948-S289)", () => {
-  it("draws the delay, the reason and a reply box to the ticket's owner", () => {
-    render(<UrgentInWorkCards rows={[{ ...ROW, spine: "docs/spines/root.md", late: { why: "The worker is still on it and needs more time." } }]} />);
-    const card = screen.getByTestId("urgent-in-work");
-    expect(card.textContent).toContain("Urgent · may be delayed");
-    expect(screen.getByTestId("urgent-late").textContent).toContain("We are working on it. It is past the 30 minutes and may be delayed.");
+  it("past 30 minutes the line says it may be delayed and, opened, why", () => {
+    render(<UrgentInWorkLines rows={[{ ...ROW, late: { why: "The worker is still on it and needs more time." } }]} />);
+    expect(screen.getByTestId("urgent-in-work-word").textContent).toBe("May be delayed");
+    fireEvent.click(screen.getByTestId("urgent-in-work-line"));
     expect(screen.getByTestId("urgent-late-why").textContent).toContain("needs more time");
-    expect(screen.getByTestId("urgent-late-reply-send").textContent).toContain("Send to the owner");
-  });
-  it("shows no delay before its 30 minutes", () => {
-    render(<UrgentInWorkCards rows={[ROW]} />);
-    expect(screen.queryByTestId("urgent-late")).toBeNull();
   });
 });

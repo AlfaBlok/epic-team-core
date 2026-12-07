@@ -50,7 +50,8 @@ const commentIn = cardIn.extend({ text: z.string().max(COMMENT_MAX), attachments
   /** `in_work` = a note on a card he sent back, while its next round is being built (never "after he closed it"). */
   /** `on_card` = a note he left with a card's own button that could not take it (the row had moved on, the
    * press refused): it lands on the row as his note on that card, never "after he closed it" and never a refusal. */
-  stage: z.enum(["closed", "in_work", "on_card"]).optional(),
+  /** `urgent` = his comment on an urgent request still in work (E948-S295): it goes straight into the running worker's thread. */
+  stage: z.enum(["closed", "in_work", "on_card", "urgent"]).optional(),
 });
 const reopenIn = cardIn.extend({ kind: z.literal("review").default("review"), /** the card's id (orders it after the close it undoes) */ id: z.string().max(80).optional() });
 
@@ -66,6 +67,13 @@ export interface AfterCloseOptions {
   wrote?: (dir: string) => void;
   who?: () => string;
   attachments?: Pick<Attachments, "cardText">;
+  /**
+   * E948-S295: hand his words to the run working the ticket, in its own thread; the run id it reached, or undefined when
+   * no worker is running on it (then the owner is woken). One place the ticket table (E948-S294) takes over.
+   */
+  steerWorker?: (repo: string, code: string, text: string) => Promise<string | undefined>;
+  /** E948-S294: his words on a row in work, once written to the spine, are also a comment on its ticket (the one table). */
+  onInWork?: (repo: string, code: string, by: string, text: string) => void;
 }
 
 type Fail = { error: 400 | 404 | 409 | 502 | 503; code: string; message: string };
@@ -132,7 +140,7 @@ export function createAfterClose(o: AfterCloseOptions) {
     }
   }
 
-  async function comment(input: unknown): Promise<Fail | { sha?: string; woke?: string; wakeError?: string }> {
+  async function comment(input: unknown): Promise<Fail | { sha?: string; woke?: string; wakeError?: string; steered?: string }> {
     const p = commentIn.safeParse(input);
     if (!p.success) return { error: 400, code: "validation_error", message: `send kind (review or ask), repo, path, ref and text: ${p.error.issues.map((i) => `${i.path.join(".") || "body"}: ${i.message}`).join("; ")}` };
     const c = p.data;
@@ -154,9 +162,10 @@ export function createAfterClose(o: AfterCloseOptions) {
     const ref = c.ref.replace(/^.*\//, "");
     const what = c.kind === "ask" ? `ask ${ref}` : `row ${ref}`;
     // a card he sent back stays on his inbox while it is reworked, and his notes on it reach the round in work
-    const inWork = c.stage === "in_work";
+    const urgent = c.stage === "urgent";
+    const inWork = c.stage === "in_work" || urgent;
     const onCard = c.stage === "on_card";
-    const when = inWork ? "while its next round is in work" : onCard ? "on its card" : "after he closed it";
+    const when = urgent ? "while his urgent request is in work" : inWork ? "while its next round is in work" : onCard ? "on its card" : "after he closed it";
     const note = inWork || onCard;
     const w = await o.writer.edit({
       repoDir: at.dir,
@@ -174,7 +183,7 @@ export function createAfterClose(o: AfterCloseOptions) {
             : onCard
               ? "his note from the card's own button, which could not take it as a press: the row's owner answers every point of it"
               : "it may change his decision: the owner reads it and acts on it (a new round, a follow-up row, or a reply); the answered line stays as he left it",
-          evidence: inWork ? "console note on a sent-back card" : onCard ? "console note kept from a card button" : "console Add comment",
+          evidence: urgent ? "console comment on an urgent request in work" : inWork ? "console note on a sent-back card" : onCard ? "console note kept from a card button" : "console Add comment",
           revisit: "when the owner has acted on it",
         });
         return t === undefined
@@ -184,12 +193,28 @@ export function createAfterClose(o: AfterCloseOptions) {
     });
     if (w.status !== "written") return { error: w.status === "skipped" ? 409 : 502, code: w.status === "skipped" ? "spine_write_skipped" : "spine_write_failed", message: `${w.status === "skipped" ? "not written" : "spine write failed"}: ${w.reason ?? "unknown"}; nothing changed` };
     o.wrote?.(at.dir);
+    if (inWork) {
+      try {
+        o.onInWork?.(c.repo, ref, by, words);
+      } catch {
+        /* the spine line is the record */
+      }
+    }
+    if (urgent && o.steerWorker) {
+      // E948-S295: his words reach the worker on the ticket now, in its own thread; the spine line above stays the record
+      const run = await o
+        .steerWorker(c.repo, ref, [`${by}'s comment on ${ref}${c.title ? ` ("${cell(c.title)}")` : ""}, from his inbox's Urgent section while you work on it (written in ${c.path} Decisions${w.sha ? `, commit ${w.sha}` : ""}):`, words, "Take it into this round now and answer every point of it in the result."].join("\n\n"))
+        .catch(() => undefined);
+      if (run) return { ...(w.sha ? { sha: w.sha } : {}), steered: run };
+    }
     const woke = await wake(
       c,
       [
         `${by} added a ${note ? "note" : "comment"} on ${what}${c.title ? ` ("${cell(c.title)}")` : ""} in ${c.repo} ${c.path} ${when} (written as a Decisions row${w.sha ? ` in commit ${w.sha}` : ""}).`,
         `His words: ${words}`,
-        ...(inWork
+        ...(urgent
+          ? [`It is his urgent request, still in work, and no worker was running on it to take his words. Hand them to the worker on ${ref} now (start the round with them when none runs), never open a second row for them, and bring its result card to his Urgent answering every point.`]
+          : inWork
           ? [`He sent this card back and it is still on his inbox, marked in progress: this is more input for the round being built. Hand his words to the worker on ${ref} now (a running worker: send them to its thread; none running: start the round with them), never open a second row for them, and bring the card back to his review answering every point.`]
           : []),
         ...(onCard

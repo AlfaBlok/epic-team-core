@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { countsRed, hisIdeaNote, isHisIdeaToday, pickUrgent, splitDecisions, stampUrgent, urgentCap, urgentWhy } from "@/lib/cardKind";
+import { countsRed, hisIdeaNote, isHisIdeaToday, isLabelledUrgent, pickUrgent, splitDecisions, stampUrgent, urgentCap, urgentWhy } from "@/lib/cardKind";
 import type { OwnerPriority } from "@/api/inbox-types";
 
 (globalThis as { __IDENTITY__?: { owner?: string } }).__IDENTITY__ = { owner: "Sam" };
@@ -91,5 +91,27 @@ describe("a held card's quiet line keeps its place (E948-S263)", () => {
   it("a decision one counts in Decisions, a plain one stays under Done", () => {
     expect(splitDecisions([quiet({ decision: true })]).decisions).toHaveLength(1);
     expect(splitDecisions([quiet({})]).review).toHaveLength(1);
+  });
+});
+
+// E948-S294 (the owner asked for one place): the ticket row decides if a card is labelled urgent; only a card with no
+// ticket (an ask, a held post, an older server) reads the old copies (the face's ready label, the held line).
+describe("urgent is read from the ticket row (E948-S294)", () => {
+  const ticket = (urgency: "urgent" | "normal") => ({ urgency, state: "in_inbox" as const, attempts: 1 });
+  it("an urgent ticket with no face label is urgent", () => {
+    const c = { ...card({}), ticket: ticket("urgent") };
+    expect(isLabelledUrgent(c)).toBe(true);
+    expect(pickUrgent([c], NOW).get(c)).toBe("urgent");
+  });
+  it("a normal ticket wins over an urgent face label and an urgent held line", () => {
+    const c = { ...card({ urgent: true }), kept: { urgent: true }, ticket: ticket("normal") };
+    expect(isLabelledUrgent(c)).toBe(false);
+    expect(pickUrgent([c], NOW).size).toBe(0);
+  });
+  it("no ticket: the old rule (face label or held line)", () => {
+    expect(isLabelledUrgent(card({ urgent: true }))).toBe(true);
+    expect(isLabelledUrgent({ ...card({}), kept: { urgent: true } })).toBe(true);
+    expect(isLabelledUrgent(card({}))).toBe(false);
+    expect(isLabelledUrgent({ ...card({ urgent: true }), ticket: null })).toBe(true);
   });
 });

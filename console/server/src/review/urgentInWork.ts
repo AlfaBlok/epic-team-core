@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { cutUrgentLead, rowLabelledUrgent } from "./ready.js";
 import type { Ticket } from "../tickets/ticketIndex.js";
+import { MAX_TRIES, ticketKey, TOTAL_MIN, type QueueTicket } from "../tickets/ticketQueue.js";
 
 /**
  * E948-S289 (the owner's desk chat, 7 Dec ~19:25Z: "is the phone request I made lost again?????? I asked about 20 min ago,
@@ -42,13 +43,18 @@ export interface UrgentInWork {
    * Past dueAt with no result card in his inbox: the card says it is late and why, and takes his reply.
    */
   late?: { why: string };
+  /** E948-S294 (additive): the ticket queue's state, this step's deadline, the tries used, on the stuck list. */
+  state?: QueueTicket["state"];
+  deadlineAt?: string;
+  attempts?: number;
+  dead?: boolean;
 }
 
 /** a review card the gate holds back (its verdict), by `<repo>/<row>`. */
 export type HeldCard = { reason: string; problems?: string[] };
 
-/** an urgent request's result is in his inbox within this many minutes, or its card says why not. */
-export const URGENT_DUE_MIN = 30;
+/** an urgent request's result is in his inbox within this many minutes (the ticket queue's urgent total), or its card says why not. */
+export const URGENT_DUE_MIN = TOTAL_MIN.urgent;
 
 const CLOSED = /^(done|dropped|superseded|cancel+ed|closed|folded|moved|dismissed|parked|deferred|draft)\b/i;
 const STAGE_TEXT: Record<UrgentStage, string> = {
@@ -92,6 +98,15 @@ export function urgentName(title: string): string {
 
 const RUN_ID = /\brun_[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b|\brun_[0-9a-f]{8}\b/;
 
+/**
+ * E948-S295: the run working an open ticket (its Owner cell's run id), the one his comment from Urgent goes to. One read
+ * the ticket table (E948-S294) takes over: its row's owner column.
+ */
+export function workerOfTicket(tickets: Pick<Ticket, "repo" | "id" | "owner">[], repo: string, code: string): string | undefined {
+  const t = tickets.find((x) => x.repo === repo && x.id.toUpperCase() === code.toUpperCase());
+  return RUN_ID.exec(t?.owner ?? "")?.[0];
+}
+
 /** the urgent rows not yet closed, newest first, from the ticket index's open tickets. */
 export function urgentInWork(tickets: Ticket[], o: { now?: number; dueMin?: number; held?: (repo: string, code: string) => HeldCard | undefined; days?: number; world?: string; lastStep?: (t: Ticket) => UrgentInWork["lastStep"] } = {}): UrgentInWork[] {
   const since = new Date((o.now ?? Date.now()) - (o.days ?? URGENT_IN_WORK_DAYS) * 86_400_000).toISOString().slice(0, 16);
@@ -105,7 +120,7 @@ export function urgentInWork(tickets: Ticket[], o: { now?: number; dueMin?: numb
     // a row he snoozed waits where he put it
     const snooze = /snoozed until:?\s*(\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}Z?)?)/i.exec(t.status ?? "")?.[1];
     if (snooze && Date.parse(/T/.test(snooze) ? snooze.replace(/Z?$/, "Z") : `${snooze}T00:00Z`) > (o.now ?? Date.now())) continue;
-    const worker = RUN_ID.exec(t.owner ?? "")?.[0];
+    const worker = workerOfTicket([t], t.repo, t.id);
     const step = o.lastStep?.(t);
     const filed = Date.parse(/T/.test(t.made) ? t.made : `${t.made}T00:00Z`);
     const due = Number.isFinite(filed) ? filed + (o.dueMin ?? URGENT_DUE_MIN) * 60_000 : undefined;
@@ -141,4 +156,52 @@ export function lastCommitStep(dir: string | undefined, code: string): UrgentInW
     .replace(/\(\s*\)/g, "")
     .trim();
   return text ? { text: text.length > 120 ? `${text.slice(0, 117).trimEnd()}…` : text, at: new Date(at).toISOString() } : undefined;
+}
+
+/**
+ * E948-S294: the same status cards, built from the one ticket queue (tickets/ticketQueue.ts) instead of scanning titles: an
+ * urgent, open ticket not yet in his inbox is one entry; it is late the moment its step missed its deadline, and says how
+ * many tries were used and whether it is on the stuck list. `test` lets TEST tickets in (the canary's forced stall).
+ */
+export function urgentFromQueue(
+  rows: QueueTicket[],
+  o: { now?: number; tickets?: Map<string, Ticket>; held?: (repo: string, code: string) => HeldCard | undefined; lastStep?: (t: Ticket) => UrgentInWork["lastStep"]; test?: boolean; world?: string } = {},
+): UrgentInWork[] {
+  const now = o.now ?? Date.now();
+  const out: UrgentInWork[] = [];
+  for (const q of rows) {
+    if (q.urgency !== "urgent" || (q.test && !o.test)) continue;
+    if (q.state !== "received" && q.state !== "working" && q.state !== "answer_ready") continue;
+    const t = o.tickets?.get(q.id) ?? o.tickets?.get(ticketKey(q.repo, q.code));
+    if (o.world && t?.world && t.world !== o.world) continue;
+    const snooze = /snoozed until:?\s*(\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}Z?)?)/i.exec(t?.status ?? "")?.[1];
+    if (snooze && Date.parse(/T/.test(snooze) ? snooze.replace(/Z?$/, "Z") : `${snooze}T00:00Z`) > now) continue;
+    const stage: UrgentStage = q.state === "received" ? "filed" : q.state === "answer_ready" ? "checking" : t && stageOfTicket(t) === "stuck" ? "stuck" : "in work";
+    const worker = RUN_ID.exec(q.owner)?.[0] ?? RUN_ID.exec(t?.owner ?? "")?.[0];
+    const step = t ? o.lastStep?.(t) : undefined;
+    const dead = !!q.deadAt;
+    const late = !!q.staleSince || dead || (!!q.deadlineAt && now > Date.parse(q.deadlineAt));
+    const why = late
+      ? `${lateWhy(stage, { next: t?.next ?? null, status: t?.status ?? null }, step, o.held?.(t?.repo ?? q.repo, q.code))}${q.attempts > 0 ? ` Tried again ${Math.min(q.attempts, MAX_TRIES)} of ${MAX_TRIES}.` : ""}${dead ? " It is on the stuck list; the team was woken." : ""}`
+      : "";
+    out.push({
+      repo: t?.repo ?? q.repo,
+      code: q.code,
+      name: urgentName(q.title),
+      stage,
+      stageText: STAGE_TEXT[stage],
+      ...(worker ? { worker } : {}),
+      filedAt: q.filedAt,
+      ...(step ? { lastStep: step } : {}),
+      ...(t?.link && /^https?:\/\//.test(t.link) ? { link: t.link } : {}),
+      ...(q.spine ? { spine: q.spine } : t?.spine ? { spine: t.spine } : {}),
+      dueAt: q.dueAt,
+      ...(late ? { late: { why } } : {}),
+      state: q.state,
+      ...(q.deadlineAt ? { deadlineAt: q.deadlineAt } : {}),
+      attempts: q.attempts,
+      dead,
+    });
+  }
+  return out.sort((a, b) => (b.filedAt ?? "").localeCompare(a.filedAt ?? ""));
 }

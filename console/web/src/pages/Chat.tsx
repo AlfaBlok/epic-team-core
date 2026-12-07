@@ -112,6 +112,14 @@ function keepChat(key: string, c: DeskChat) {
 }
 /** the newest message position a chat shows (-Infinity: none). */
 export const newestAt = (c: DeskChat): number => c.messages.reduce((m, x) => (typeof x.position === "number" && x.position > m ? x.position : m), -Infinity);
+/**
+ * the chat on screen and a fresh newest page meet (nothing between them is unread) when what was shown reaches
+ * into the new page: its newest line is at or after the new page's first. Positions skip numbers, so touching is overlap.
+ */
+export const meets = (shown: DeskChat, page: DeskChat): boolean => {
+  const first = page.messages.find((m) => typeof m.position === "number")?.position;
+  return first === undefined || newestAt(shown) >= first;
+};
 
 
 /**
@@ -755,7 +763,11 @@ export function ChatView({
       // what slid out of the newest page while the chat was open stays shown, above it
       const prev = chatRef.current;
       let o = olderRef.current;
-      if (!prev || prev.threadId !== c.threadId) o = undefined;
+      // what was on screen joins the new page only when the two meet. A copy kept a week ago in this browser
+      // (or a tab hidden while more than a page was written) ends far before the new page starts: kept above it, the
+      // history jumped from a message minutes old to week-old lines and the messages between were never read. Then the
+      // new page stands alone and scrolling up reads, page by page, everything before it.
+      if (!prev || prev.threadId !== c.threadId || !meets(prev, c)) o = undefined;
       else {
         const first = c.messages[0]?.position;
         if (first !== undefined) {

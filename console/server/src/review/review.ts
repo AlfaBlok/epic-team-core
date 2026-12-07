@@ -23,6 +23,7 @@ import { hooks } from "../plug/hooks.js";
 import { approveCell, CLOSED_BY_PRESS, computeReviewRows, denyCell, editRowStatus, heldAsRepeat, ledgerLines, movedInto, MOVED_ON, relaunchCell, snoozeCell, TEST_REPO, type DoneMeansLine, type ReviewCloses, type ClosedGoal, type ReviewGoal, type ReviewPayload, type ReviewRow, type ReviewStarted, type ReviewTag, type ReviewVerdict } from "./rows.js";
 import type { CardFace } from "./face.js";
 import { heldPastLimit, keep, landsAtOnce, shownKept, type KeptMark } from "./kept.js";
+import { holdLimitMs, ticketKey, type QueueTicket, type TicketState, type Urgency } from "../tickets/ticketQueue.js";
 import { fullLinksIn } from "../inbox/cardLink.js";
 import { rowStatus, rowTitle } from "./followups.js";
 import { rowLabelledUrgent } from "./ready.js";
@@ -188,6 +189,8 @@ export interface ReviewItem {
   kept?: KeptMark;
   /** E948-S253: a TEST row's gate verdict (its `verdict` is `test` on production lists). */
   testVerdict?: ReviewVerdict;
+  /** E948-S294: the row's ticket in the one ticket queue: THE urgency label, its lifecycle state, this step's deadline, tries used. */
+  ticket?: { urgency: Urgency; state: TicketState; deadlineAt?: string; attempts: number };
 }
 
 /** What a run PATCH may still carry (workers): only a hint that the row changed; nothing is stored. */
@@ -468,6 +471,8 @@ export interface ReviewOptions {
   onDuplicate?: () => ((r: { ref: string; repo: string; row: string; what: string; words: string; at: string }) => Promise<unknown> | void) | undefined;
   /**his Bad question press on a card, counted per team per week on the asks log (late-bound). */
   onBadQuestion?: () => ((r: { ref: string; repo?: string; row?: string; team?: string; what: string; words?: string; kind: "card" | "ask"; at?: string }) => Promise<unknown> | void) | undefined;
+  /** E948-S294: the one ticket queue's tickets by ticketKey (one read per list): each card carries its ticket. */
+  tickets?: () => Map<string, QueueTicket>;
 }
 
 /** a press write skips `git fetch` when its checkout fetched or pushed this recently (as an ask's Snooze). */
@@ -560,9 +565,19 @@ export function createReview(db: DB, o: ReviewOptions) {
   // E948-S206 round 3: a card held as a repeat after it reached his screen still takes his press (its owner folds it after)
   // E948-S266: a card held past its hold limit reached him as it is (kept.ts), so it takes his press too
   // a card kept in his inbox (shown before, now being checked or updated) takes his press on what he sees
+  const ticketsNow = () => {
+    try {
+      return o.tickets?.() ?? new Map<string, QueueTicket>();
+    } catch {
+      return new Map<string, QueueTicket>();
+    }
+  };
+  /** E948-S294: the card is urgent: its ticket says so, else its face, else its row's title label. */
+  const urgentRow = (r: { repo: string; ref: string; title?: string; face?: { ready?: { why?: string } | null } }, tickets?: Map<string, QueueTicket>) =>
+    (tickets ?? ticketsNow()).get(ticketKey(r.repo, r.ref))?.urgency === "urgent" || r.face?.ready?.why === "urgent" || rowLabelledUrgent(r.title ?? "");
   const heldButHis = (r: ReviewRow) => {
     const w = o.world?.() ?? store.tenant ?? "";
-    return heldAsRepeat(r.verdict) || landsAtOnce(r.verdict, r.face) || heldPastLimit(db, w, r.id, now()) || shownKept(db, w, r.id);
+    return heldAsRepeat(r.verdict) || landsAtOnce(r.verdict, r.face) || heldPastLimit(db, w, r.id, now(), holdLimitMs(urgentRow(r))) || shownKept(db, w, r.id);
   };
   const notACard = (r: ReviewRow): ActionResult | undefined =>
     r.verdict.kind === "card" || heldButHis(r) ? undefined : { error: 409, code: "not_a_card", message: `${r.ref} is not a card for ${ownerName()} (${r.verdict.reason ?? r.verdict.kind}${r.verdict.problems?.length ? `: ${r.verdict.problems.join("; ")}` : ""}); nothing changed` };
@@ -699,12 +714,17 @@ export function createReview(db: DB, o: ReviewOptions) {
     );
     const rowOf = new Map(rs.map((r) => [r.id, r]));
     const nowMs = now().getTime();
+    const tickets = ticketsNow();
+    for (const i of items) {
+      const tk = tickets.get(ticketKey(i.repo, i.ref));
+      if (tk) i.ticket = { urgency: tk.urgency, state: tk.state, ...(tk.deadlineAt ? { deadlineAt: tk.deadlineAt } : {}), attempts: tk.attempts };
+    }
     for (const i of items) {
       const at = since.get(i.id);
       if (at) i.inboxSince = at;
       if (f.ages === false) continue;
       const qc = i.face?.qc;
-      const inboxAt = reachedInboxAt({ entered: i.inboxSince, gatePassed: qc?.pass ? qc.checkedAt : undefined, snoozeEnd: rowOf.get(i.id)?.snoozedUntil, now: nowMs });
+      const inboxAt = reachedInboxAt({ entered: i.inboxSince, gatePassed: qc?.pass ? qc.checkedAt : undefined, snoozeEnd: rowOf.get(i.id)?.snoozedUntil, now: nowMs, holdMs: holdLimitMs(urgentRow(i, tickets)) });
       if (inboxAt) i.inboxAt = inboxAt;
       const epoch = seenEpoch({ entered: i.inboxSince, inboxAt, snoozeEnd: rowOf.get(i.id)?.snoozedUntil, now: nowMs });
       if (!epoch) continue;
@@ -763,7 +783,9 @@ export function createReview(db: DB, o: ReviewOptions) {
       return t === undefined ? undefined : rowStatus(t, ref);
     };
     // E948-S275: the row's title label (`URGENT: …`, his top priority), the same rule as the card face
+    const tickets = ticketsNow();
     const urgentOf = (repo: string, file: string, ref: string) => {
+      if (tickets.get(ticketKey(repo, ref))?.urgency === "urgent") return true; // E948-S294: the ticket's one urgency label
       const t = textOf(repo, file);
       return typeof t === "string" && rowLabelledUrgent(rowTitle(t, ref) ?? "");
     };
@@ -785,7 +807,10 @@ export function createReview(db: DB, o: ReviewOptions) {
         return undefined;
       }
     };
-    return keep({ db, now, statusOf, pressedSince, pageOf, urgentOf, test, world: o.world?.() ?? store.tenant ?? "" }, mine, test ? all : all.filter((i) => !i.test)) as ReviewItem[];
+    return (keep({ db, now, statusOf, pressedSince, pageOf, urgentOf, test, world: o.world?.() ?? store.tenant ?? "" }, mine, test ? all : all.filter((i) => !i.test)) as ReviewItem[]).map((i) => {
+      const tk = tickets.get(ticketKey(i.repo, i.ref));
+      return tk ? { ...i, ticket: { urgency: tk.urgency, state: tk.state, ...(tk.deadlineAt ? { deadlineAt: tk.deadlineAt } : {}), attempts: tk.attempts } } : i;
+    });
   }
 
   /** the caller's world's held posts the Writer is done with, as cards (never snoozed, never a gate verdict). */

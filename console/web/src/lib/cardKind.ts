@@ -100,6 +100,8 @@ type UrgentInput = {
   createdAt?: string;
   /** E948-S263: a quiet line of a held card carries its place (server review/kept.ts). */
   kept?: { urgent?: boolean; decision?: boolean } | null;
+  /** E948-S294: the card's ticket row; when present its urgency alone says if he labelled it urgent. */
+  ticket?: { urgency?: string } | null;
 };
 
 const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
@@ -159,8 +161,15 @@ const TIME_BOUND = /\b(?:outage|is down|went down|(?:payment|invoice|bill|renewa
 const BROKEN = /\b(?:(?:is|are|was|got) broken|stops? (?:saving|working|sending|posting|loading|answering)|stopped (?:saving|working|sending|posting|loading|answering)|can(?:not|'t) (?:save|send|load|post|log in)|no (?:room|space) left|out of (?:space|disk|storage|room)|(?:disk|storage) (?:is )?full)\b/i;
 const TIME_BOUND_OUTAGE = /\b(?:outage|is down|went down)\b/i;
 export const saysBroken = (title?: string | null) => !!title && (TIME_BOUND_OUTAGE.test(title) || BROKEN.test(title));
-/** he labelled it urgent (the card's `ready` says urgent: an Urgent title or label, his urgent words, his top priority), or its held line says so. */
-export const isLabelledUrgent = (i: UrgentInput) => i.face?.ready?.why === "urgent" || !!i.kept?.urgent;
+/**
+ * he labelled it urgent, read from the ticket row (E948-S294, the owner: one place decides). The server sets the
+ * ticket's urgency once from every old copy (an Urgent title or label, the card file's label, his urgent words) and
+ * never lowers it while the ticket is open, so a card with a ticket is urgent exactly when its ticket says so. Only a
+ * card with no ticket (an ask, a held post, an older server) falls back to the old copies: the card's `ready` says
+ * urgent, or its held line does.
+ */
+export const isLabelledUrgent = (i: UrgentInput) =>
+  i.ticket ? i.ticket.urgency === "urgent" : i.face?.ready?.why === "urgent" || !!i.kept?.urgent;
 /** 1: labelled urgent, a deadline today or tomorrow (a past day's deadline is not), an outage or a payment. */
 export function isTimeBound(i: UrgentInput, now = Date.now()): boolean {
   if (isLabelledUrgent(i)) return true;

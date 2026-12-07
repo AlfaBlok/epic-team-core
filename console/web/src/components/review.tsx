@@ -43,7 +43,7 @@ import { FoldSection, SkeletonCards, SortControl, sortSection, useSectionOpen, u
 import { LimitControl, ListPane, limitList, useListLimit } from "@/components/listPane";
 import { HOLD_MS, isUrgentAsk, SnoozeDate, SnoozeDropdown, SnoozingLinesFor, WaitingCard } from "@/components/waiting";
 import { useWaitingList } from "@/lib/data";
-import { UrgentInWorkCards, useUrgentInWork } from "@/components/urgentInWork";
+import { UrgentInWorkLines, useUrgentInWork } from "@/components/urgentInWork";
 import { openCards as stillOpen } from "@/lib/inbox";
 import { withSnoozes } from "@/lib/snooze";
 import type { OwnerPriority, WaitingItem } from "@/api/inbox-types";
@@ -81,6 +81,7 @@ export function WaitingForReview({
   empty = "Nothing finished waiting for your review.",
   snoozedList = "own",
   lead,
+  tail,
   leadCount = 0,
   uncounted = 0,
   leadReady = true,
@@ -90,6 +91,8 @@ export function WaitingForReview({
 }: {
   /** E948-S132: cards drawn first in the section (the Urgent section's asks), counted in its pill. */
   lead?: ReactNode;
+  /** E948-S295: drawn after every card of the section (Urgent's grey lines of requests still in work). */
+  tail?: ReactNode;
   leadCount?: number;
   /** E948-S289: lead cards drawn but not counted in the pill (Urgent's status cards of requests still in work: nothing to answer yet). */
   uncounted?: number;
@@ -272,6 +275,7 @@ export function WaitingForReview({
             Show {items.length - PHONE_FIRST} more to review
           </CardButton>
         )}
+        {tail}
       </FoldSection>
       <PressProgress lines={progress} />
       {closedGoals && <ClosedGoalsFold />}
@@ -330,6 +334,7 @@ export function InboxUrgent() {
   const open = stillOpen(asks, (i) => `ask:${i.id}`);
   // E948-S289: a request filed URGENT shows here at once, its stage and last step, until its result card replaces it
   const inWork = useUrgentInWork();
+  // E948-S295: ready cards first, then each request still in work as one grey line below them (the section's tail)
   const qualify = new Set(open.map((i) => i.repo).filter(Boolean)).size > 1;
   const asksLead =
     open.length > 0 ? (
@@ -341,13 +346,6 @@ export function InboxUrgent() {
         ))}
       </div>
     ) : undefined;
-  const lead =
-    asksLead || inWork.rows.length ? (
-      <>
-        <UrgentInWorkCards rows={inWork.rows} />
-        {asksLead}
-      </>
-    ) : undefined;
   return (
     <WaitingForReview
       fold="urgent"
@@ -358,9 +356,10 @@ export function InboxUrgent() {
       tone="needs-you"
       empty=""
       snoozedList="none"
-      lead={lead}
+      lead={asksLead}
       leadCount={open.length}
       uncounted={inWork.rows.length}
+      tail={<UrgentInWorkLines rows={inWork.rows} />}
       leadReady={!!fetched || !!error}
       hideEmpty
       order={(cards) => urgentOrder(cards)}

@@ -57,11 +57,11 @@ describe("urgent requests in work (E948-S289)", () => {
   });
 });
 
-describe("an urgent request not in his inbox within 30 minutes says why (E948-S289)", () => {
-  it("is on time before 30 minutes and late after, with the reason", () => {
-    const filed = t({ made: "2026-12-07T19:10Z" });
+describe("an urgent request not in his inbox within 20 minutes says why (E948-S289, E948-S294: the queue's urgent total)", () => {
+  it("is on time before 20 minutes and late after, with the reason", () => {
+    const filed = t({ made: "2026-12-07T19:15Z" });
     expect(urgentInWork([filed], { now: NOW })[0].late).toBeUndefined();
-    expect(urgentInWork([filed], { now: NOW })[0].dueAt).toBe("2026-12-07T19:40:00.000Z");
+    expect(urgentInWork([filed], { now: NOW })[0].dueAt).toBe("2026-12-07T19:35:00.000Z");
     const late = urgentInWork([t({ made: "2026-12-07T18:50Z" })], { now: NOW, lastStep: () => ({ text: "prices read", at: "2026-12-07T19:10:00Z" }) })[0];
     expect(late.late?.why).toBe("The worker is still on it and needs more time. Last step: prices read.");
     expect(late.spine).toBe("docs/spines/root.md");

@@ -114,7 +114,10 @@ import { chaptersLine, keyResultLines, objectiveCards, objectivesBlock, objectiv
 import { inboxWarmHealth } from "./warmInbox.js";
 import { keptJson, sendPrepared } from "./keptJson.js";
 import { ticketIndex } from "./tickets/ticketIndex.js";
-import { lastCommitStep, urgentInWork, type HeldCard, type UrgentInWork } from "./review/urgentInWork.js";
+import { createTicketQueue, MAX_TRIES, requestIdsIn, STEP_MIN, ticketKey, TOTAL_MIN } from "./tickets/ticketQueue.js";
+import { createTicketWatch, workerRunOf, type TicketWatchReport } from "./tickets/ticketWatch.js";
+import { rowLabelledUrgent } from "./review/ready.js";
+import { lastCommitStep, urgentFromQueue, workerOfTicket, type HeldCard, type UrgentInWork } from "./review/urgentInWork.js";
 import { type ScorecardsBody, applyLiveKeyResults, buildScorecards, createGreenHistory, createSpineFileReader, createWorkFinder, spineSignature } from "./scorecards.js";
 import { objectiveCardText, tablesSignature } from "./objectivesStore.js";
 // registers the "scorecards" off job here too (the main thread runs it when the tree worker cannot)
@@ -134,7 +137,7 @@ import { createPostStats } from "./postStats.js";
 import { createLeases, mountClaims } from "./review/leases.js";
 import { createCheckoutSync, mountCheckoutSync, type CheckoutSync } from "./status/checkoutSync.js";
 import { createJobServers, mountJobServers, type JobServers } from "./status/jobServers.js";
-import { createReview, liveCheckDepsFromEnv, mountReview, reviewItemsOf, runReview, type LiveCheckDeps } from "./review/review.js";
+import { createReview, liveCheckDepsFromEnv, mountReview, ownerSight, reviewItemsOf, runReview, type LiveCheckDeps } from "./review/review.js";
 import { postInbox } from "./review/postInbox.js";
 import { createAgentWake } from "./review/agentWake.js";
 import type { PostReview } from "./review/postCards.js";
@@ -191,7 +194,7 @@ import { createAfterClose, mountAfterClose } from "./review/afterClose.js";
 import { heldCard, heldRowBrief } from "./press/heldRow.js";
 import { createSentBack, mountSentBack } from "./review/sentBack.js";
 import { createPickup, PICKUP_TICK_MS, type Pickup } from "./review/pickup.js";
-import { goalOf, queueNow, type QueueRow } from "./review/queueNow.js";
+import { goalOf, isTestRow, queueAssignment, queueNow, type QueueRow } from "./review/queueNow.js";
 import type { WorkerLaunchInput } from "./cycle/workerLaunch.js";
 import { computeReviewRows, rowClaimIn, TEST_REPO, TEST_ROW, type ReviewPayload } from "./review/rows.js";
 import { createPressTest, PRESS_TEST_RUN, pressTestHome, type PressTest, type ListLeak } from "./press/dailyTest.js";
@@ -622,6 +625,8 @@ export function createApp(
     linkCheck?: { tickMs?: number; fetch?: Fetcher };
     /** the fallback that picks up an answer of his nobody worked looks every this many ms (0 = off; default 5 min in production). */
     pickupMs?: number;
+    /** E948-S294: the ticket queue's watcher ticks every this many ms (0 = off; default 1 min in production). */
+    ticketWatchMs?: number;
     /** review list: the live check (tests fake fetch/revision; default loopback for the console's own names + app/REVISION). */
     review?: { live?: LiveCheckDeps };
     /** how old the unread snapshot may get before a /counts read starts a new pass (default 20 s; tests 0). */
@@ -2031,9 +2036,24 @@ export function createApp(
   let askLogRef: { duplicate: (d: { ref: string; repo: string; row: string; what: string; words: string; at?: string }) => Promise<unknown>; bad: (d: { ref: string; repo?: string; row?: string; team?: string; what: string; words?: string; kind: "card" | "ask"; at?: string }) => Promise<unknown> } | undefined;
   // (the owner, 6 Dec: "If I ask for something, it should be queued right away"): a ready row of his gets its worker queued the
   // moment it is written (his Add, the desk's placing, his card press), through the one work queue, in any world.
-  const queueHis = cycle.enabled ? (m: { id: string }, r: QueueRow) => queueNow({ store, launch: (aid, i) => cycle.launchPickup(aid, i) }, m, r) : undefined;
+  // E948-S294: the one ticket queue (tickets/ticketQueue.ts): the ticket exists the second his request is queued
+  const ticketQueue = createTicketQueue(db);
+  const fileTicket = (r: { repo: string; ref: string; title: string; path?: string; words?: string }) => {
+    try {
+      ticketQueue.file({ repo: r.repo, code: r.ref, spine: r.path, title: r.title, urgent: rowLabelledUrgent(r.title, r.words ?? ""), ...(r.words ? { words: r.words } : {}), requestIds: requestIdsIn(r.title, r.words), test: isTestRow({ repo: r.repo, ref: r.ref, title: r.title }) });
+    } catch (e) {
+      console.error("ticket queue file:", e instanceof Error ? e.message : e);
+    }
+  };
+  const queueHis = cycle.enabled
+    ? (m: { id: string }, r: QueueRow) => {
+        fileTicket(r);
+        return queueNow({ store, launch: (aid, i) => cycle.launchPickup(aid, i) }, m, r);
+      }
+    : undefined;
   const review = createReview(db, {
     store,
+    tickets: () => ticketQueue.byKey(),
     ...(queueHis ? { queue: queueHis } : {}),
     posts: () => postReview,
     postsHere: () => postInboxOf.postsHere(viewWorld()), // no post approvals on a team inbox paired with a social one
@@ -2080,7 +2100,21 @@ export function createApp(
   // landed presses (their answer holds the card's row), so his words still land on that row and are never refused.
   cardOfPress = (id) => review.card(id) ?? cardFromPresses(db, id);
   // after a card closes: Add comment (a last thought, any time later) and Bring it back once the press landed.
-  const afterClose = createAfterClose({ db, showTest: process.env.REVIEW_SHOW_TEST_CARDS === "1", store, reposRoot: read.reposRoot, writer: spine, cycle: cycle.enabled ? cycle : undefined, wrote: dropSpines, ...(attachments ? { attachments } : {}), who: () => (currentAuth()?.identity?.kind === "legacy" && (currentAuth()?.identity as { peer?: string }).peer === PRESS_TEST_RUN ? "the daily press test" : ownerName()) });
+  const afterClose = createAfterClose({ db, showTest: process.env.REVIEW_SHOW_TEST_CARDS === "1", store, reposRoot: read.reposRoot, writer: spine, cycle: cycle.enabled ? cycle : undefined, wrote: dropSpines, ...(attachments ? { attachments } : {}),
+    // E948-S294: his words on a row in work are a comment on its ticket too (the one table), whichever box he typed them in
+    onInWork: (repo, code, by, text) => void ticketQueue.comment(ticketKey(repo, code), { by, text }),
+    // E948-S295: his comment on an urgent request in work goes into the running worker's thread (only a run still running)
+    ...(cycle.enabled
+      ? {
+          steerWorker: async (repo: string, code: string, text: string) => {
+            const run = workerOfTicket(ticketIndex().tickets({ open: true }), repo, code);
+            if (!run || store.getRun(run)?.outcome !== "running") return undefined;
+            await cycle.steerRun(run, text);
+            return run;
+          },
+        }
+      : {}),
+    who: () => (currentAuth()?.identity?.kind === "legacy" && (currentAuth()?.identity as { peer?: string }).peer === PRESS_TEST_RUN ? "the daily press test" : ownerName()) });
   mountAfterClose(api, afterClose, compactOf);
   flagHeldRow = async (p) => {
     const card = heldCard(p, (id) => review.cardFresh(id));
@@ -2115,6 +2149,7 @@ export function createApp(
     if (!repo || !spine || !row || !title) return c.json({ error: { code: "validation_error", message: "repo, spine, row and title are required" } }, 400);
     const all = createStore(db);
     const m = goalOf(all, repo, spine) ?? { id: "" };
+    fileTicket({ repo, ref: row, title, path: spine, ...(words ? { words } : {}) });
     const q = await queueNow({ store: all, launch: (aid, i) => cycle.launchPickup(aid, i) }, m, { ref: row, title, path: spine, repo, why: "added", ...(words ? { words } : {}) });
     if (!q) return c.json({ error: { code: "cycle_off", message: "the console cycle is off here" } }, 503);
     return "runId" in q ? c.json(q, q.replayed ? 200 : 201) : c.json({ error: { code: "queue_failed", message: q.error } }, 502);
@@ -2126,6 +2161,92 @@ export function createApp(
     setTimeout(run, 90_000).unref();
     setInterval(run, pickupMs).unref();
   }
+  // E948-S294: the one ticket queue's owner (tickets/ticketWatch.ts): each minute every ticket of his is moved to the
+  // state its spine row, his inbox and the runs show, and a missed step deadline gets another try, then the stuck list.
+  const ticketPuller = createRepoPuller({ git: (dir, args) => gitOut(120_000)(dir, args).then(() => undefined), onPulled: pulledSpines });
+  const ticketWatch = createTicketWatch({
+    queue: ticketQueue,
+    tickets: () => ticketIndex().tickets(),
+    // the home world's tickets, and the TEST repo's (the hourly canary walks the same queue; its rows are on no list of his)
+    inScope: (t) => !t.world || t.world === homeWorld() || t.world === "test",
+    cards: async () => {
+      const out = new Map<string, { id: string; link?: string; inInbox: boolean; urgent?: boolean; landed?: string }>();
+      const add = (i: { id: string; ref: string; repo: string; liveUrl?: string; face?: { ready?: { why?: string } | null }; kept?: { shown?: boolean; urgent?: boolean }; verdict?: { reason?: string } } & { landed?: unknown }) => {
+        if (!i.ref || (i.kept && i.kept.shown === false)) return; // a quiet line is not his answer yet
+        out.set(ticketKey(i.repo, i.ref), { id: i.id, ...(i.liveUrl ? { link: i.liveUrl } : {}), inInbox: true, urgent: i.face?.ready?.why === "urgent" || !!i.kept?.urgent, ...(i.landed && i.verdict?.reason ? { landed: i.verdict.reason } : {}) });
+      };
+      // his inbox's cards (a held card that reached him anyway is among them, review/kept.ts), and the TEST list's
+      for (const i of await review.list({ state: "review" })) add(i);
+      for (const i of await review.list({ state: "test" })) if (i.verdict.kind === "card" || (i.testVerdict?.kind === "card" && i.state === "review" && !i.snoozedUntil)) add(i);
+      return out;
+    },
+    runOf: (_repo, code) => workerRunOf(db, code),
+    queueRow: async (t) => {
+      if (!queueHis) return;
+      const all = createStore(db);
+      const m = goalOf(all, t.repo, t.spine ?? "") ?? { id: "" };
+      return queueNow({ store: all, launch: (aid, i) => cycle.launchPickup(aid, i) }, m, { ref: t.code, title: t.title, path: t.spine ?? "", repo: t.repo, why: "relaunched", ...(t.hisWords ? { words: t.hisWords } : {}) });
+    },
+    refresh: async (t) => {
+      const dir = resolveRepo(read.reposRoot, t.repo)?.path;
+      if (!dir) return;
+      await ticketPuller.pull(dir).catch(() => undefined);
+      await ticketIndex().refresh(dir);
+    },
+    wake: async (t, text, key) => {
+      if (!cycle.enabled) return;
+      const all = createStore(db);
+      const aid = queueAssignment(all, goalOf(all, t.repo, t.spine ?? "") ?? { id: "" });
+      if (aid) await cycle.runNowRequest(aid, { instructions: text, instructionsBy: "the console's ticket queue" }, key);
+    },
+  });
+  const ticketWatchMs = opts.ticketWatchMs ?? (opts.passive || process.env.VITEST || process.env.CONSOLE_STAGING === "1" ? 0 : 60_000);
+  if (ticketWatchMs > 0) {
+    const run = () => void outsideRequest(() => ticketWatch.tick().catch((e) => console.error("ticket watch:", e instanceof Error ? e.message : e)));
+    setTimeout(run, 30_000).unref();
+    setInterval(run, ticketWatchMs).unref();
+  }
+  // the queue, for his inbox, the checks and the key result "urgent requests lost = 0" (home world only: routeScope)
+  api.get("/tickets/queue", (c) => {
+    const q = (k: string) => c.req.query(k) === "1";
+    const days = Math.min(30, Math.max(1, Number(c.req.query("days")) || 7));
+    return c.json({
+      rows: ticketQueue.list({ open: q("open"), urgent: q("urgent"), test: q("test"), sinceDays: days }),
+      summary: ticketQueue.summary(new Date(), days),
+      watch: (ticketWatch.last() as TicketWatchReport | undefined) ?? null,
+      limits: { stepMin: STEP_MIN, totalMin: TOTAL_MIN, maxTries: MAX_TRIES },
+    });
+  });
+  api.get("/tickets/queue/:repo/:code", (c) => {
+    const key = ticketKey(c.req.param("repo"), c.req.param("code"));
+    const t = ticketQueue.get(key);
+    return t ? c.json({ ticket: t, events: ticketQueue.events(key) }) : c.json({ error: { code: "not_found", message: `no ticket ${key}` } }, 404);
+  });
+  // a worker or a check annotates a ticket (comments never hold it); the owner's own comment also lands on the row's
+  // spine and wakes its owner, through the same path as his reply on a late card (closed-cards/comment, in_work)
+  api.post("/tickets/queue/:repo/:code/comments", async (c) => {
+    const key = ticketKey(c.req.param("repo"), c.req.param("code"));
+    const b = (await c.req.json().catch(() => undefined)) as { by?: unknown; text?: unknown } | undefined;
+    const text = typeof b?.text === "string" ? b.text.trim() : "";
+    if (!ticketQueue.get(key)) return c.json({ error: { code: "not_found", message: `no ticket ${key}` } }, 404);
+    if (!text) return c.json({ error: { code: "validation_error", message: 'body is {"by": "<who>", "text": "<what>"}' } }, 400);
+    const his = ownerSight(c.req.header("x-console-run") || c.req.header("x-run-id"), c.req.header("user-agent"));
+    const by = his ? ownerName() : typeof b?.by === "string" && b.by.trim() ? b.by.trim() : "someone";
+    const before = ticketQueue.get(key)!;
+    const viaSpine = his && !!before.spine && !before.test;
+    // his own words go to the spine first; that write adds the ticket comment itself (afterClose onInWork), once
+    let ticket = viaSpine ? before : ticketQueue.comment(key, { by, text })!;
+    let mirrored: unknown;
+    if (viaSpine) {
+      mirrored = await afterClose
+        .comment({ kind: "review", repo: ticket.repo, path: ticket.spine, ref: ticket.code, title: ticket.title.slice(0, 300), text, stage: "in_work" })
+        .catch((e: unknown) => ({ error: e instanceof Error ? e.message : String(e) }));
+      ticket = ticketQueue.get(key)!;
+      // the spine write failed or was skipped: his words are still kept on the ticket
+      if (!ticket.comments.some((x) => x.text === text)) ticket = ticketQueue.comment(key, { by, text })!;
+    }
+    return c.json({ ticket, ...(mirrored ? { mirrored } : {}) }, 201);
+  });
   // the owner's red line (docs/pursuits.json `redLines` when it holds them, else the Prioritizer's docs/priorities.json), the band on top of the Team home.
   // several named lines (`redLines`, the first leads); `redLine` stays the first one for older screens.
   // a line's live counts (the memory service's public counts) are read here, at most once an hour.
@@ -2388,7 +2509,7 @@ export function createApp(
   // each row's own result card is there. The home world's only (routeScope deny by default); kept 20 s.
   let urgentMemo: { at: number; body: { rows: UrgentInWork[] } } | undefined;
   api.get("/urgent/in-work", async (c) => {
-    if (urgentMemo && Date.now() - urgentMemo.at < 20_000) return c.json(urgentMemo.body);
+    if (urgentMemo && Date.now() - urgentMemo.at < 20_000 && c.req.query("test") !== "1") return c.json(urgentMemo.body);
     // a result card the review gate holds back says why on the late card (it went back to the team, never to him)
     const held = new Map<string, HeldCard>();
     try {
@@ -2399,13 +2520,19 @@ export function createApp(
     } catch {
       /* no review list: the late card says its card is in its check */
     }
-    const rows = urgentInWork(ticketIndex().tickets({ open: true }), {
+    // E948-S294: built from the one ticket queue (its urgent, open tickets), no longer by scanning titles
+    const test = c.req.query("test") === "1";
+    const tickets = new Map(ticketIndex().tickets({ open: true }).map((t) => [ticketKey(t.repo, t.id), t]));
+    const rows = urgentFromQueue(ticketQueue.list({ open: true, urgent: true, test }), {
+      tickets,
+      test,
       world: homeWorld(),
       held: (repo, code) => held.get(`${repo}/${code}`),
       lastStep: (t) => lastCommitStep(resolveRepo(read.reposRoot, t.repo)?.path, t.id),
     });
-    urgentMemo = { at: Date.now(), body: { rows } };
-    return c.json(urgentMemo.body);
+    const body = { rows };
+    if (!test) urgentMemo = { at: Date.now(), body };
+    return c.json(body);
   });
   // an objective's one where-we-are: docs/scorecards/<id>.md beside its key results, the top of its Context tab.
   api.get("/scorecards/:id/where-we-are", (c) => {

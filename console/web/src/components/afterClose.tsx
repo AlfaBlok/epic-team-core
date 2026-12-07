@@ -20,7 +20,7 @@ import { cardPage, shortTo, useAnswerVoice } from "@/voice/AnswerVoice";
  * a voice note (Send sends it at once, like a card's own box), filed to the card's row or ask and sent to its owner, who
  * may change the decision (a new round). Saved first: the box says so at once and the console writes it in the background.
  */
-export function ThoughtBox({ card, label, onSent, onCancel, testid = "thought", stage, placeholder = "Anything: a last thought, a change, even a different decision." }: { card: ClosedCardRef & { title: string }; label: string; onSent?: () => void; onCancel?: () => void; testid?: string; /** E948-S289: `in_work` for a row still being built (a late urgent card) */ stage?: "in_work"; placeholder?: string }) {
+export function ThoughtBox({ card, label, onSent, onCancel, testid = "thought", stage, placeholder = "Anything: a last thought, a change, even a different decision.", sendLabel = "Send to the owner", sentLabel = "Sent. The owner reads it and acts on it." }: { card: ClosedCardRef & { title: string }; label: string; onSent?: () => void; onCancel?: () => void; testid?: string; /** E948-S289: `in_work` for a row still being built; E948-S295: `urgent` for an urgent request in work (straight to its worker) */ stage?: "in_work" | "urgent"; placeholder?: string; sendLabel?: string; sentLabel?: string }) {
   const [text, setText] = useState("");
   const [state, setState] = useState<{ s: "sending" | "sent" } | { s: "failed"; why: string }>();
   const sending = state?.s === "sending";
@@ -65,7 +65,7 @@ export function ThoughtBox({ card, label, onSent, onCancel, testid = "thought", 
       <WordsBox label={label} boxClassName="min-h-16" placeholder={placeholder} value={text} onChange={setText} files={files} voice={voice} testid={`${testid}-box`} />
       <div className="flex flex-wrap items-center gap-2">
         <Button size="sm" className={PHONE_TAP} disabled={voice.busy || !files.ready || (!text.trim() && !files.ids.length)} pending={sending} pendingLabel="Sending…" onClick={() => void send(text).catch(() => undefined)} data-testid={`${testid}-send`}>
-          Send to the owner
+          {sendLabel}
         </Button>
         {onCancel && (
           <Button size="sm" variant="ghost" className={PHONE_TAP} disabled={sending || voice.busy} onClick={onCancel}>
@@ -74,7 +74,7 @@ export function ThoughtBox({ card, label, onSent, onCancel, testid = "thought", 
         )}
         {state?.s === "sent" && (
           <span className="flex items-center gap-1 text-xs text-emerald-700 dark:text-emerald-400" role="status" data-testid={`${testid}-sent`}>
-            <Check className="h-3.5 w-3.5" strokeWidth={3} aria-hidden /> Sent. The owner reads it and acts on it.
+            <Check className="h-3.5 w-3.5" strokeWidth={3} aria-hidden /> {sentLabel}
           </span>
         )}
         {state?.s === "failed" && (

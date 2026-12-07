@@ -40,6 +40,8 @@ export interface TopicCard {
   title?: string;
   /** when it first showed (ISO) */
   since?: string;
+  /** labelled urgent (a review card's `label: urgent` in its file, or its held line): a group with one urgent card keeps an urgent card */
+  urgent?: boolean;
 }
 
 export interface Fold {
@@ -155,11 +157,14 @@ export function sameTopic(a: TopicCard, b: TopicCard): string | undefined {
 }
 
 /**
- * the card that stays: the one shown first. E948-S187: an ask he saw first keeps its card when the review card of the
+ * the card that stays: an urgent one first (the owner's chat, 7 Dec: the cards of one topic are one card,
+ * and it stays in Urgent: a group with an urgent card keeps an urgent card, so nothing urgent ever leaves Urgent), then
+ * the one shown first. E948-S187: an ask he saw first keeps its card when the review card of the
  * same work arrives later (the review's evidence and decision join it, web lib/sameTopic.ts); a review card stays over a
  * newer ask, on a tie, or when either has no time.
  */
 const before = (a: TopicCard, b: TopicCard) => {
+  if (!!a.urgent !== !!b.urgent) return a.urgent ? -1 : 1;
   const s = (a.since ?? "￿").localeCompare(b.since ?? "￿");
   if (a.kind !== b.kind && (!a.since || !b.since || !s)) return a.kind === "review" ? -1 : 1;
   return s || a.id.localeCompare(b.id);
@@ -270,7 +275,8 @@ export interface InboxReview {
   title?: string;
   liveUrl?: string;
   links?: { url: string }[];
-  face?: { about?: string; title?: string; evidence?: { url?: string }; delivered?: { text?: string; url?: string }[] };
+  face?: { about?: string; title?: string; evidence?: { url?: string }; delivered?: { text?: string; url?: string }[]; ready?: { why?: string } | null };
+  kept?: { urgent?: unknown } | null;
   inboxSince?: string;
   createdAt?: string;
 }
@@ -284,8 +290,13 @@ export function inboxTopicCards(asks: InboxAsk[] | undefined, reviews: InboxRevi
   for (const i of asks ?? []) if (i.state === "open" && !i.snoozedUntil && foldableAsk(i)) out.push(askTopicCard(i));
   for (const r of reviews ?? []) {
     if (!r.ref || r.state !== "review" || r.snoozedUntil) continue;
-    out.push(
-      reviewTopicCard({
+    // the owner (7 Dec, vn_21b602cb; 6 Dec, vn_be418165: "Urgent is urgent. It doesn't matter what it is."): a card
+    // labelled urgent in its file (`label: urgent`: face.ready.why) or by its held line never folds into a card that is
+    // not urgent. The owner's chat, 7 Dec, said many times: it still folds with its topic, so one topic is one card, and
+    // that card is an urgent one (before), never kept apart (keeping it apart left five cards of one topic in Urgent).
+    const urgent = r.face?.ready?.why === "urgent" || !!r.kept?.urgent;
+    out.push({
+      ...reviewTopicCard({
         id: r.id,
         ref: r.ref,
         title: r.title,
@@ -293,7 +304,8 @@ export function inboxTopicCards(asks: InboxAsk[] | undefined, reviews: InboxRevi
         ...(r.face ? { face: { about: r.face.about, name: r.face.title, delivered: r.face.delivered } } : {}),
         verifiedAt: r.inboxSince ?? r.createdAt,
       }),
-    );
+      ...(urgent ? { urgent: true } : {}),
+    });
   }
   return out;
 }

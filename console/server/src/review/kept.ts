@@ -2,6 +2,7 @@ import type { DB } from "../db.js";
 import { ownerName } from "../identity.js";
 import { asksChoice, asksNext, KEEPS } from "./cardKind.js";
 import { CLOSED_BY_PRESS, heldAsRepeat, type ReviewVerdict } from "./rows.js";
+import { holdLimitMs } from "../tickets/ticketQueue.js";
 
 /**
  * E948-S253 (the owner, chat 5 Dec ~17:10Z: "I asked for itinerary ideas, can't see anything ... Did we lose? Why we
@@ -67,9 +68,13 @@ export function heldDecision(face: KeepItem["face"]): boolean {
  * the check found (as an ask's dry-run hold, inbox/askDryRun.ts HOLD_LIMIT_MS); a held card with no link stays a red
  * quiet line, and inbox_census names it to its owner.
  */
-export const HELD_LATE_MS = 30 * 60_000;
-/** the line a card that reached him past its hold carries (its owner still tidies what the check found). */
-export const LANDED_NOTE = "Reached you before its check passed: it waited more than 30 minutes, so it comes to you as it is.";
+export const HELD_LATE_MS = holdLimitMs(false);
+/**
+ * E948-S294: the hold is per card: an urgent card's lasts at most its ticket's answer_ready step (4 minutes), every
+ * other card's HELD_LATE_MS (tickets/ticketQueue.ts holdLimitMs). The line a card that reached him past its hold carries
+ * (its owner still tidies what the check found), the same for both.
+ */
+export const LANDED_NOTE = "Reached you before its check passed, so it comes to you as it is.";
 /** the line a card held only for its wording carries: it reached him at once (landsAtOnce). */
 export const WORDING_NOTE = "Reached you at once, as it is: its wording is still being tidied by the team.";
 const linkOf = (face: KeepItem["face"]) => (/^https?:\/\/\S+/.test(face?.evidence?.url ?? "") ? face!.evidence!.url! : "");
@@ -87,11 +92,11 @@ export function landsAtOnce(v: { kind: string; problems?: string[] }, face: Keep
 }
 
 /** E948-S266: a card held past HELD_LATE_MS, or held for its wording only, takes his press like any card (review.ts notACard). */
-export function heldPastLimit(db: DB, world: string, id: string, now: Date): boolean {
+export function heldPastLimit(db: DB, world: string, id: string, now: Date, limitMs: number = HELD_LATE_MS): boolean {
   try {
     ensureKept(db);
     const r = db.prepare("SELECT held_at FROM review_kept WHERE world = ? AND id = ? AND held_at IS NOT NULL").get(world, id) as { held_at: string } | undefined;
-    return !!r && now.getTime() - Date.parse(r.held_at) >= HELD_LATE_MS;
+    return !!r && now.getTime() - Date.parse(r.held_at) >= limitMs;
   } catch {
     return false;
   }
@@ -236,8 +241,8 @@ export function keep<T extends KeepItem>(d: KeepDeps, shown: T[], all: T[]): T[]
     const held = { run: (at2: string, id: string) => setHeld.run(at2, W, T, id) };
     const out: T[] = [];
     const nowMs = d.now().getTime();
-    const mark = (kind: KeptKind, since: string, subject: string, shownBefore: boolean): KeptMark => {
-      const backBy = new Date(new Date(since).getTime() + (kind === "checking" ? HELD_LATE_MS : REWORK_BACK_MS)).toISOString();
+    const mark = (kind: KeptKind, since: string, subject: string, shownBefore: boolean, urgent = false): KeptMark => {
+      const backBy = new Date(new Date(since).getTime() + (kind === "checking" ? holdLimitMs(urgent) : REWORK_BACK_MS)).toISOString();
       return { kind, since, backBy, late: nowMs > new Date(backBy).getTime(), subject, shown: shownBefore };
     };
     for (const r of rows) {
@@ -281,7 +286,7 @@ export function keep<T extends KeepItem>(d: KeepDeps, shown: T[], all: T[]): T[]
         continue;
       }
       const last = JSON.parse(r.item) as T;
-      const m = mark(kind, since, subjectOf(last), true);
+      const m = mark(kind, since, subjectOf(last), true, heldUrgent(cur?.face ?? last.face) || labelOf(d, r));
       // (the owner, 7 Dec, on a card held 9 h: "I cannot click anything"): the 30-minute cap is the same for a
       // card he was shown before: past it, its current version with a link reaches him as it is, marked, like a quiet line
       if (kind === "checking" && cur && m.late && linkOf(cur.face)) {
@@ -303,7 +308,7 @@ export function keep<T extends KeepItem>(d: KeepDeps, shown: T[], all: T[]): T[]
       quiet.run(W, i.id, i.repo, i.path, i.ref, at, subjectOf(i), T);
       const since = r?.held_at ?? at;
       if (!r?.held_at) held.run(since, i.id);
-      const m = mark("checking", since, subjectOf(i), false);
+      const m = mark("checking", since, subjectOf(i), false, heldUrgent(i.face) || labelOf(d, i));
       // E948-S266, one path: past the hold limit a card with a link reaches him as it is (urgent or not; its label only
       // places it), marked; the check's findings stay its owner's to tidy
       if ((m.late && linkOf(i.face)) || landsAtOnce(i.verdict, i.face)) {

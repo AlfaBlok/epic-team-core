@@ -129,3 +129,29 @@ describe("inboxFolds (E948-S186: one selection for the web inbox and the census)
     expect(inboxFolds([ask], [{ ...card, state: "snoozed" }]).size).toBe(0);
   });
 });
+
+describe("cards of one topic are one card, and it stays urgent when any of them is", () => {
+  // the live shapes of 7 Dec: two cards open the same page, the later one says label: urgent in its file
+  const oo26 = { id: "rv_3c950cce", ref: "E907-S3", state: "review", title: "Phones in Italy", face: { title: "Two phones were priced in Italy.", evidence: { url: "http://pages.example.com:9717/phones/" } }, inboxSince: "2026-12-07T18:00:00Z" };
+  const oo27 = { id: "rv_f87af22a", ref: "E907-S4", state: "review", title: "Alternatives to the POCO X8 Pro Max and OnePlus 15", face: { title: "Eleven phones like the POCO and OnePlus 15 were priced in Italy.", evidence: { url: "http://pages.example.com:9717/phones/?focus=alt-chart#alt-chart" }, ready: { why: "urgent" } }, kept: null, inboxSince: "2026-12-07T19:30:00Z" };
+  it("folds the later card on the same page when neither is labelled", () => {
+    const { ready: _r, ...plain } = oo27.face;
+    expect(inboxFolds([], [oo26, { ...oo27, face: plain }]).get("rv_f87af22a")).toMatchObject({ intoRef: "E907-S3" });
+  });
+  it("keeps the urgent card and folds the other into it, whichever came first", () => {
+    const f = inboxFolds([], [oo26, oo27]);
+    expect(f.has("rv_f87af22a")).toBe(false);
+    expect(f.get("rv_3c950cce")).toMatchObject({ intoRef: "E907-S4" });
+  });
+  it("keeps the card whose held line says urgent", () => {
+    const { ready: _r, ...plain } = oo27.face;
+    expect(inboxFolds([], [oo26, { ...oo27, face: plain, kept: { urgent: true } }]).get("rv_3c950cce")).toMatchObject({ intoRef: "E907-S4" });
+  });
+  it("folds five urgent cards on one topic into one urgent card, the first shown", () => {
+    const five = [23, 24, 25, 26, 27].map((n, i) => ({ ...oo27, id: `rv_oo${n}`, ref: `E907-S${n}`, inboxSince: `2026-12-07T1${i}:00:00Z` }));
+    const f = inboxFolds([], five);
+    expect(f.size).toBe(4);
+    expect(f.has("rv_oo23")).toBe(false);
+    for (const n of [24, 25, 26, 27]) expect(f.get(`rv_oo${n}`)).toMatchObject({ intoRef: "E907-S23" });
+  });
+});

@@ -1,0 +1,263 @@
+import { describe, expect, it } from "vitest";
+import { openDb } from "../src/db.js";
+import type { Ticket } from "../src/tickets/ticketIndex.js";
+import { createTicketQueue, type QueueTicket } from "../src/tickets/ticketQueue.js";
+import { createTicketWatch, type CardSeen } from "../src/tickets/ticketWatch.js";
+
+/**
+ * E948-S294 (the owner, 7 Dec: "there is some guy that is owning the ticket ... making sure it doesn't disappear"): the
+ * watcher moves each ticket to the state its row, his inbox and the runs show, and acts on every missed deadline.
+ */
+const T0 = Date.parse("2026-12-07T20:00:00Z");
+const tk = (p: Partial<Ticket> = {}): Ticket => ({
+  repo: "one-offs",
+  id: "OX-S1",
+  world: null,
+  epic: null,
+  spine: "docs/spines/root.md",
+  title: "URGENT: three light laptops (request vn_28d7b08a)",
+  state: "ready",
+  status: "ready",
+  owner: "Ticket worker",
+  dispatched: 0,
+  lease_until: null,
+  kr: [],
+  his_words: [],
+  made: "2026-12-07T20:00Z",
+  last_moved: "2026-12-07T20:00Z",
+  link: null,
+  next: null,
+  why: null,
+  ...p,
+});
+
+function rig(start = T0, topicOf?: (r: { title: string }) => string) {
+  const db = openDb(":memory:");
+  let now = start;
+  const clock = () => new Date(now);
+  const queue = createTicketQueue(db, { now: clock, ...(topicOf ? { topicOf } : {}) });
+  const s = {
+    tickets: [tk()] as Ticket[],
+    cards: new Map<string, CardSeen>(),
+    run: undefined as { id: string; alive: boolean } | undefined,
+    queued: [] as string[],
+    refreshed: [] as string[],
+    woke: [] as { id: string; text: string; key: string }[],
+  };
+  const watch = createTicketWatch({
+    queue,
+    tickets: () => s.tickets,
+    cards: async () => s.cards,
+    runOf: () => s.run,
+    queueRow: async (t: QueueTicket) => void s.queued.push(t.id),
+    refresh: async (t: QueueTicket) => void s.refreshed.push(t.id),
+    wake: async (t: QueueTicket, text: string, key: string) => void s.woke.push({ id: t.id, text, key }),
+    now: clock,
+  });
+  return { db, queue, watch, s, at: (min: number) => (now = start + min * 60_000) };
+}
+const K = "one-offs/OX-S1";
+
+describe("the ticket watcher (E948-S294)", () => {
+  it("files a ticket carrying his request, urgent from its title, and leaves rows that carry none", async () => {
+    const r = rig();
+    r.s.tickets.push(tk({ id: "OX-S9", title: "Tidy the docs" }));
+    const rep = await r.watch.tick();
+    expect(rep.checked).toBe(1);
+    expect(r.queue.get(K)).toMatchObject({ urgency: "urgent", state: "received", requestIds: ["vn_28d7b08a"], filedAt: "2026-12-07T20:00:00.000Z" });
+    expect(r.queue.get("one-offs/OX-S9")).toBeUndefined();
+    expect(r.watch.last()).toEqual(rep);
+  });
+
+  it("received past 1 minute: queues a worker again; the third miss goes on the stuck list and wakes the manager once", async () => {
+    const r = rig();
+    await r.watch.tick();
+    r.at(2);
+    expect((await r.watch.tick()).retried).toBe(1);
+    expect(r.s.queued).toEqual([K]);
+    r.at(4);
+    await r.watch.tick();
+    r.at(6);
+    const rep = await r.watch.tick();
+    expect(rep.dead).toBe(1);
+    expect(r.s.queued).toEqual([K, K]);
+    expect(r.s.woke).toHaveLength(1);
+    expect(r.s.woke[0].text).toMatch(/OX-S1 in one-offs .*stuck: waiting for a worker for 6 minutes.*missed its deadline 3 times/);
+    expect(r.s.woke[0].text).toMatch(/Write the stall on the row in its spine \(docs\/spines\/root\.md\)/);
+    r.at(30);
+    await r.watch.tick();
+    expect(r.s.woke).toHaveLength(1);
+  });
+
+  it("working past its deadline: a live run gets no second worker; an ended run is queued again", async () => {
+    const r = rig();
+    r.s.tickets = [tk({ state: "active", status: "active", owner: "run_1 — lease until 2026-12-07T20:10Z" })];
+    r.s.run = { id: "run_1", alive: true };
+    await r.watch.tick();
+    expect(r.queue.get(K)).toMatchObject({ state: "working", owner: "run_1", leaseUntil: "2026-12-07T20:10Z" });
+    r.at(17);
+    expect((await r.watch.tick()).retried).toBe(1);
+    expect(r.s.queued).toEqual([]);
+    r.s.run = { id: "run_1", alive: false };
+    r.at(33);
+    await r.watch.tick();
+    expect(r.s.queued).toEqual([K]);
+  });
+
+  it("answer_ready past 4 minutes refreshes its checkout; in_inbox stops the clock and stamps inbox_at once", async () => {
+    const r = rig();
+    r.s.tickets = [tk({ state: "review", status: "review" })];
+    await r.watch.tick();
+    expect(r.queue.get(K)!.state).toBe("answer_ready");
+    r.at(21);
+    await r.watch.tick();
+    expect(r.s.refreshed).toEqual([K]);
+    r.s.cards.set(K, { id: "rv_1", link: "https://x.example/p", inInbox: true });
+    r.at(22);
+    await r.watch.tick();
+    expect(r.queue.get(K)).toMatchObject({ state: "in_inbox", cardId: "rv_1", cardLink: "https://x.example/p", inboxAt: new Date(T0 + 22 * 60_000).toISOString() });
+    expect(r.queue.get(K)!.deadlineAt).toBeUndefined();
+    r.at(60);
+    expect((await r.watch.tick()).retried).toBe(0);
+    expect(r.queue.get(K)!.inboxAt).toBe(new Date(T0 + 22 * 60_000).toISOString());
+  });
+
+  it("closes a ticket whose row closed, or whose row is gone from the index", async () => {
+    const r = rig();
+    r.s.tickets.push(tk({ id: "OX-S2" }));
+    await r.watch.tick();
+    r.at(20);
+    r.s.tickets = [tk({ state: "done", status: "done" })];
+    await r.watch.tick();
+    expect(r.queue.get(K)!.state).toBe("closed");
+    expect(r.queue.get("one-offs/OX-S2")!.state).toBe("closed");
+    expect(r.queue.events("one-offs/OX-S2").at(-1)?.why).toBe("row gone");
+  });
+
+  it("a TEST row never wakes a manager", async () => {
+    const r = rig();
+    r.s.tickets = [tk({ id: "T990-C7", title: "URGENT: TEST canary 2026-12-07T20:00Z: a made-up urgent request" })];
+    await r.watch.tick();
+    const C = "one-offs/T990-C7";
+    expect(r.queue.get(C)!.test).toBe(true);
+    for (const m of [2, 4, 6, 8]) {
+      r.at(m);
+      await r.watch.tick();
+    }
+    expect(r.queue.get(C)!.deadAt).toBeDefined();
+    expect(r.s.queued).toEqual([C, C]);
+    expect(r.s.woke).toEqual([]);
+  });
+
+  it("a ticket dropped from the table is rebuilt by the next tick with the same urgency (title or card label)", async () => {
+    const r = rig();
+    r.s.tickets = [tk(), tk({ id: "OX-S3", title: "Phones list", his_words: ["get me a phone list"], state: "review", status: "review" })];
+    r.s.cards.set("one-offs/OX-S3", { id: "rv_3", inInbox: true, urgent: true });
+    await r.watch.tick();
+    expect(r.queue.get("one-offs/OX-S3")).toMatchObject({ urgency: "urgent", state: "in_inbox", hisWords: "get me a phone list" });
+    r.db.exec("DROP TABLE ticket_queue");
+    const again = createTicketQueue(r.db, { now: () => new Date(T0) });
+    expect(again.get(K)).toBeUndefined();
+    await r.watch.tick();
+    expect(again.get(K)!.urgency).toBe("urgent");
+    expect(again.get("one-offs/OX-S3")!.urgency).toBe("urgent");
+  });
+
+  it("a held card that reached him past its hold: the gate's findings go on the ticket once", async () => {
+    const r = rig();
+    r.s.cards.set(K, { id: "rv_1", inInbox: true, landed: "Reached you before its check passed, so it comes to you as it is. The check found: no screenshot" });
+    await r.watch.tick();
+    r.at(1);
+    await r.watch.tick();
+    expect(r.queue.get(K)!.comments).toEqual([expect.objectContaining({ by: "review gate", text: expect.stringMatching(/no screenshot/) })]);
+  });
+
+  it("one bad ticket never stops the pass", async () => {
+    const r = rig();
+    r.s.tickets.push(tk({ id: "OX-S4" }));
+    await r.watch.tick();
+    r.at(2);
+    let n = 0;
+    const w = createTicketWatch({ queue: r.queue, tickets: () => r.s.tickets, cards: async () => new Map(), runOf: () => undefined, queueRow: async () => { if (n++ === 0) throw new Error("boom"); }, refresh: async () => {}, wake: async () => {}, now: () => new Date(T0 + 2 * 60_000) });
+    const rep = await w.tick();
+    expect(rep.retried).toBe(2);
+    expect(rep.errors).toHaveLength(1);
+  });
+
+  it("a row folded into a ticket by its topic is read there: the ticket stands at its least advanced open row", async () => {
+    const r = rig(T0, (x) => (/phone/i.test(x.title) ? "phone" : ""));
+    r.s.tickets = [tk({ title: "URGENT: phone list", state: "review", status: "review" })];
+    await r.watch.tick();
+    r.s.cards.set(K, { id: "rv_1", inInbox: true });
+    r.s.tickets.push(tk({ id: "OX-S2", title: "URGENT: phone stock", made: "2026-12-07T20:01Z" }));
+    r.at(2);
+    await r.watch.tick();
+    expect(r.queue.list({ test: true })).toHaveLength(1);
+    expect(r.queue.get(K)).toMatchObject({ rounds: 1, also: ["one-offs/OX-S2"] });
+    r.at(3);
+    await r.watch.tick();
+    expect(r.queue.get(K)!.state).toBe("received"); // the new round is not started yet
+    r.s.tickets[1] = tk({ id: "OX-S2", title: "URGENT: phone stock", state: "done", status: "done" });
+    r.at(4);
+    await r.watch.tick();
+    expect(r.queue.get(K)!.state).toBe("in_inbox");
+    r.s.tickets[0] = tk({ state: "done", status: "done" });
+    r.s.cards.clear();
+    r.at(5);
+    await r.watch.tick();
+    expect(r.queue.get(K)!.state).toBe("closed");
+  });
+
+  it("import clock: a back-filled row filed hours ago starts a fresh clock for its step; its due time stays honest", async () => {
+    const r = rig();
+    r.s.tickets = [tk({ made: "2026-12-05T09:00Z", last_moved: "2026-12-07T19:00Z", state: "active", status: "active", owner: "Ticket worker" })];
+    r.s.run = { id: "run_9", alive: true };
+    const rep = await r.watch.tick();
+    const q = r.queue.get(K)!;
+    expect(q.state).toBe("working");
+    expect(q.deadlineAt).toBe(new Date(T0 + 15 * 60_000).toISOString());
+    expect(q.dueAt).toBe("2026-12-05T09:20:00.000Z");
+    expect(r.queue.events(K).map((e) => e.why)).toEqual(["imported", "imported"]);
+    expect(rep.retried).toBe(0);
+    expect(r.s.queued).toEqual([]);
+    // a later step reached past its filing clock still gets at least a minute
+    r.s.tickets = [tk({ made: "2026-12-05T09:00Z", state: "review", status: "review" })];
+    r.at(1);
+    await r.watch.tick();
+    expect(r.queue.get(K)!.deadlineAt).toBe(new Date(T0 + 2 * 60_000).toISOString());
+  });
+
+  it("lease guard: a working row whose own lease runs on gets no new worker; the try still counts", async () => {
+    const r = rig();
+    r.s.tickets = [tk({ state: "active", status: "active", owner: "a T3 thread — lease until 2026-12-07T22:00Z" })];
+    await r.watch.tick();
+    expect(r.queue.get(K)).toMatchObject({ state: "working", leaseUntil: "2026-12-07T22:00Z" });
+    r.at(17);
+    expect((await r.watch.tick()).retried).toBe(1);
+    expect(r.s.queued).toEqual([]);
+    expect(r.queue.get(K)!.attempts).toBe(1);
+    r.s.tickets = [tk({ state: "active", status: "active", owner: "a T3 thread — lease until 2026-12-07T20:30Z" })];
+    r.at(33);
+    await r.watch.tick();
+    expect(r.s.queued).toEqual([K]);
+  });
+
+  it("wake cap: at most 2 stuck-list wakes a tick, the rest on the next tick, urgent first", async () => {
+    const r = rig();
+    r.s.tickets = ["OX-S1", "OX-S2", "OX-S3"].map((id) => tk({ id }));
+    r.s.tickets.push(tk({ id: "OX-S4", title: "A list", his_words: ["get me a list"] }));
+    await r.watch.tick();
+    for (const m of [11, 22, 33]) {
+      r.at(m);
+      await r.watch.tick();
+    }
+    expect(r.queue.list().filter((q) => q.deadAt)).toHaveLength(4);
+    expect(r.s.woke.map((w) => w.id)).toEqual(["one-offs/OX-S1", "one-offs/OX-S2"]);
+    r.at(34);
+    expect((await r.watch.tick()).woken).toBe(2);
+    expect(r.s.woke.map((w) => w.id).slice(2)).toEqual(["one-offs/OX-S3", "one-offs/OX-S4"]);
+    r.at(35);
+    await r.watch.tick();
+    expect(r.s.woke).toHaveLength(4);
+  });
+});

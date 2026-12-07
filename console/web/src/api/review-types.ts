@@ -194,6 +194,21 @@ export interface ReviewItem {
   kept?: KeptMark;
   /** E948-S266: held by the gate past its 30-minute limit, so it reached him as it is (server review/kept.ts LANDED_NOTE). */
   landed?: { since: string; note: string };
+  /** E948-S294: the card's ticket row, the one place that says if it is urgent (server tickets/ticketQueue.ts). */
+  ticket?: ReviewTicket;
+}
+
+/**
+ * E948-S294 (the owner asked for one place): the ticket row behind a review card. The server reads `urgency` once from
+ * every old copy (title label, card file label, his words) and never lowers it while the ticket is open.
+ */
+export interface ReviewTicket {
+  urgency: "urgent" | "normal";
+  state: "received" | "working" | "answer_ready" | "in_inbox" | "closed";
+  deadlineAt?: string;
+  attempts: number;
+  rounds?: number;
+  topic?: string;
 }
 
 /**

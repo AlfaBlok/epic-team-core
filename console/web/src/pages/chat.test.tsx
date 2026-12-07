@@ -577,6 +577,49 @@ describe("T33-S10 Chat opens in under 1 s", () => {
     expect(screen.queryByTestId("chat-older")).toBeNull(); // the chat's start is reached
   });
 
+  it("a week-old kept copy never sits above the fresh page; scrolling up reads every message between, in order", async () => {
+    // a week ago: the chat was read and kept in this browser (positions 100..138)
+    vi.spyOn(api, "getDeskChat").mockResolvedValue(chat({ messages: range(100, 138), hasEarlier: true }));
+    renderChat();
+    await screen.findByText("line 138");
+    cleanup();
+    const { chatCache } = await import("@/pages/Chat");
+    chatCache.clear(); // his phone reopens the app: only the localStorage copy is left
+    // today: the newest 20 start at 300; 140..298 were written in between
+    const all = range(100, 338);
+    const get = vi.spyOn(api, "getDeskChat").mockImplementation(async (read) => {
+      const upto = read?.before !== undefined ? all.filter((m) => m.position! < read.before!) : all;
+      const page = upto.slice(-(read?.limit ?? 20));
+      return chat({ messages: page, hasEarlier: upto.length > page.length });
+    });
+    renderChat();
+    const t = await screen.findByTestId("chat-transcript");
+    await screen.findByText("line 338");
+    await waitFor(() => expect(within(t).queryByText("line 138")).toBeNull()); // the week-old lines are not kept above
+    expect(within(t).getAllByText(/^line \d+$/)[0].textContent).toBe("line 300");
+    // scrolling up reads from the page's start, never from below the old copy
+    fireEvent.click(screen.getByTestId("chat-older"));
+    await waitFor(() => expect(get).toHaveBeenCalledWith({ before: 300, limit: 20 }));
+    await waitFor(() => expect(within(t).getAllByText(/^line \d+$/)[0].textContent).toBe("line 260"));
+    const lines = within(t).getAllByText(/^line \d+$/).map((e) => Number(e.textContent!.slice(5)));
+    expect(lines).toEqual(range(260, 338).map((m) => m.position)); // every message, in time order, nothing skipped
+  });
+
+  it("a tab left hidden while more than a page was written shows no gap when it comes back", async () => {
+    let n = 0;
+    vi.spyOn(api, "getDeskChat").mockImplementation(async () => (n++ === 0 ? chat({ messages: range(100, 138), hasEarlier: true }) : chat({ messages: range(200, 238), hasEarlier: true })));
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    renderChat();
+    await screen.findByText("line 100");
+    await act(async () => {
+      vi.advanceTimersByTime(CHAT_POLL_IDLE_MS + 10);
+    });
+    await screen.findByText("line 238");
+    const lines = within(screen.getByTestId("chat-transcript")).getAllByText(/^line \d+$/).map((e) => e.textContent);
+    expect(lines[0]).toBe("line 200"); // 140..198 unread: the old lines are not kept with a hole under them
+    expect(lines).toHaveLength(20);
+  });
+
   it("an older page the console is still reading says so quietly and retries by itself, never the red error", async () => {
     let tries = 0;
     const get = vi.spyOn(api, "getDeskChat").mockImplementation(async (read) => {
