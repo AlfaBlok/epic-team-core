@@ -1,4 +1,5 @@
 import { stripInline } from "../adapters/markdown.js";
+import { colsOf } from "../adapters/ledger.js";
 import { cellText, splitRow } from "./rows.js";
 import { ownerName } from "../identity.js";
 
@@ -187,6 +188,14 @@ export function rowStatus(text: string, code: string): string | undefined {
   const r = ledgerRow(text, code);
   if (!r) return undefined;
   const c = r.headers.findIndex((h) => /^(status|state)$/.test(h));
+  return c >= 0 ? stripInline(r.cells[c] ?? "") : undefined;
+}
+
+/** Row `code`'s title cell in `text` (undefined when the spine has no such row or no title column). */
+export function rowTitle(text: string, code: string): string | undefined {
+  const r = ledgerRow(text, code);
+  if (!r) return undefined;
+  const c = colsOf(r.headers).title;
   return c >= 0 ? stripInline(r.cells[c] ?? "") : undefined;
 }
 

@@ -66,6 +66,13 @@ export function cutUrgentLead(title: string): { title: string; urgent: boolean }
   return { title: rest ? rest.charAt(0).toUpperCase() + rest.slice(1) : title, urgent: true };
 }
 
+/**
+ * E948-S275 (the owner 6 Dec 23:04Z: "It got lost, bro, again"): the label a row carries in its title, the one way the desk
+ * files a request urgent (`URGENT: …` in front, or `TOP PRIORITY` before the first colon, or his own quoted words). Every
+ * reader of the label (the card's face, a quiet line with no face, the hourly path test) uses this one rule.
+ */
+export const rowLabelledUrgent = (titleCell: string, source = ""): boolean => cutUrgentLead(titleCell ?? "").urgent || saysTopPriority(titleCell ?? "", source);
+
 const WHY_TEXT: Record<ReadyWhy, string> = {
   ready: "You were waiting on this",
   deadline: "It has a deadline",

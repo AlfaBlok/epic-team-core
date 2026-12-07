@@ -19,7 +19,7 @@ import { activeMark, noteMarksOf, type NoteMark } from "./noteMarks.js";
 import { pageNotesFor, pageNotesOf, type PageNote } from "./pageNotes.js";
 import { cardFor, goalSentenceOf, mergedCard, mergedInto, plainName, plainNamesOf, projectOf, repoCards, screenshotPath, targetGoals, treeOf, type CardFace, type TargetGoal, type Sibling } from "./face.js";
 import { ownerName } from "../identity.js";
-import { askedOutput, cutUrgentLead, readyOf, saysTopPriority, SMALL_SURE } from "./ready.js";
+import { askedOutput, cutUrgentLead, readyOf, rowLabelledUrgent, SMALL_SURE } from "./ready.js";
 import { aboutOf } from "../inbox/about.js";
 import { ticketIndex } from "../tickets/ticketIndex.js";
 
@@ -750,7 +750,7 @@ export function computeReviewRows(store: Pick<Store, "listMilestones">, reposRoo
                 ...(card.deadline ? { deadline: card.deadline } : {}),
                 // something he waits on (a deadline, urgent, his "send me…", or the card's `ready:`) leads his inbox
                 ...(() => {
-                  const ready = readyOf({ ready: card.ready, deadline: card.deadline, words: [titleCell, card.source ?? ""], source: card.source ?? "", labelled: !!card.urgent || cutUrgentLead(card.title ?? "").urgent || cutUrgentLead(titleCell).urgent || saysTopPriority(titleCell, card.source ?? ""), evidence: { url: card.evidenceUrl ?? "", label: evidenceLabelOf(card) } });
+                  const ready = readyOf({ ready: card.ready, deadline: card.deadline, words: [titleCell, card.source ?? ""], source: card.source ?? "", labelled: !!card.urgent || cutUrgentLead(card.title ?? "").urgent || rowLabelledUrgent(titleCell, card.source ?? ""), evidence: { url: card.evidenceUrl ?? "", label: evidenceLabelOf(card) } });
                   return ready ? { ready } : {};
                 })(),
                 openInGoal: siblings

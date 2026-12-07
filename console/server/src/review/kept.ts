@@ -193,6 +193,11 @@ export interface KeepDeps {
   world?: string;
   /** the page the row's card file points at (its `evidence:` link), so a quiet line still opens a page. */
   pageOf?: (repo: string, ref: string) => string | undefined;
+  /**
+   * E948-S275: the row's title carries the urgent label now (ready.ts rowLabelledUrgent). A quiet line of a row gone back to
+   * work has no card face, so its row's own label places it: a request the desk filed `URGENT: …` stays in his Urgent.
+   */
+  urgentOf?: (repo: string, path: string, ref: string) => boolean;
 }
 
 const HELD = (i: KeepItem) => i.verdict.kind === "needs-evidence" || i.verdict.kind === "needs-rewriting" || i.verdict.kind === "fails-qc" || (i.verdict.kind === "card" && i.state !== "review");
@@ -314,11 +319,20 @@ export function keep<T extends KeepItem>(d: KeepDeps, shown: T[], all: T[]): T[]
       if (/^review\b/i.test(s!.trim())) continue;
       const since = r.held_at ?? at;
       const q = { id: r.id, ref: r.ref, repo: r.repo, path: r.path, title: r.subject ?? r.ref, status: s, state: "pending_live", verdict: { kind: "card" } } as T;
-      out.push(quietLine(q, pageFor(d, q), mark("updating", since, r.subject ?? r.ref, false)));
+      out.push(quietLine(q, pageFor(d, q), { ...mark("updating", since, r.subject ?? r.ref, false), ...(labelOf(d, r) ? { urgent: true } : {}) }));
     }
     return out;
   } catch {
     return [];
+  }
+}
+
+/** the row's own urgent label (never throws: an unreadable row is not urgent). */
+function labelOf(d: KeepDeps, r: { repo: string; path: string; ref: string }): boolean {
+  try {
+    return !!d.urgentOf?.(r.repo, r.path, r.ref);
+  } catch {
+    return false;
   }
 }
 

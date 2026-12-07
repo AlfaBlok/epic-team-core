@@ -24,7 +24,8 @@ import { approveCell, CLOSED_BY_PRESS, computeReviewRows, denyCell, editRowStatu
 import type { CardFace } from "./face.js";
 import { heldPastLimit, keep, landsAtOnce, type KeptMark } from "./kept.js";
 import { fullLinksIn } from "../inbox/cardLink.js";
-import { rowStatus } from "./followups.js";
+import { rowStatus, rowTitle } from "./followups.js";
+import { rowLabelledUrgent } from "./ready.js";
 import type { NoteMark } from "./noteMarks.js";
 import { CARD_FIELDS_RULE, FEATURE_LIST_RULE } from "./cardRule.js";
 import { parsePostCardId, type PostCard, type PostCardInfo, type PostReview, type PostWriteResult } from "./postCards.js";
@@ -737,9 +738,10 @@ export function createReview(db: DB, o: ReviewOptions) {
   function keptCards(mine: ReviewItem[], all: ReviewItem[], test = false): ReviewItem[] {
     if (o.keep === false) return [];
     const texts = new Map<string, string | undefined>();
-    const statusOf = (repo: string, file: string, ref: string) => {
+    // undefined: the spine is gone; null: a repo not checked out here
+    const textOf = (repo: string, file: string): string | null | undefined => {
       const dir = resolveRepo(o.reposRoot, repo)?.path;
-      if (!dir) return "open"; // a repo not checked out here: keep it (never guess it closed)
+      if (!dir) return null;
       const k = `${dir}\0${file}`;
       if (!texts.has(k)) {
         try {
@@ -748,8 +750,17 @@ export function createReview(db: DB, o: ReviewOptions) {
           texts.set(k, undefined);
         }
       }
-      const t = texts.get(k);
+      return texts.get(k);
+    };
+    const statusOf = (repo: string, file: string, ref: string) => {
+      const t = textOf(repo, file);
+      if (t === null) return "open"; // a repo not checked out here: keep it (never guess it closed)
       return t === undefined ? undefined : rowStatus(t, ref);
+    };
+    // E948-S275: the row's title label (`URGENT: …`, his top priority), the same rule as the card face
+    const urgentOf = (repo: string, file: string, ref: string) => {
+      const t = textOf(repo, file);
+      return typeof t === "string" && rowLabelledUrgent(rowTitle(t, ref) ?? "");
     };
     const pressedSince = (id: string, since: string) => {
       try {
@@ -769,7 +780,7 @@ export function createReview(db: DB, o: ReviewOptions) {
         return undefined;
       }
     };
-    return keep({ db, now, statusOf, pressedSince, pageOf, test, world: o.world?.() ?? store.tenant ?? "" }, mine, test ? all : all.filter((i) => !i.test)) as ReviewItem[];
+    return keep({ db, now, statusOf, pressedSince, pageOf, urgentOf, test, world: o.world?.() ?? store.tenant ?? "" }, mine, test ? all : all.filter((i) => !i.test)) as ReviewItem[];
   }
 
   /** the caller's world's held posts the Writer is done with, as cards (never snoozed, never a gate verdict). */
