@@ -38,7 +38,14 @@ export function openCards<T>(
 export const reviewSlot = (i: Pick<ReviewItem, "id">) => `review:${i.id}`;
 /** when a review card last came to him (its round back in review), to tell a card sent back from one he answered. */
 // (inboxSince only: createdAt moves on a restamp, which is nothing new for him)
-export const reviewSince = (i: Partial<Pick<ReviewItem, "inboxSince">>) => i.inboxSince ?? undefined;
+// a card that reached him as it is past the check (`landed`) came to him then too; the later time wins, so a
+// reworked card he answered before is his card again, never hidden behind his old answer
+export const reviewSince = (i: Partial<Pick<ReviewItem, "inboxSince" | "landed">>) => {
+  const a = i.inboxSince ?? undefined;
+  const b = i.landed?.since;
+  if (!a || !b) return a ?? b;
+  return Date.parse(a) >= Date.parse(b) ? a : b;
+};
 
 /** Which milestones a count covers: all, or the selected project's (lib/project `keep`). */
 export type Keep = (milestoneId?: string | null) => boolean;

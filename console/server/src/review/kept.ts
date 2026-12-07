@@ -296,7 +296,7 @@ export function keep<T extends KeepItem>(d: KeepDeps, shown: T[], all: T[]): T[]
         const v = i.verdict as { reason?: string; problems?: string[] };
         const found = [v.reason, ...(v.problems ?? [])].filter(Boolean).join("; ");
         const note = m.late ? LANDED_NOTE : WORDING_NOTE;
-        out.push({ ...i, state: "review", verdict: { kind: "card", reason: `${note}${found ? ` The check found: ${found}` : ""}`.slice(0, 800) }, landed: { since, note } } as T);
+        out.push({ ...i, state: "review", verdict: { kind: "card", reason: `${note}${found ? ` The check found: ${found}` : ""}`.slice(0, 800) }, landed: { since, note }, inboxSince: laterOf(i.inboxSince, since) } as T);
         continue;
       }
       out.push(quietLine(i, { ...m, ...(heldUrgent(i.face) ? { urgent: true } : {}), ...(heldDecision(i.face) ? { decision: true } : {}) }));
@@ -345,4 +345,11 @@ function quietLine<T extends KeepItem>(i: T, kept: KeptMark): T {
 export function keptLine(k: KeptMark, hhmm: (iso: string) => string = (s) => s.slice(11, 16)): string {
   if (k.kind === "checking") return k.late ? `${k.subject}: ready, still being checked since ${hhmm(k.since)}, the team was told` : `${k.subject}: ready, being checked, back in minutes (held ${hhmm(k.since)})`;
   return k.late ? `Being updated since ${hhmm(k.since)}, new version late, the team was told` : `Being updated, new version at ~${hhmm(k.backBy)}`;
+}
+
+/** the later of two ISO times (either may be missing): when a card that landed as it is last reached him. */
+export function laterOf(a: string | undefined, b: string | undefined): string | undefined {
+  if (!a) return b;
+  if (!b) return a;
+  return Date.parse(a) >= Date.parse(b) ? a : b;
 }

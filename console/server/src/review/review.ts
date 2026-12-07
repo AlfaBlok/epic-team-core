@@ -655,7 +655,9 @@ export function createReview(db: DB, o: ReviewOptions) {
     // each card's age counts from when it reached his inbox, never from a later restamp; a count (`ages: false`) shows
     // no age, so it never waits on one (the inbox's first draw asks two counts beside its two lists)
     const since = f.ages === false ? new Map<string, string>() : await inboxSinceOf(
-      rs.filter((r) => r.verdict.kind === "card").map((r) => ({ id: r.id, repoDir: repoDir(r), path: r.path, ref: r.ref, status: r.status })),
+      // every row that can reach him, the gate's held rows too: a held card that lands as it is (review/kept.ts)
+      // had no date, so a card he answered once stayed hidden after its rework came back 
+      rs.filter((r) => r.verdict.kind !== "test").map((r) => ({ id: r.id, repoDir: repoDir(r), path: r.path, ref: r.ref, status: r.status })),
       o.inboxSinceBudgetMs,
       o.inboxSince,
       answeredIds(),
