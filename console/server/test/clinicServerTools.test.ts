@@ -113,4 +113,26 @@ describe("her tools run on the server", () => {
     expect(JSON.parse(r.transcript)).toEqual([{ who: "voice", text: "Hello, Sam here." }, { who: "caller", text: "I'd like Monday." }]);
     expect(await demo.readBackPhone()).toBe(0);
   });
+
+  // four web calls opened and were never closed (the tab killed, the end lost): the read-back closes them too
+  it("a web call its page never closed is read back once past its life: ElevenLabs' record, or failed when it never connected", async () => {
+    const conv = { status: "done", transcript: [{ role: "agent", message: "Hello, Sam here." }, { role: "user", message: "Bye." }] };
+    const { app, demo, db } = setup(async () => conv);
+    const open = async () => ((await (await post(app, "/api/public/clinic/desk-test/calls", {})).json()) as { call: string }).call;
+    const named = await open();
+    expect((await post(app, `/api/public/clinic/desk-test/calls/${named}/conversation`, { conversation: "conv_web_9" })).status).toBe(200);
+    const silent = await open();
+    const fresh = await open();
+    // still within a call's life: left alone
+    expect(await demo.readBackPhone()).toBe(0);
+    const old = new Date(NOW - 20 * 60_000).toISOString();
+    db.prepare("UPDATE clinic_calls SET started_at = ? WHERE id IN (?, ?)").run(old, named, silent);
+    expect(await demo.readBackPhone()).toBe(2);
+    const row = (id: string) => db.prepare("SELECT ended_at, reason, transcript FROM clinic_calls WHERE id = ?").get(id) as any;
+    expect(row(named).reason).toBe("read_back");
+    expect(JSON.parse(row(named).transcript)).toEqual([{ who: "voice", text: "Hello, Sam here." }, { who: "caller", text: "Bye." }]);
+    expect(row(silent)).toMatchObject({ reason: "failed: never connected", transcript: "[]" });
+    expect(row(fresh).ended_at).toBeNull();
+    expect(await demo.readBackPhone()).toBe(0);
+  });
 });

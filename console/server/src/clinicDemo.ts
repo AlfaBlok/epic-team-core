@@ -330,6 +330,8 @@ export function clinicMonthMinutes(db: DB, slug: string, nowMs: number): number 
 const TOOLS_PER_CALL = 16;
 const BOOKINGS_PER_CALL = 3;
 const CALL_LIVE_MS = 15 * 60_000;
+/** how long a web call's line may take to come up before the page ends it as failed. */
+export const CALL_CONNECT_MS = 20_000;
 
 /** the clinic configs in `dir`, read again at most once a minute (the home repo is pulled; a new file goes live by itself). */
 export function clinicsIn(dir: () => string | undefined, now: () => number = Date.now): () => Map<string, Clinic> {
@@ -1878,9 +1880,15 @@ export function createClinicDemo(d: ClinicDeps) {
       return n;
     },
     /** a phone call has no page to send its text: once ElevenLabs says it is over, its record is closed with the text
-     * ElevenLabs kept (7 days there; here as long as every clinic call). Returns how many were closed. */
+     * ElevenLabs kept (7 days there; here as long as every clinic call). A web call whose page never said it
+     * ended (the tab was killed, the end lost on the way) is read back the same way once past its longest life: closed
+     * with ElevenLabs' record when the page had named its conversation, else as failed, never connected. Returns how many
+     * were closed. */
     async readBackPhone(): Promise<number> {
-      const open = db.prepare("SELECT id, slug, conv, started_at FROM clinic_calls WHERE via = 'phone' AND ended_at IS NULL AND conv IS NOT NULL").all() as { id: string; slug: string; conv: string; started_at: string }[];
+      const webDone = (r: { kind: string; started_at: string }) => now() - Date.parse(r.started_at) > (r.kind === "setup" ? CLINIC_SETUP_MAX_S * 1000 + 60_000 : CALL_LIVE_MS);
+      const open = (
+        db.prepare("SELECT id, slug, conv, started_at, via, kind FROM clinic_calls WHERE ended_at IS NULL AND ((via = 'phone' AND conv IS NOT NULL) OR via = 'web')").all() as { id: string; slug: string; conv: string | null; started_at: string; via: string; kind: string }[]
+      ).filter((r) => r.via === "phone" || webDone(r));
       const read =
         d.conversation ??
         (async (id: string) => {
@@ -1892,13 +1900,21 @@ export function createClinicDemo(d: ClinicDeps) {
       let n = 0;
       for (const r of open) {
         try {
+          if (!r.conv) {
+            // the page opened the call and never named a conversation: the line never came up
+            this.end(r.slug, r.id, { reason: "failed: never connected", transcript: [] });
+            n++;
+            continue;
+          }
           const conv = (await read(r.conv)) as any;
-          const over = /^(done|failed)$/.test(String(conv?.status ?? ""));
+          const st = String(conv?.status ?? "");
+          const over = /^(done|failed)$/.test(st);
           if (!over && now() - Date.parse(r.started_at) < 2 * CALL_LIVE_MS) continue;
           const lines = ((conv?.transcript ?? []) as any[])
             .map((m) => ({ who: m?.role === "user" ? "caller" : "voice", text: typeof m?.message === "string" ? (m.role === "user" ? m.message.trim() : withoutAudioTags(m.message)) : "" }))
             .filter((l) => l.text);
-          this.end(r.slug, r.id, { reason: over ? "phone" : "phone_unread", transcript: lines });
+          const reason = r.via === "phone" ? (over ? "phone" : "phone_unread") : st === "done" ? "read_back" : st === "failed" ? "failed: ElevenLabs" : "failed: page lost";
+          this.end(r.slug, r.id, { reason, transcript: lines });
           n++;
         } catch (e) {
           console.warn(`clinic phone call ${r.id}: text not read back: ${(e as Error).message.slice(0, 120)}`);
@@ -2421,6 +2437,7 @@ export const CALL_UI_EN = {
   live: "Live. Speak whenever you like, or tap a question.",
   error: "Error: ",
   mic: "The call needs your microphone.",
+  noLine: "The line did not come up. Press the button to try again.",
 };
 
 /** an English clinic's call page (the Irish demo, /clinics/demo?i=…): one button, and the questions callers are likely to
@@ -2791,6 +2808,7 @@ export const CALL_UI_ES = {
   live: "En línea. Hable cuando quiera.",
   error: "Error: ",
   mic: "Hace falta permiso para el micrófono.",
+  noLine: "La línea no se abrió. Pulse el botón para intentarlo otra vez.",
 };
 export type CallUi = typeof CALL_UI_ES;
 export const CALL_UI_CA: CallUi = {
@@ -2805,6 +2823,7 @@ export const CALL_UI_CA: CallUi = {
   live: "En línia. Parli quan vulgui.",
   error: "Error: ",
   mic: "Cal permís per al micròfon.",
+  noLine: "La línia no s'ha obert. Premeu el botó per tornar-ho a provar.",
 };
 /** the config's weekday keys as Catalan names, for a Catalan clinic's page. */
 const DAYS_CA_OF: Record<string, string> = { lunes: "Dilluns", martes: "Dimarts", miércoles: "Dimecres", jueves: "Dijous", viernes: "Divendres", sábado: "Dissabte", domingo: "Diumenge" };
@@ -2824,7 +2843,9 @@ const base = ${JSON.stringify(o.base ?? clinicCallBase("/api/public/clinic/"))} 
 const $ = (id) => document.getElementById(id);
 const START = ${JSON.stringify(start)};
 const btn = $("call"), hang = $("hang"), status = $("status"), list = $("lines");
-let conv = null, callId = null, traceUrl = null, lines = [], ended = false;
+let conv = null, callId = null, traceUrl = null, lines = [], ended = false, connected = false, guard = null;
+// a line that does not come up within this long is ended and the call closed as failed, never left open
+const CONNECT_MS = ${CALL_CONNECT_MS};
 const say = (t) => (status.textContent = t);
 const post = (p, b) => fetch(base + p, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(b ?? {}) }).then(async (r) => { const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j?.error?.message || "Error " + r.status); return j; });
 // the two-agent demo: who speaks now (the receptionist, or the rep after a hand-over)
@@ -2855,33 +2876,46 @@ const add = (who, text) => { lines.push({ who, text: who === "voice" && speaker 
 const made = (l) => { const m = $("made"); if (!m || !l) return; const a = m.querySelector("a"); a.href = l; m.hidden = false; };
 const tool = (name) => async (args) => { try { const j = await post("/calls/" + callId + "/tool", { name, args }); made(j.link); return j.result; } catch (e) { return UI.failed + e.message; } };
 function finish(reason) {
-  if (ended) return; ended = true; meters(false);
+  if (ended) return; ended = true; clearTimeout(guard); meters(false);
   if (callId) navigator.sendBeacon(base + "/calls/" + callId + "/end", JSON.stringify({ reason, transcript: lines }));
   hang.style.display = "none"; btn.style.display = "block"; btn.disabled = false; btn.textContent = UI.again;
   if (traceUrl) { const t = $("trace"); t.querySelector("a").href = traceUrl; t.hidden = false; }
   say(reason === "bye" ? UI.endedBye : UI.ended);
 }
-let Conversation = null;
+let Conversation = null, cur = null;
+// the call names its ElevenLabs conversation on the server, tried three times: a lost bind hid a real call from the
+// server's read-back, which closes an abandoned call with ElevenLabs' own record of it
+let bound = null;
+function bindConv(id, cv) { if (!id || !cv || bound === id + cv) return; bound = id + cv; const go = (n) => post("/calls/" + id + "/conversation", { conversation: cv }).catch(() => n > 1 && setTimeout(() => go(n - 1), 1500)); go(3); }
 import(${JSON.stringify(lib.client)}).then((m) => { Conversation = m.Conversation; btn.disabled = false; say(UI.ready); }).catch(() => say(UI.noLoad));
 btn.onclick = async () => {
-  btn.disabled = true; ended = false; callId = null; traceUrl = null; lines = []; list.textContent = ""; turn(0); say(UI.connecting);
+  btn.disabled = true; ended = false; connected = false; conv = null; callId = null; traceUrl = null; lines = []; list.textContent = ""; turn(0); say(UI.connecting);
+  const mine = {}; cur = mine;
   try {
     await navigator.mediaDevices.getUserMedia({ audio: true }).then((s) => s.getTracks().forEach((t) => t.stop()));
     const s = await post(START, Object.assign({}, CODE ? { code: CODE } : {}, INVITE ? { invite: INVITE } : {}, TRIAL ? { trial: TRIAL } : {}));
     callId = s.call; traceUrl = s.trace ? new URL(s.trace, new URL(base, location.href)).href : null; $("trace").hidden = true;
-    conv = await Conversation.startSession({
+    // a session that neither connects nor fails (it hung while connecting) is ended here, with why
+    clearTimeout(guard);
+    guard = setTimeout(() => { if (cur !== mine || connected || ended) return; if (conv) conv.endSession().catch(() => {}); finish("failed: no line in " + Math.round(CONNECT_MS / 1000) + " s"); say(UI.noLine); }, CONNECT_MS);
+    const cv = await Conversation.startSession({
       signedUrl: s.signedUrl,
       connectionType: "websocket",${lib.worklet ? `
       libsampleratePath: ${JSON.stringify(lib.worklet)},` : ""}
       clientTools: Object.fromEntries(${JSON.stringify(tools)}.map((n) => [n, tool(n)])),
       // her tools run on the server: the page names this call's conversation so their steps land on this call
-      onConnect: (x) => { btn.style.display = "none"; hang.style.display = "block"; say(UI.live); meters(true); const cv = (x && x.conversationId) || (conv && conv.getId && conv.getId()); if (cv && callId) post("/calls/" + callId + "/conversation", { conversation: cv }).catch(() => {}); },
+      onConnect: (x) => { if (cur !== mine || ended) return; connected = true; clearTimeout(guard); btn.style.display = "none"; hang.style.display = "block"; say(UI.live); meters(true); bindConv(callId, (x && x.conversationId) || (conv && conv.getId && conv.getId())); },
       onMessage: (m) => { const t = (m.message || "").replace(/\\[[a-z ]{2,20}\\]\\s*/g, "").trim(); if (t.replace(/[.\\s…]/g, "") && !(m.role === "user" && lines.length && lines[lines.length - 1].who === "caller" && lines[lines.length - 1].text === t)) add(m.role === "user" ? "caller" : "voice", t); if (m.role !== "user" && queued) { const q = queued; queued = ""; setTimeout(() => ask(q), 400); } },
-      onDisconnect: (d) => finish(d && d.reason === "agent" ? "bye" : d && d.reason === "user" ? "hangup" : "line_dropped"),
+      onDisconnect: (d) => cur === mine && finish(d && d.reason === "agent" ? "bye" : d && d.reason === "user" ? "hangup" : "line_dropped"),
       onError: (m) => say(UI.error + m),
       onAgentToolResponse: (r) => { if (NAMES[1] && r && r.tool_name === "transfer_to_agent" && !r.is_error) turn(speaker ? 0 : 1); },
     });
+    // the guard (or the page) already gave up on this call: the late session is ended, never left talking
+    if (cur !== mine || ended) { cv.endSession().catch(() => {}); return; }
+    conv = cv;
+    if (connected) bindConv(callId, cv.getId && cv.getId());
   } catch (e) {
+    if (cur !== mine) return;
     // a call opened on the server whose line never came up is closed as failed, with why, never left open
     if (callId && !ended) { if (conv) conv.endSession().catch(() => {}); finish(("failed: " + ((e && e.message) || "no connection")).slice(0, 40)); }
     say(e.message && /Permission|NotAllowed/i.test(e.name + e.message) ? UI.mic : e.message); btn.disabled = false;
