@@ -165,7 +165,10 @@ export function useBlocked(status: { items?: PendingItem[] } | undefined, o: { k
 
 /** The green list (and so the green count), with this browser's snoozes and presses applied. */
 export function useReviewCards(o: { keep?: Keep } = {}) {
-  const { data: listed, error, loading } = useReviewList();
+  const { data: listedAll, error, loading } = useReviewList();
+  // E948-S306: an urgent request back in work is its grey line in Urgent; its old card, a quiet kept line, is on no list and in no count
+  const inWork = useSharedQuery<{ rows: UrgentInWorkRef[] }>("urgent-in-work", () => api.listUrgentInWork(), { tag: "inbox" }).data?.rows;
+  const listed = useMemo(() => withoutQuietInWork(listedAll, inWork), [listedAll, inWork]);
   // with the Gap finder switched off, its cards are on no list and in no count.
   const gapFinder = useGapFinder();
   const off = gapFinder?.on === false;
@@ -199,6 +202,23 @@ export function useReviewCards(o: { keep?: Keep } = {}) {
   // E948-S231 iteration 2: no count and no list before his answers from every device are in (lib/sentRows serverAnswersRead)
   const answersIn = useServerAnswersRead();
   return { data: stamped, error, loading, cards: stamped && answersIn ? reviewCards(stamped, { ...o, snoozing: entries, gone: g }) : undefined };
+}
+
+type UrgentInWorkRef = { repo: string; code: string };
+
+/**
+ * E948-S306: a card sent back to work before he saw its new version is one quiet kept line (no face to answer). It is work
+ * in progress, not a result: it never hides the request's grey line, and while that grey line stands it is left out.
+ */
+export const quietKept = (i: Pick<ReviewItem, "kept" | "face">) => !!i.kept && (!i.kept.shown || !i.face);
+
+export const inWorkKey = (repo: string | undefined, code: string | undefined) => `${repo ?? ""}/${(code ?? "").toUpperCase()}`;
+
+/** the review list without the quiet kept lines of urgent requests whose grey line is in Urgent (one list, every count). */
+export function withoutQuietInWork<T extends Pick<ReviewItem, "kept" | "face" | "repo" | "ref">>(items: T[] | undefined, inWork: UrgentInWorkRef[] | undefined): T[] | undefined {
+  if (!items || !inWork?.length) return items;
+  const keys = new Set(inWork.map((r) => inWorkKey(r.repo, r.code)));
+  return items.filter((i) => !(quietKept(i) && keys.has(inWorkKey(i.repo, i.ref))));
 }
 
 /** The status a Waiting on you list counts from: the world's batch, one milestone's, or none (an untracked spine). */

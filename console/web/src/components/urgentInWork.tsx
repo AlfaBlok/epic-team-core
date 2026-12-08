@@ -1,6 +1,7 @@
 import { api, type ReviewItem } from "@/api";
 import type { UrgentInWork } from "@/api/review-types";
 import { useSharedQuery } from "@/lib/data";
+import { inWorkKey, quietKept } from "@/lib/inbox";
 import { useState } from "react";
 import { ChevronRight } from "lucide-react";
 import { RelTime } from "@/components/common";
@@ -15,11 +16,11 @@ import { ThoughtBox } from "@/components/afterClose";
  */
 const STEP_WORD: Record<UrgentInWork["stage"], string> = { filed: "Filed", "in work": "In work", stuck: "Stuck", checking: "Checking" };
 
-/** the urgent rows still in work whose result card is not yet in the inbox. */
-export function stillInWork(rows: UrgentInWork[] | undefined, reviews: Pick<ReviewItem, "ref" | "repo">[] | undefined): UrgentInWork[] {
+/** the urgent rows still in work whose result card is not yet in the inbox (a quiet kept line is not a result card). */
+export function stillInWork(rows: UrgentInWork[] | undefined, reviews: Pick<ReviewItem, "ref" | "repo" | "kept" | "face">[] | undefined): UrgentInWork[] {
   if (!rows?.length) return [];
-  const have = new Set((reviews ?? []).map((r) => `${r.repo ?? ""}/${(r.ref ?? "").toUpperCase()}`));
-  return rows.filter((r) => !have.has(`${r.repo}/${r.code.toUpperCase()}`));
+  const have = new Set((reviews ?? []).filter((r) => !quietKept(r)).map((r) => inWorkKey(r.repo, r.ref)));
+  return rows.filter((r) => !have.has(inWorkKey(r.repo, r.code)));
 }
 
 export function useUrgentInWork() {

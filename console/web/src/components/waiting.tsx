@@ -28,7 +28,7 @@ import { cardPage, shortTo, useAnswerVoice } from "@/voice/AnswerVoice";
 import { useChatAttach, wordsWithFiles } from "@/components/ChatAttach";
 import { WordsBox } from "@/components/WordsBox";
 import { CardFeedback, FeedbackBlock, RowPair, type FeedbackTarget } from "@/components/cardFeedback";
-import { CARD_TITLE, CardMeta, CardShell } from "@/components/cardShell";
+import { CARD_FOLD_TITLE, CARD_TITLE, CardMeta, CardShell, FoldScope } from "@/components/cardShell";
 import { GrantWriteAction, waitingAnchor } from "@/components/unblock";
 import { ACTION, PRESS, badQuestionWords } from "@/components/cardActions";
 import { LimitControl, ListPane, limitList, useListLimit } from "@/components/listPane";
@@ -1019,7 +1019,13 @@ export function WaitingCard(props: { item: WaitingItem; showMilestone?: boolean;
   useEffect(() => {
     if (sent && failed) unmarkSent(slot);
   }, [sent, failed, slot]);
-  return sent && !failed ? <SentRow slot={slot} entry={sent} /> : <WaitingCardBody {...props} />;
+  return sent && !failed ? (
+    <SentRow slot={slot} entry={sent} />
+  ) : (
+    <FoldScope slot={slot}>
+      <WaitingCardBody {...props} />
+    </FoldScope>
+  );
 }
 
 function WaitingCardBody({
@@ -1383,7 +1389,7 @@ function WaitingCardBody({
         {item.state === "open" && item.noteMark && <NoteMarkBand mark={item.noteMark} />}
         <button
           type="button"
-          className="mt-1.5 text-left text-[15px] font-medium leading-snug text-foreground hover:underline hover:decoration-foreground/30 hover:underline-offset-[3px]"
+          className={cn("mt-1.5 text-left text-[15px] font-medium leading-snug text-foreground hover:underline hover:decoration-foreground/30 hover:underline-offset-[3px]", CARD_FOLD_TITLE)}
           aria-expanded={open}
           onClick={() => setOpen(!open)}
           data-testid="ask-lead"

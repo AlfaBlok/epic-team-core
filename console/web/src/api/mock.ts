@@ -70,6 +70,8 @@ export function createMockClient(opts: MockOptions = {}): ApiClient {
   const latency = opts.latencyMs ?? 0;
   const listeners = new Set<() => void>();
   const pushEndpoints = new Set<string>();
+  /** E948-S307: folded inbox cards, slot to when. */
+  const cardFolds = new Map<string, string>();
   let seq = 0;
   let vps3Wake: HostWake = { state: "idle" };
   const ticketSessions = new Map<string, TicketSession>();
@@ -1009,6 +1011,15 @@ const mockMail = () => ({
     },
     async markReviewSeen(ids) {
       return ok({ marked: ids.length });
+    },
+    async listCardFolds() {
+      return ok({ folded: [...cardFolds].map(([slot, at]) => ({ slot, at })) });
+    },
+    async setCardFold(slot, folded) {
+      const at = now().toISOString();
+      if (folded) cardFolds.set(slot, at);
+      else cardFolds.delete(slot);
+      return ok({ slot, folded, at });
     },
     async markChatSeen(target) {
       return ok({ key: target.chat === "desk" ? "team" : `milestone:${target.id}`, seenAt: now().toISOString(), unread: 0 });

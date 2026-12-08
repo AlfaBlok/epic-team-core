@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { PHONE_TAP } from "@/components/common";
 import { ThoughtBox } from "@/components/afterClose";
 import { CardFeedback } from "@/components/cardFeedback";
+import { FoldScope } from "@/components/cardShell";
 import { useNoteTab } from "@/voice/NoteProvider";
 
 /**
@@ -201,5 +202,6 @@ function ShownSentRow({ slot, entry, className }: { slot: string; entry: SentEnt
 export function SentOr({ slot, since, children }: { slot: string; /** E948-S231: when the server last sent the card to him */ since?: string | null; children: ReactNode }) {
   const sent = useSent(slot, since);
   // E948-S174: the card's slot for a voice note sent from inside it (it collapses to this row at once)
-  return sent ? <SentRow slot={slot} entry={sent} /> : <div className="contents" data-card-slot={slot}>{children}</div>;
+  // E948-S307: and its Collapse / Expand, the fold kept for every device
+  return sent ? <SentRow slot={slot} entry={sent} /> : <FoldScope slot={slot}>{children}</FoldScope>;
 }

@@ -388,6 +388,10 @@ export interface ApiClient {
   markChatSeen(target: ChatSeenTarget): Promise<{ key: string; seenAt: string; unread: number }>;
   /** first sight: his browser showed these review cards: each card's age counts from his first sight. */
   markReviewSeen(ids: string[]): Promise<{ marked: number }>;
+  /** E948-S307: the inbox cards folded to their title line (kept per world, every device). */
+  listCardFolds(): Promise<{ folded: { slot: string; at: string }[] }>;
+  /** fold (`folded: true`) or open a card by its inbox slot (`review:<id>`, `ask:<id>`). */
+  setCardFold(slot: string, folded: boolean): Promise<{ slot: string; folded: boolean; at: string }>;
   /** phone notifications: the console's key and this login's devices. */
   getPush(): Promise<PushInfo>;
   subscribePush(subscription: PushSubscriptionJSON, device?: string): Promise<{ ok: boolean }>;

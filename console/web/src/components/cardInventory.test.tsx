@@ -476,9 +476,10 @@ describe("the owner 2026-11-15: one decisions block on every card", () => {
         expect(c.buttons, `${c.id}: the table names Snooze`).toMatch(/\bSnooze\b/);
         snoozed.push(c.id);
       } else expect(c.buttons, `${c.id}: the table names no Snooze it does not show`).not.toMatch(/\bSnooze\b/);
-      // nothing to press on the meta line: every decision is in the one block
+      // nothing to press on the meta line: every decision is in the one block. E948-S307 (vn_a7c107f0): Collapse / Expand is
+      // no decision about the card, only how it shows, and it sits on the meta line so a folded card can open again
       const meta = container.querySelector("[data-card-meta]");
-      if (meta) expect([...meta.querySelectorAll("button")].map((b) => b.textContent?.trim()), `${c.id}: no button on the meta line`).toEqual([]);
+      if (meta) expect([...meta.querySelectorAll("button:not([data-testid=card-fold])")].map((b) => b.textContent?.trim()), `${c.id}: no button on the meta line`).toEqual([]);
       unmount();
     }
     for (const id of ["review", "review-decision", "review-next-steps", "decide-options", "decide-yes-no", "approve", "do", "answer", "ask-set"]) expect(snoozed).toContain(id);

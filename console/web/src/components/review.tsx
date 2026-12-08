@@ -32,7 +32,7 @@ import { cardPage, shortTo, useAnswerVoice } from "@/voice/AnswerVoice";
 import { useChatAttach } from "@/components/ChatAttach";
 import { WordsBox } from "@/components/WordsBox";
 import { CardFeedback, FeedbackBlock, RowPair } from "@/components/cardFeedback";
-import { CARD_FRAME, CARD_TITLE, CardMeta, CardShell } from "@/components/cardShell";
+import { CARD_FOLD_TITLE, CARD_FRAME, CARD_TITLE, CardMeta, CardShell, FoldScope } from "@/components/cardShell";
 
 /** A voice note's press the card did not take (the card says why). */
 const refused = (): never => {
@@ -1097,6 +1097,7 @@ function KeptReview(props: CardProps & { closedRefs?: Set<string> }) {
   const page = props.item.links?.[0]?.url || props.item.liveUrl;
   if (!k.shown || !props.item.face)
     return (
+      <FoldScope slot={`review:${props.item.id}`}>
       <article className={CARD_FRAME} data-card-shell="review" data-testid="review-card" data-review-id={props.item.id} data-row={props.item.ref} data-kept={k.kind}>
         {band}
         {page && (
@@ -1105,13 +1106,16 @@ function KeptReview(props: CardProps & { closedRefs?: Set<string> }) {
           </a>
         )}
       </article>
+      </FoldScope>
     );
   // (the owner, 7 Dec: "Why are the buttons disabled here?"): the last version keeps every button live, so he
   // answers what he sees; his press goes to the row as on any card
   return (
-    <div className="contents" data-kept={k.kind} aria-describedby={`kept-${props.item.id}`}>
-      <ReviewCardBody {...props} band={<div id={`kept-${props.item.id}`}>{band}</div>} />
-    </div>
+    <FoldScope slot={`review:${props.item.id}`}>
+      <div className="contents" data-kept={k.kind} aria-describedby={`kept-${props.item.id}`}>
+        <ReviewCardBody {...props} band={<div id={`kept-${props.item.id}`}>{band}</div>} />
+      </div>
+    </FoldScope>
   );
 }
 
@@ -1119,7 +1123,13 @@ function LiveReview(props: CardProps & { closedRefs?: Set<string> }) {
   const slot = `review:${props.item.id}`;
   // E948-S231: a card sent back to him after his answer draws as his card, as every count reads it
   const sent = useSent(slot, props.item.inboxSince);
-  return sent ? <SentRow slot={slot} entry={sent} /> : <ReviewCardBody {...props} />;
+  return sent ? (
+    <SentRow slot={slot} entry={sent} />
+  ) : (
+    <FoldScope slot={slot}>
+      <ReviewCardBody {...props} />
+    </FoldScope>
+  );
 }
 
 function ReviewCardBody({ closedRefs, band, ...card }: CardProps & { closedRefs?: Set<string>; band?: ReactNode }) {
@@ -1233,7 +1243,7 @@ function ReviewCardBody({ closedRefs, band, ...card }: CardProps & { closedRefs?
       {/* a note he left inside the page itself shows on its card, so he sees it landed. */}
       {!!face.pageNotes?.length && <PageNotes notes={face.pageNotes} />}
       {/* E948-S198 (vn_c408c78f, "you really need to see the question mark"): the card leads with the one question it asks. */}
-      <p className="mt-1.5 text-base font-semibold leading-snug text-foreground" data-testid="review-question">
+      <p className={cn("mt-1.5 text-base font-semibold leading-snug text-foreground", CARD_FOLD_TITLE)} data-testid="review-question">
         {reviewQuestion(face)}
       </p>
       <button

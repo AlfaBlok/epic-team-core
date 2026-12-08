@@ -93,4 +93,48 @@ describe("Urgent: ready cards first, requests in work below as grey lines (E948-
     expect(top("topbar-needs-you")).toBe("1");
     await waitFor(() => expect(inboxCountCheck().mismatches).toEqual([]));
   });
+
+  // E948-S306 (the owner's voice note 8 Dec 14:53Z): his urgent phone request was back in work (a new round on his note), its
+  // last card kept as one quiet line with no face, and no grey line showed: the quiet line hid it. The shape of that row.
+  it("a request back in work whose card is only a quiet kept line shows as its grey line, not a card", async () => {
+    const quiet = sampleReview({
+      id: "rv_quiet",
+      repo: "errands",
+      ref: "E907-S27",
+      title: "Phones like the two he wanted",
+      status: "in progress (scatter plots: price vs battery)",
+      face: null,
+      kept: { kind: "updating", since: "2026-12-08T14:23:26Z", backBy: "2026-12-08T15:23:26Z", late: false, subject: "Phones like the two he wanted", shown: false, urgent: true },
+      ticket: { urgency: "urgent", state: "working", attempts: 1 },
+    } as unknown as Partial<ReviewItem>);
+    vi.spyOn(api, "listReviewItems").mockImplementation(((q?: { state?: string }) => Promise.resolve(q?.state ? [] : [done(1), urgentDone, quiet])) as never);
+    vi.spyOn(api, "listUrgentInWork").mockResolvedValue({
+      rows: [{ repo: "errands", code: "E907-S27", name: "Phones he can get in town now", stage: "in work", stageText: "A worker is on it", worker: "run_91e3f371-b5fe-4347-a74d-d82811c2820b", filedAt: "2026-12-07T19:02Z", spine: "docs/spines/root.md" }],
+    });
+    render(
+      <SkinProvider skin={SKINS.console}>
+        <MemoryRouter initialEntries={["/inbox"]}>
+          <ProjectProvider>
+            <TopBarPills counts={undefined} />
+            <TeamPage />
+          </ProjectProvider>
+        </MemoryRouter>
+      </SkinProvider>,
+    );
+    await waitFor(() => expect(pill("inbox-urgent")).toBe("1"));
+    const t = document.querySelector('[data-testid="inbox-urgent-toggle"]');
+    if (t?.getAttribute("aria-expanded") === "false") fireEvent.click(t);
+    const line = await waitFor(() => {
+      const l = document.querySelector('[data-testid="inbox-urgent"] [data-testid="urgent-in-work"][data-row="errands/E907-S27"]');
+      expect(l).toBeTruthy();
+      return l!;
+    });
+    expect(line.textContent).toContain("Phones he can get in town now");
+    expect(line.textContent).toContain("In work");
+    expect(document.querySelector('[data-testid="inbox-urgent"] [data-review-id="rv_quiet"]')).toBeNull();
+    expect(document.querySelectorAll('[data-testid="urgent-in-work"][data-row="errands/E907-S27"]')).toHaveLength(1);
+    // the top bar's red number counts the one ready card, never the request in work (its grey line or its quiet card)
+    await waitFor(() => expect(top("topbar-needs-you")).toBe("1"));
+    await waitFor(() => expect(inboxCountCheck().mismatches).toEqual([]));
+  });
 });

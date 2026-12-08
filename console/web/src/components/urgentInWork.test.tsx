@@ -46,6 +46,13 @@ describe("urgent requests in work are grey one-liners that open on tap (E948-S29
     expect(stillInWork([ROW], [{ repo: "notes", ref: "E907-S3" }])).toEqual([]);
     expect(stillInWork([ROW], undefined)).toEqual([ROW]);
   });
+  it("stays while its card is only a quiet kept line back in work (E948-S306)", () => {
+    const kept = { kind: "updating" as const, since: "2026-12-08T14:23Z", backBy: "2026-12-08T15:23Z", late: false, subject: "Phones", shown: false, urgent: true };
+    expect(stillInWork([ROW], [{ repo: "notes", ref: "E907-S3", kept }])).toEqual([ROW]);
+    expect(stillInWork([ROW], [{ repo: "notes", ref: "E907-S3", kept: { ...kept, kind: "checking" } }])).toEqual([ROW]);
+    // a kept card he was shown, its face with live buttons, is his card: the grey line goes
+    expect(stillInWork([ROW], [{ repo: "notes", ref: "E907-S3", kept: { ...kept, shown: true }, face: {} as never }])).toEqual([]);
+  });
   it("past 30 minutes the line says it may be delayed and, opened, why", () => {
     render(<UrgentInWorkLines rows={[{ ...ROW, late: { why: "The worker is still on it and needs more time." } }]} />);
     expect(screen.getByTestId("urgent-in-work-word").textContent).toBe("May be delayed");

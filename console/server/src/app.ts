@@ -150,6 +150,7 @@ import { cachedSudoRead as sudoRead, secretSourceHealth, sudoReadOrWait } from "
 import { readyAndReviewRows, type AskContext, type MemoryLookup, type VoiceNoteList } from "./plug/memory.js";
 import { companyPathStaysOff, companyViewOn } from "./plug/companyView.js";
 import { ensurePeople, mountPeople, mountPersonGate } from "./people/routes.js";
+import { mountCardFolds } from "./inbox/cardFolds.js";
 import { clinicsIn, createClinicDemo, mountClinicDemo, publicDemo, clinicPublicBase } from "./clinicDemo.js";
 import { clinicOfWorkspace, makeWorkspaceClinic, mountClinicWorkspace, workspacePlanRows } from "./clinicWorkspace.js";
 import { mountClinicDesk } from "./clinicDesk.js";
@@ -1917,6 +1918,8 @@ export function createApp(
   dayGoalWriter = spine;
   // many humans: the People roster from the root spine, an inbox per human, the owner's board,
   // two-step approval, Not sure and the time limit (people/).
+  // E948-S307: a card folded to its title line stays folded on every device until he opens it again
+  mountCardFolds(api, db);
   mountPeople(api, app, {
     db,
     store,

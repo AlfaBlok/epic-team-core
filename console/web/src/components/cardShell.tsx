@@ -1,6 +1,8 @@
 import { forwardRef, type HTMLAttributes, type ReactNode } from "react";
 import { cn } from "@/lib/utils";
 import { CardAge } from "@/components/common";
+import { FoldChevron } from "@/components/foldChevron";
+import { CardSlotContext, setCardFolded, useCardFolded, useCardSlot } from "@/lib/cardFolds";
 
 /**
  * E948-S60 iteration 2 (the owner 2026-11-12 19:39Z, WhatsApp ^e-8f980e: "Why are the cards so different every time?"): the one
@@ -20,8 +22,11 @@ import { CardAge } from "@/components/common";
 
 /** the frame: the same on every card. */
 export const CARD_FRAME = "grid min-w-0 grid-cols-1 rounded-xl border bg-card p-4 text-card-foreground [overflow-wrap:anywhere]";
-/** the card's title line: the same size and weight on every card. */
-export const CARD_TITLE = "mt-1.5 text-[15px] font-medium leading-snug text-foreground";
+/**
+ * the card's title line: the same size and weight on every card. `card-fold-title` keeps it on a folded card (index.css).
+ */
+export const CARD_FOLD_TITLE = "card-fold-title";
+export const CARD_TITLE = `mt-1.5 text-[15px] font-medium leading-snug text-foreground ${CARD_FOLD_TITLE}`;
 /** the meta line's classes (WaitingCard keeps its own element, with these). */
 export const CARD_META = "flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground";
 
@@ -33,6 +38,39 @@ export const CardShell = forwardRef<HTMLElement, HTMLAttributes<HTMLElement> & {
   ),
 );
 CardShell.displayName = "CardShell";
+
+/**
+ * E948-S307 (vn_a7c107f0): the card's place in the inbox (`slot`, its `data-inbox-card`) for its Collapse / Expand. Folded,
+ * the card shows only its About line, its meta line and its title line (index.css `[data-card-folded]`); it still counts
+ * and sorts where it did, as nothing that lists or counts cards reads the fold.
+ */
+export function FoldScope({ slot, children }: { slot: string; children: ReactNode }) {
+  const folded = useCardFolded(slot);
+  return (
+    <div className="contents" data-card-slot={slot} data-card-folded={folded ? "" : undefined}>
+      <CardSlotContext.Provider value={slot}>{children}</CardSlotContext.Provider>
+    </div>
+  );
+}
+
+/** the meta line's last control: Collapse on an open card, Expand on a folded one (only inside a FoldScope). */
+function FoldToggle({ slot, after }: { slot: string; /** a right-hand control already took the line's far side */ after?: boolean }) {
+  const folded = useCardFolded(slot);
+  return (
+    <button
+      type="button"
+      className={cn("-my-1 inline-flex min-h-8 min-w-8 shrink-0 items-center justify-center gap-1 rounded-md px-2 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground", !after && "ml-auto")}
+      aria-expanded={!folded}
+      onClick={() => void setCardFolded(slot, !folded)}
+      data-testid="card-fold"
+      data-folded={folded ? "1" : "0"}
+    >
+      <FoldChevron open={!folded} />
+      {/* on a phone the chevron alone, so the meta line keeps its words (Urgent, the project) whole */}
+      <span className="max-sm:sr-only">{folded ? "Expand" : "Collapse"}</span>
+    </button>
+  );
+}
 
 /**
  * E948-S172 (the owner 22 Nov, vn_106f5727: "somewhere there that says what's the topic, what is this related to"): the
@@ -66,6 +104,7 @@ export function CardMeta({
   about,
   ...rest
 }: { kind: ReactNode; since?: string | null; sinceWhat?: string; /** first sight: not seen yet, reads "new" */ fresh?: boolean; /** first sight: the review card marked seen when its age is on screen */ seenId?: string; kindTestId?: string; children?: ReactNode; right?: ReactNode; className?: string; about?: string | null } & Omit<HTMLAttributes<HTMLDivElement>, "children">) {
+  const slot = useCardSlot();
   return (
     <>
     <AboutLine about={about} />
@@ -76,6 +115,7 @@ export function CardMeta({
       <CardAge iso={since} what={sinceWhat} fresh={fresh} seenId={seenId} />
       {children}
       {right && <span className="ml-auto flex items-center gap-2">{right}</span>}
+      {slot && <FoldToggle slot={slot} after={!!right} />}
     </div>
     </>
   );

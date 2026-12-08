@@ -399,6 +399,8 @@ export function createRealClient(): ApiClient {
     getCounts: () => call("GET", "/counts"),
     markChatSeen: (target) => call("POST", "/chat/seen", target),
     markReviewSeen: (ids) => call("POST", "/review-items/seen", { ids }),
+    listCardFolds: () => call("GET", "/card-folds"),
+    setCardFold: (slot, folded) => call("POST", "/card-folds", { slot, folded }),
     getPush: () => call("GET", "/push"),
     subscribePush: (subscription, device) => call("POST", "/push/subscribe", { subscription, ...(device ? { device } : {}) }),
     unsubscribePush: (endpoint) => call("POST", "/push/unsubscribe", { endpoint }),

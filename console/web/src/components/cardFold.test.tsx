@@ -1,0 +1,93 @@
+// @vitest-environment jsdom
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
+import fs from "node:fs";
+import path from "node:path";
+import { api, type WaitingItem } from "@/api";
+import { WaitingCard } from "@/components/waiting";
+import { resetCardFolds } from "@/lib/cardFolds";
+
+/**
+ * E948-S307 (the owner, 8 Dec, vn_a7c107f0): when he is not ready for a card he collapses it instead of snoozing it; it
+ * stays collapsed until he expands it, on his phone and his laptop; every card starts expanded.
+ */
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  resetCardFolds();
+});
+
+const ask = (over: Partial<WaitingItem> = {}): WaitingItem => ({
+  id: "wj_1",
+  source: "ask",
+  state: "open",
+  who: "Sam",
+  code: "T9-A1",
+  milestoneId: "ms_1",
+  milestoneTitle: "Inbox",
+  nodeKey: "ms_1/T4",
+  repo: "memo",
+  path: "docs/spines/root.md",
+  title: "Ship it",
+  ask: "decide",
+  question: "Should the team post twice a day this week?",
+  contextLinks: [],
+  owner: { kind: "assignment", assignmentId: "as_b", personaName: "Builder", label: "Builder" },
+  decidable: true,
+  ...over,
+});
+const draw = () =>
+  render(
+    <MemoryRouter>
+      <WaitingCard item={ask()} />
+    </MemoryRouter>,
+  );
+const scope = () => document.querySelector("[data-card-slot='ask:wj_1']") as HTMLElement;
+
+describe("E948-S307 a card folds to its title line and stays folded", () => {
+  it("starts expanded with a Collapse control in its meta line", async () => {
+    vi.spyOn(api, "listCardFolds").mockResolvedValue({ folded: [] });
+    draw();
+    const btn = screen.getByTestId("card-fold");
+    expect(btn.textContent).toContain("Collapse");
+    expect(btn.getAttribute("aria-expanded")).toBe("true");
+    expect(btn.closest("[data-card-meta]")).toBeTruthy();
+    expect(scope().hasAttribute("data-card-folded")).toBe(false);
+    // the title line is the one kept when folded
+    expect(screen.getByTestId("ask-lead").classList.contains("card-fold-title")).toBe(true);
+  });
+
+  it("Collapse folds it at once and writes it to the console; Expand opens it again", async () => {
+    vi.spyOn(api, "listCardFolds").mockResolvedValue({ folded: [] });
+    const write = vi.spyOn(api, "setCardFold").mockImplementation(async (slot, folded) => ({ slot, folded, at: "2026-12-08T16:00:00Z" }));
+    draw();
+    await act(async () => fireEvent.click(screen.getByTestId("card-fold")));
+    expect(scope().hasAttribute("data-card-folded")).toBe(true);
+    expect(screen.getByTestId("card-fold").textContent).toContain("Expand");
+    expect(write).toHaveBeenLastCalledWith("ask:wj_1", true);
+    await act(async () => fireEvent.click(screen.getByTestId("card-fold")));
+    expect(scope().hasAttribute("data-card-folded")).toBe(false);
+    expect(write).toHaveBeenLastCalledWith("ask:wj_1", false);
+  });
+
+  it("a fold made on another device draws folded after a reload", async () => {
+    vi.spyOn(api, "listCardFolds").mockResolvedValue({ folded: [{ slot: "ask:wj_1", at: "2026-12-08T16:00:00Z" }] });
+    draw();
+    await waitFor(() => expect(scope().hasAttribute("data-card-folded")).toBe(true));
+    expect(screen.getByTestId("card-fold").getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("a failed write puts the card back as it was", async () => {
+    vi.spyOn(api, "listCardFolds").mockResolvedValue({ folded: [] });
+    vi.spyOn(api, "setCardFold").mockRejectedValue(new Error("offline"));
+    draw();
+    await act(async () => fireEvent.click(screen.getByTestId("card-fold")));
+    await waitFor(() => expect(scope().hasAttribute("data-card-folded")).toBe(false));
+  });
+
+  it("the fold only hides the card body: About, meta and title lines stay (polish.css)", () => {
+    const css = fs.readFileSync(path.join(__dirname, "..", "polish.css"), "utf8");
+    expect(css).toMatch(/\[data-card-folded\] :has\(> \[data-card-meta\]\) > :not\(\[data-card-about\], \[data-card-meta\], \.card-fold-title\) \{ display: none/);
+  });
+});
