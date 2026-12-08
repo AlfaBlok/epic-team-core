@@ -127,7 +127,7 @@ describe("E948-S60 every card type ends with the feedback block", () => {
       const follows = (a: Node, b: Node) => !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
       const shell = block.closest<HTMLElement>("[data-card-shell]") ?? root;
       // E948-S131: the card's own answer buttons lead the block's row now; any still outside it come before it with nothing between
-      const buttons = [...shell.querySelectorAll<HTMLElement>("button")].filter((b) => !b.closest("[data-card-feedback]") && !b.closest("details") && !b.closest("[data-card-meta], [data-testid=review-title], [data-testid=ask-lead]") && follows(b, block));
+      const buttons = [...shell.querySelectorAll<HTMLElement>("button")].filter((b) => !b.closest("[data-card-feedback]") && !b.closest("details") && !b.closest("[data-card-top], [data-card-meta], [data-testid=review-title], [data-testid=ask-lead]") && follows(b, block));
       const firstInRow = block.querySelector<HTMLElement>("[data-feedback-row] button");
       const lastButton = buttons[buttons.length - 1];
       const from = lastButton ?? null;
@@ -170,8 +170,15 @@ describe("E948-S60 every card type ends with the feedback block", () => {
       expect(topic.split(/\s+/).length, `the About line is longer than 8 words: ${topic}`).toBeLessThanOrEqual(8);
       expect(topic, "the About line names a code").not.toMatch(/\b[A-Z]{1,5}\d*-[A-Z]?\d+\b|EPIC-\d+/);
       expect(about!.compareDocumentPosition(meta!) & Node.DOCUMENT_POSITION_FOLLOWING, "the About line is not above the meta line").toBeTruthy();
-      const before = [...shell!.querySelectorAll<HTMLElement>("*")].filter((e) => !!(e.compareDocumentPosition(meta!) & Node.DOCUMENT_POSITION_FOLLOWING) && !e.contains(meta!) && !about!.contains(e) && e.children.length === 0 && (e.textContent ?? "").trim());
+      const before = [...shell!.querySelectorAll<HTMLElement>("*")].filter((e) => !!(e.compareDocumentPosition(meta!) & Node.DOCUMENT_POSITION_FOLLOWING) && !e.contains(meta!) && !about!.contains(e) && !e.closest("[data-testid=card-fold]") && e.children.length === 0 && (e.textContent ?? "").trim());
       expect(before.map((e) => e.textContent), "words come before the meta line").toEqual([]);
+      // E948-S307 round 2 (vn_7b0b506a: "Put it on the top line"): an inbox card's Collapse ends its About line, never the meta line
+      const fold = shell!.querySelector<HTMLElement>("[data-testid=card-fold]");
+      if (fold) {
+        expect(fold.closest("[data-card-top]"), "Collapse is not on the card's top line").toBeTruthy();
+        expect(fold.closest("[data-card-top]")!.contains(about!), "Collapse is not on the About line").toBe(true);
+        expect(meta!.contains(fold), "Collapse still sits on the meta line").toBe(false);
+      }
       const blocks = [...shell!.querySelectorAll<HTMLElement>("[data-card-feedback]")];
       const block = blocks[blocks.length - 1];
       if (!ANSWER_CARDS.has(c.id)) fireEvent.click(within(block).getByTestId("card-feedback-text"));

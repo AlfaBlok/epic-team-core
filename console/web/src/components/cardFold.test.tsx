@@ -46,13 +46,18 @@ const draw = () =>
 const scope = () => document.querySelector("[data-card-slot='ask:wj_1']") as HTMLElement;
 
 describe("E948-S307 a card folds to its title line and stays folded", () => {
-  it("starts expanded with a Collapse control in its meta line", async () => {
+  it("starts expanded with a Collapse control flush at the end of its top line (vn_7b0b506a)", async () => {
     vi.spyOn(api, "listCardFolds").mockResolvedValue({ folded: [] });
     draw();
     const btn = screen.getByTestId("card-fold");
     expect(btn.textContent).toContain("Collapse");
     expect(btn.getAttribute("aria-expanded")).toBe("true");
-    expect(btn.closest("[data-card-meta]")).toBeTruthy();
+    // E948-S307 round 2 (vn_7b0b506a: "Put it on the top line, please"): the About line, never the meta line under it
+    const top = btn.closest("[data-card-top]") as HTMLElement;
+    expect(top).toBeTruthy();
+    expect(top.querySelector("[data-card-about]")).toBeTruthy();
+    expect(top.lastElementChild).toBe(btn);
+    expect(btn.closest("[data-card-meta]")).toBeNull();
     expect(scope().hasAttribute("data-card-folded")).toBe(false);
     // the title line is the one kept when folded
     expect(screen.getByTestId("ask-lead").classList.contains("card-fold-title")).toBe(true);
@@ -88,6 +93,6 @@ describe("E948-S307 a card folds to its title line and stays folded", () => {
 
   it("the fold only hides the card body: About, meta and title lines stay (polish.css)", () => {
     const css = fs.readFileSync(path.join(__dirname, "..", "polish.css"), "utf8");
-    expect(css).toMatch(/\[data-card-folded\] :has\(> \[data-card-meta\]\) > :not\(\[data-card-about\], \[data-card-meta\], \.card-fold-title\) \{ display: none/);
+    expect(css).toMatch(/\[data-card-folded\] :has\(> \[data-card-meta\]\) > :not\(\[data-card-top\], \[data-card-about\], \[data-card-meta\], \.card-fold-title\) \{ display: none/);
   });
 });

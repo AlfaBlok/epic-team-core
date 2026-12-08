@@ -82,6 +82,7 @@ interface Row {
   comments: string;
   test: number;
   filed_at: string;
+  round_at: string | null;
   inbox_at: string | null;
   snoozed_until: string | null;
   closed_at: string | null;
@@ -117,6 +118,13 @@ export interface QueueTicket {
   staleSince?: string;
   deadAt?: string;
   filedAt: string;
+  /**
+   * E948-S148 (the owner, 8 Dec 16:01Z: "how long has it been working on? since the latest request like the request that
+   * triggered the work not their original request of like version one of the card"): when THIS round started, his newest
+   * request on the ticket or its reopen; filedAt for a first round. Asked, due, the step clock and inboxAt run from it.
+   */
+  roundAt?: string;
+  /** when this round's card reached his inbox. */
   inboxAt?: string;
   /** his snooze on its card ends then (state `snoozed`). */
   snoozedUntil?: string;
@@ -187,7 +195,44 @@ export function ensureTicketQueue(db: DB): void {
   // header name -> cell text, and when it last changed
   if (!cols.includes("detail")) db.exec("ALTER TABLE ticket_queue ADD COLUMN detail TEXT NOT NULL DEFAULT '{}'");
   if (!cols.includes("detail_at")) db.exec("ALTER TABLE ticket_queue ADD COLUMN detail_at TEXT");
+  if (!cols.includes("round_at")) db.exec("ALTER TABLE ticket_queue ADD COLUMN round_at TEXT");
+  backfillRounds(db);
 }
+
+/**
+ * E948-S148: a ticket kept before rounds were counted (or read back from an older repo file) gets its round from its own
+ * events: its last move back from his inbox (or from closed) into work, else its filing; its due time and its inbox
+ * minute follow that round. Rows that already have a round are never touched.
+ */
+export function backfillRounds(db: DB): void {
+  const back = `(SELECT MAX(e.at) FROM ticket_queue_events e WHERE e.key = ticket_queue.key AND e.from_state IN ('in_inbox', 'closed') AND e.to_state IN ('received', 'working', 'answer_ready'))`;
+  const tx = db.transaction(() => {
+    db.exec(`UPDATE ticket_queue SET round_at = COALESCE(${back}, filed_at) WHERE round_at IS NULL`);
+    db.exec(
+      `UPDATE ticket_queue SET due_at = strftime('%Y-%m-%dT%H:%M:%fZ', round_at, '+' || (CASE urgency WHEN 'urgent' THEN ${TOTAL_MIN.urgent} ELSE ${TOTAL_MIN.normal} END) || ' minutes')
+       WHERE round_at > filed_at AND due_at < round_at`,
+    );
+    db.exec(
+      `UPDATE ticket_queue SET inbox_at = (SELECT MAX(e.at) FROM ticket_queue_events e WHERE e.key = ticket_queue.key AND e.to_state = 'in_inbox' AND e.at > ticket_queue.round_at)
+       WHERE round_at > filed_at AND (inbox_at IS NULL OR inbox_at < round_at)`,
+    );
+  });
+  tx();
+}
+
+/** who speaks for the team on a ticket (never his request): the queue, the review gate, a run. */
+const TEAM_VOICE = /^(queue|review gate|card_qc|run_[0-9a-f]+)$/i;
+/**
+ * E948-S148: when a round that starts now (at `t`, the ticket moved back from his inbox into work) was asked: his newest
+ * comment on the ticket since its card reached his inbox (`since`), else the move itself.
+ */
+export function roundStart(comments: Comment[], since: string, t: number): string {
+  const lo = ms(since);
+  const his = comments.filter((c) => !TEAM_VOICE.test(c.by.trim()) && ms(c.at) > lo && ms(c.at) <= t).map((c) => ms(c.at));
+  return iso(his.length ? Math.max(...his) : t);
+}
+/** the start of a row's current round (its filing for a first round or a row kept before rounds were counted). */
+const roundOf = (r: Pick<Row, "round_at" | "filed_at">) => r.round_at || r.filed_at;
 
 const iso = (ms: number) => new Date(ms).toISOString();
 /** an inbox minute this close to the queue's first look was stamped by that look, not watched. */
@@ -246,6 +291,7 @@ export function toTicket(r: Row): QueueTicket {
     ...(r.stale_since ? { staleSince: r.stale_since } : {}),
     ...(r.dead_at ? { deadAt: r.dead_at } : {}),
     filedAt: r.filed_at,
+    roundAt: roundOf(r),
     ...(r.inbox_at ? { inboxAt: r.inbox_at } : {}),
     ...(r.snoozed_until ? { snoozedUntil: r.snoozed_until } : {}),
     ...(r.closed_at ? { closedAt: r.closed_at } : {}),
@@ -551,9 +597,9 @@ export function createTicketQueue(db: DB, o: { now?: () => Date; topicOf?: Topic
       const u: Urgency = i.urgent ? "urgent" : "normal";
       const filed = i.filedAt && Number.isFinite(ms(i.filedAt)) && ms(i.filedAt) <= t ? iso(ms(i.filedAt)) : at;
       db.prepare(
-        `INSERT INTO ticket_queue (key, repo, code, spine, title, his_words, urgency, owner, state, state_since, deadline_at, due_at, attempts, topic, request_ids, comments, test, filed_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, '', 'received', ?, ?, ?, 0, ?, ?, '[]', ?, ?, ?)`,
-      ).run(key, key.split("/")[0], i.code, i.spine ?? null, i.title.slice(0, 500), words, u, at, i.imported ? stepDeadline(u, "received", filed, t, true) : deadlineFor(u, "received", filed, t), iso(ms(filed) + TOTAL_MIN[u] * 60_000), topic, JSON.stringify(ids), i.test ? 1 : 0, filed, at);
+        `INSERT INTO ticket_queue (key, repo, code, spine, title, his_words, urgency, owner, state, state_since, deadline_at, due_at, attempts, topic, request_ids, comments, test, filed_at, round_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, '', 'received', ?, ?, ?, 0, ?, ?, '[]', ?, ?, ?, ?)`,
+      ).run(key, key.split("/")[0], i.code, i.spine ?? null, i.title.slice(0, 500), words, u, at, i.imported ? stepDeadline(u, "received", filed, t, true) : deadlineFor(u, "received", filed, t), iso(ms(filed) + TOTAL_MIN[u] * 60_000), topic, JSON.stringify(ids), i.test ? 1 : 0, filed, filed, at);
       event(key, null, "received", i.imported ? "imported" : "filed", at);
       return toTicket(getRow(key)!);
     }
@@ -575,11 +621,11 @@ export function createTicketQueue(db: DB, o: { now?: () => Date; topicOf?: Topic
     return toTicket(getRow(key)!);
   }
 
-  /** normal → urgent (never back while open): the urgent clock from filing, the current step's deadline pulled in. */
+  /** normal → urgent (never back while open): the urgent clock from this round's start, the current step's deadline pulled in. */
   function upgrade(r: Row, urgent: boolean, t: number): Partial<Row> {
     if (!urgent || r.urgency === "urgent" || r.state === "closed") return {};
-    const f: Partial<Row> = { urgency: "urgent", due_at: iso(ms(r.filed_at) + TOTAL_MIN.urgent * 60_000) };
-    const d = deadlineFor("urgent", r.state, r.filed_at, t);
+    const f: Partial<Row> = { urgency: "urgent", due_at: iso(ms(roundOf(r)) + TOTAL_MIN.urgent * 60_000) };
+    const d = deadlineFor("urgent", r.state, roundOf(r), t);
     if (d && r.deadline_at && d < r.deadline_at) f.deadline_at = d;
     return f;
   }
@@ -621,8 +667,9 @@ export function createTicketQueue(db: DB, o: { now?: () => Date; topicOf?: Topic
       event(key, "snoozed", back, ob.why ?? "snooze ended", at);
     } else if (to > from) {
       // forward: a new step, its own deadline; a miss shown before is cleared (tries used stay)
-      Object.assign(f, { state: ob.state, state_since: at, deadline_at: stepDeadline(u, ob.state, r.filed_at, t, ob.imported), stale_since: null, dead_at: null, woke_at: null });
-      if (ob.state === "in_inbox" && !r.inbox_at) f.inbox_at = at;
+      Object.assign(f, { state: ob.state, state_since: at, deadline_at: stepDeadline(u, ob.state, roundOf(r), t, ob.imported), stale_since: null, dead_at: null, woke_at: null });
+      // E948-S148: this round's card: its inbox minute is this arrival, not the first round's
+      if (ob.state === "in_inbox" && (!r.inbox_at || r.inbox_at < roundOf(r))) f.inbox_at = at;
       if (ob.state === "closed") f.closed_at = at;
       event(key, r.state, ob.state, ob.why ?? "moved on", at);
     } else if (to < from) {
@@ -630,6 +677,15 @@ export function createTicketQueue(db: DB, o: { now?: () => Date; topicOf?: Topic
       const back = ob.state;
       const d = back === "in_inbox" ? null : iso(t + STEP_MIN[u][back as (typeof STEPS)[number]] * 60_000);
       Object.assign(f, { state: back, state_since: at, deadline_at: d, attempts: 0, stale_since: null, dead_at: null, woke_at: null, closed_at: null });
+      // E948-S148: back into work from his inbox (or from closed) is a new round, asked by his newest word on it: asked, due
+      // and the step clocks run from it (a card the gate sent back before it reached him stays in its round)
+      if ((r.state === "in_inbox" || r.state === "closed") && back !== "in_inbox") {
+        const start = roundStart(json<Comment[]>(r.comments, []), r.state_since, t);
+        Object.assign(f, { round_at: start, due_at: iso(ms(start) + TOTAL_MIN[u] * 60_000) });
+        // the step's deadline: its fresh clock, or sooner when the round's own clock (from his request) ends first
+        const step = deadlineFor(u, back, start, t);
+        if (step && d) f.deadline_at = iso(Math.max(Math.min(ms(step), ms(d)), t + 60_000));
+      }
       event(key, r.state, back, ob.why ?? "went back", at);
     }
     const rec = ob.cardAt ? recordFits(r, ob.cardAt) : undefined;

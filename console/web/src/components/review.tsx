@@ -255,16 +255,20 @@ export function WaitingForReview({
                     </p>
                   ) : null;
                 })()}
-                {leadsSection(i.face) && (
-                  <div className="mb-2 grid min-w-0 gap-2" data-testid="lead-lines">
-                    <LeadLines face={i.face} now={now} />
-                  </div>
-                )}
-                {i.kind === "post" && i.post ? (
-                  <PostReviewCard key={failed.get(i.id)} item={i} onDone={() => pressed(i.id)} onFailed={(why) => comeBack(i.id, why)} failed={failed.get(i.id)} />
-                ) : (
-                  <ReviewCard key={`${failed.get(i.id) ?? ""}:${backs.get(i.id) ?? 0}`} item={i} onDone={() => pressed(i.id)} onFailed={(why) => comeBack(i.id, why)} onBack={() => broughtBack(i.id)} failed={failed.get(i.id)} closedRefs={pressedRefs} />
-                )}
+                {(() => {
+                  // E948-S307 round 2 (the owner 8 Dec: "Everything should be inside the card ... and it should be inside the
+                  // expand thing"): Ready for you, Open it, Copy link and the deadline sit inside their card, under its meta line
+                  const lead = leadsSection(i.face) ? (
+                    <div className="mt-2 grid min-w-0 gap-2" data-testid="lead-lines">
+                      <LeadLines face={i.face} now={now} />
+                    </div>
+                  ) : undefined;
+                  return i.kind === "post" && i.post ? (
+                    <PostReviewCard key={failed.get(i.id)} item={i} onDone={() => pressed(i.id)} onFailed={(why) => comeBack(i.id, why)} failed={failed.get(i.id)} lead={lead} />
+                  ) : (
+                    <ReviewCard key={`${failed.get(i.id) ?? ""}:${backs.get(i.id) ?? 0}`} item={i} onDone={() => pressed(i.id)} onFailed={(why) => comeBack(i.id, why)} onBack={() => broughtBack(i.id)} failed={failed.get(i.id)} closedRefs={pressedRefs} lead={lead} />
+                  );
+                })()}
               </li>
               ),
             )}
@@ -910,7 +914,16 @@ function PressProgress({ lines }: { lines: Progress[] }) {
   );
 }
 
-type CardProps = { item: Listed; onDone?: () => void; onFailed?: (why: string) => void; failed?: string; /** Bring it back put the card back in the list */ onBack?: () => void };
+type CardProps = {
+  item: Listed;
+  onDone?: () => void;
+  onFailed?: (why: string) => void;
+  failed?: string;
+  /** Bring it back put the card back in the list */
+  onBack?: () => void;
+  /** E948-S307 round 2: Ready for you and its deadline, drawn inside the card under its meta line, so a fold hides them too */
+  lead?: ReactNode;
+};
 
 /** what the floating note says a review card's press did. */
 const SAID: Record<string, string> = { close: "Closed", decline: "Declined", changes: "Changes sent to the team", duplicate: ACTION.duplicate.said, bad: ACTION.bad.said };
@@ -1099,6 +1112,7 @@ function KeptReview(props: CardProps & { closedRefs?: Set<string> }) {
     return (
       <FoldScope slot={`review:${props.item.id}`}>
       <article className={CARD_FRAME} data-card-shell="review" data-testid="review-card" data-review-id={props.item.id} data-row={props.item.ref} data-kept={k.kind}>
+        {props.lead}
         {band}
         {page && (
           <a className={CARD_LINK} href={page} target="_blank" rel="noreferrer" data-testid="kept-link">
@@ -1132,7 +1146,7 @@ function LiveReview(props: CardProps & { closedRefs?: Set<string> }) {
   );
 }
 
-function ReviewCardBody({ closedRefs, band, ...card }: CardProps & { closedRefs?: Set<string>; band?: ReactNode }) {
+function ReviewCardBody({ closedRefs, band, lead, ...card }: CardProps & { closedRefs?: Set<string>; band?: ReactNode }) {
   const { item } = card;
   const face = item.face;
   const [denyOpen, setDenyOpen] = useState(false);
@@ -1230,6 +1244,7 @@ function ReviewCardBody({ closedRefs, band, ...card }: CardProps & { closedRefs?
         {/* E948-S168: an urgent card says Urgent in its meta line, never only "High priority" */}
         {(item.ownerPriority || isUrgentReview(item)) && <OwnerPriorityTag p={item.ownerPriority} urgent={isUrgentReview(item)} urgentNote={hisIdeaNote(item)} className="max-sm:min-w-0 max-sm:shrink max-sm:text-left" />}
       </CardMeta>
+      {lead}
       {/* E948-S253: kept while reworked or held: its one line, right under the meta line */}
       {band}
       {/* E948-S266: held past its 30-minute limit, it reached him as it is: one quiet line says so */}
@@ -1653,7 +1668,7 @@ export function PostReviewCard(props: CardProps) {
   );
 }
 
-function PostReviewCardBody(card: CardProps) {
+function PostReviewCardBody({ lead, ...card }: CardProps) {
   const { item } = card;
   const p = item.post!;
   const { act, pressing, busy, err, last, landing, props } = useCardPress(card);
@@ -1704,6 +1719,7 @@ function PostReviewCardBody(card: CardProps) {
         {campaignHref ? <A href={campaignHref}>{p.campaign}</A> : <span>{p.campaign}</span>}
         <span>waiting for you</span>
       </CardMeta>
+      {lead}
       <section>
         <h3 className={CARD_TITLE} data-testid="review-title">
           {/* the post page's reading: the writer's notes (topic, idea codes) stay off the title */}

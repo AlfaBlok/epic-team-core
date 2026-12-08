@@ -2,7 +2,7 @@ import Database from "better-sqlite3";
 import fs from "node:fs";
 import path from "node:path";
 import type { DB } from "../db.js";
-import { ensureTicketQueue } from "./ticketQueue.js";
+import { backfillRounds, ensureTicketQueue } from "./ticketQueue.js";
 
 /**
  * E948-S294 iteration 4: the ticket table saved as a SQLite file inside the home repo (the owner, vn_7ece2820, 7 Dec
@@ -174,6 +174,8 @@ export function mergeMissingFromFile(db: DB, abs: string): number {
       for (const r of rows) if (insQ.run(r).changes) (n++, keys.add(r.key as string));
       for (const e of events) if (keys.has(e.key as string)) insE.run(e);
     })();
+    // E948-S148: a file saved before rounds were counted: each imported ticket's round from its events
+    if (n) backfillRounds(db);
     return n;
   } finally {
     f.close();

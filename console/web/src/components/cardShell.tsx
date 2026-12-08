@@ -53,13 +53,17 @@ export function FoldScope({ slot, children }: { slot: string; children: ReactNod
   );
 }
 
-/** the meta line's last control: Collapse on an open card, Expand on a folded one (only inside a FoldScope). */
+/**
+ * the card's top line's last control: Collapse on an open card, Expand on a folded one (only inside a FoldScope).
+ * E948-S307 round 2 (the owner 8 Dec, vn_7b0b506a: "Why is it not on the top line? Put it on the top line"): it sits flush
+ * at the right end of the About line, the card's first line; a card with no About line keeps it at the end of its meta line.
+ */
 function FoldToggle({ slot, after }: { slot: string; /** a right-hand control already took the line's far side */ after?: boolean }) {
   const folded = useCardFolded(slot);
   return (
     <button
       type="button"
-      className={cn("-my-1 inline-flex min-h-8 min-w-8 shrink-0 items-center justify-center gap-1 rounded-md px-2 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground", !after && "ml-auto")}
+      className={cn("-my-1 -mr-2 inline-flex min-h-8 min-w-8 shrink-0 items-center justify-center gap-1 rounded-md px-2 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground", !after && "ml-auto")}
       aria-expanded={!folded}
       onClick={() => void setCardFolded(slot, !folded)}
       data-testid="card-fold"
@@ -76,13 +80,21 @@ function FoldToggle({ slot, after }: { slot: string; /** a right-hand control al
  * E948-S172 (the owner 22 Nov, vn_106f5727: "somewhere there that says what's the topic, what is this related to"): the
  * card's first line, `About: <topic>`, above the line that names the project. Every card passes its topic to CardMeta.
  */
-export function AboutLine({ about, className }: { about?: string | null; className?: string }) {
+export function AboutLine({ about, className, slot }: { about?: string | null; className?: string; /** the fold's slot: its toggle ends this line */ slot?: string | null }) {
   if (!about?.trim()) return null;
-  return (
-    <p className={cn("mb-1 text-sm leading-snug text-foreground", className)} data-card-about="" data-testid="card-about">
+  const line = (
+    <p className={cn("text-sm leading-snug text-foreground", slot ? "min-w-0 flex-1" : "mb-1", className)} data-card-about="" data-testid="card-about">
       <span className="text-muted-foreground">About: </span>
       <span className="font-medium">{about.trim()}</span>
     </p>
+  );
+  if (!slot) return line;
+  // the card's top line: About on the left, Collapse / Expand flush at its right end (polish.css keeps it on a folded card)
+  return (
+    <div className="mb-1 flex min-w-0 items-start gap-2" data-card-top="">
+      {line}
+      <FoldToggle slot={slot} />
+    </div>
   );
 }
 
@@ -105,9 +117,10 @@ export function CardMeta({
   ...rest
 }: { kind: ReactNode; since?: string | null; sinceWhat?: string; /** first sight: not seen yet, reads "new" */ fresh?: boolean; /** first sight: the review card marked seen when its age is on screen */ seenId?: string; kindTestId?: string; children?: ReactNode; right?: ReactNode; className?: string; about?: string | null } & Omit<HTMLAttributes<HTMLDivElement>, "children">) {
   const slot = useCardSlot();
+  const onTop = !!slot && !!about?.trim();
   return (
     <>
-    <AboutLine about={about} />
+    <AboutLine about={about} slot={slot} />
     <div className={cn(CARD_META, className)} data-card-meta="" {...rest}>
       <span className="font-medium text-foreground" data-card-kind-word="" data-testid={kindTestId}>
         {kind}
@@ -115,7 +128,7 @@ export function CardMeta({
       <CardAge iso={since} what={sinceWhat} fresh={fresh} seenId={seenId} />
       {children}
       {right && <span className="ml-auto flex items-center gap-2">{right}</span>}
-      {slot && <FoldToggle slot={slot} after={!!right} />}
+      {slot && !onTop && <FoldToggle slot={slot} after={!!right} />}
     </div>
     </>
   );

@@ -382,11 +382,13 @@ export interface UrgentInWork {
   stageText: string;
   worker?: string;
   filedAt?: string;
+  /** E948-S148: when THIS round was asked (his newest request or the reopen); "asked" shows it, never the first request. */
+  askedAt?: string;
   lastStep?: { text: string; at: string };
   link?: string;
   /** the spine holding the row: his reply on a late card lands there. */
   spine?: string;
-  /** when its result is due in his inbox (filed + 30 min). */
+  /** when its result is due in his inbox (this round's ask + 20 min). */
   dueAt?: string;
   /** past dueAt with no result card: why it is late; the card takes his reply. */
   late?: { why: string };

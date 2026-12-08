@@ -450,7 +450,7 @@ export function createTicketWatch(d: TicketWatchDeps) {
       try {
         const step = { received: "waiting for a worker", working: "in work", answer_ready: "its card waiting to reach his inbox" }[q.state as "received" | "working" | "answer_ready"] ?? q.state;
         const text = [
-          `Ticket ${q.code} in ${q.repo} ("${q.title.slice(0, 160)}") is stuck: ${step} for ${mins(at.getTime() - Date.parse(q.stateSince))} minutes, filed ${mins(at.getTime() - Date.parse(q.filedAt))} minutes ago (${q.urgency}), and missed its deadline ${MAX_TRIES} times. The console's ticket queue put it on the stuck list.`,
+          `Ticket ${q.code} in ${q.repo} ("${q.title.slice(0, 160)}") is stuck: ${step} for ${mins(at.getTime() - Date.parse(q.stateSince))} minutes, asked ${mins(at.getTime() - Date.parse(q.roundAt ?? q.filedAt))} minutes ago in this round (${q.urgency}), and missed its deadline ${MAX_TRIES} times. The console's ticket queue put it on the stuck list.`,
           `Find why it does not move and unstick it now. Write the stall on the row in its spine${q.spine ? ` (${q.spine})` : ""}: what held it and what you did. Never start a second worker if one is still on it.`,
         ].join("\n");
         // marked woken only once the wake went out; until then pending keeps the next pass from waking it twice

@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { createApp } from "../src/app.js";
 import { openDb } from "../src/db.js";
 import type { ReadConfig } from "../src/routes/read.js";
-import { candidates, contentWords, createTicketQueue, holdLimitMs, MAX_TRIES, namedThings, sameTopicOf, STEP_MIN, TOTAL_MIN, type QueueTicket } from "../src/tickets/ticketQueue.js";
+import { backfillRounds, candidates, contentWords, createTicketQueue, holdLimitMs, MAX_TRIES, namedThings, sameTopicOf, STEP_MIN, TOTAL_MIN, type QueueTicket } from "../src/tickets/ticketQueue.js";
 import { ownerName } from "../src/identity.js";
 import { urgentFromQueue } from "../src/review/urgentInWork.js";
 import { HELD_LATE_MS, heldPastLimit, keep, LANDED_NOTE, type KeepItem } from "../src/review/kept.js";
@@ -79,7 +79,7 @@ describe("the ticket queue table (E948-S294)", () => {
     expect(back).toMatchObject({ state: "working", attempts: 0 });
     expect(min(back.deadlineAt)).toBe(12 + 15);
     at(14);
-    expect(min(q.observe(k, { state: "in_inbox" })!.inboxAt)).toBe(10); // first time only
+    expect(min(q.observe(k, { state: "in_inbox" })!.inboxAt)).toBe(14); // E948-S148: this round's card, not the first round's
     at(15);
     const c = q.observe(k, { state: "closed" })!;
     expect(c.state).toBe("closed");
@@ -253,6 +253,100 @@ describe("GET /api/urgent/in-work from the queue (E948-S294)", () => {
     expect(urgentFromQueue([row({ urgency: "normal" }), row({ state: "in_inbox" }), row({ state: "closed" })])).toEqual([]);
     expect(urgentFromQueue([row({ test: true })])).toEqual([]);
     expect(urgentFromQueue([row({ test: true })], { test: true })).toHaveLength(1);
+  });
+});
+
+/**
+ * E948-S148 (the owner, 8 Dec 16:01Z, on E907-S27's grey line "asked 20 h ago": "how long has it been working on? since the
+ * latest request like the request that triggered the work not their original request of like version one of the card").
+ * E907-S27's shape: filed 7 Dec 19:02Z, its card in his inbox, his new request on it 20 h later, back in work.
+ */
+describe("every age runs from the round his newest request started (E948-S148)", () => {
+  const FILED = Date.parse("2026-12-07T19:02:00Z");
+  const H = 60 * 60_000;
+  const M = 60_000;
+  function oo27() {
+    const db = openDb(":memory:");
+    let now = FILED;
+    const q = createTicketQueue(db, { now: () => new Date(now) });
+    const set = (t: number) => (now = t);
+    const k = q.file({ repo: "one-offs", code: "E907-S27", title: "URGENT: alternatives to the POCO X8 Pro Max he can get in Italy now", urgent: true, filedAt: "2026-12-07T19:02:00Z" }).id;
+    set(FILED + 5 * M);
+    q.observe(k, { state: "working", owner: "run_aaaaaaaa" });
+    set(FILED + 13 * M);
+    q.observe(k, { state: "in_inbox", cardId: "rv_1" });
+    return { db, q, k, set };
+  }
+
+  it("his new request 20 h later: asked, due, the step clock and the inbox minute all start from it", () => {
+    const { q, k, set } = oo27();
+    expect(q.get(k)!.roundAt).toBe("2026-12-07T19:02:00.000Z");
+    // 8 Dec 15:38Z his note on the card, 15:39Z the row is back in work
+    set(FILED + 20 * H + 36 * M);
+    q.comment(k, { by: "review gate", text: "Reached you before its check passed" });
+    set(FILED + 20 * H + 36 * M + 30_000);
+    q.comment(k, { by: ownerName(), text: "which of these phones has eSIM?" });
+    set(FILED + 20 * H + 37 * M);
+    const w = q.observe(k, { state: "working", owner: "run_bbbbbbbb" })!;
+    expect(w.filedAt).toBe("2026-12-07T19:02:00.000Z"); // the ticket's first request stays
+    expect(w.roundAt).toBe("2026-12-08T15:38:30.000Z"); // his newest request, not the review gate's line
+    expect(w.dueAt).toBe("2026-12-08T15:58:30.000Z"); // 20 minutes from his request
+    expect(w.deadlineAt).toBe("2026-12-08T15:54:00.000Z"); // its working step: 15 minutes from the reopen, inside the round's 1 + 15
+    const line = urgentFromQueue([w], { now: Date.parse("2026-12-08T15:45:00Z") })[0];
+    expect(line.askedAt).toBe("2026-12-08T15:38:30.000Z");
+    expect(line.late).toBeUndefined(); // 7 minutes into its round: not late
+    // its next step keeps the round's clock (20 minutes from his request), and its card's inbox minute is this round's
+    set(FILED + 20 * H + 50 * M);
+    expect(q.observe(k, { state: "answer_ready" })!.deadlineAt).toBe("2026-12-08T15:58:30.000Z");
+    set(FILED + 20 * H + 55 * M);
+    const inbox = q.observe(k, { state: "in_inbox" })!;
+    expect(inbox.inboxAt).toBe("2026-12-08T15:57:00.000Z");
+    const sum = q.summary(new Date(Date.parse("2026-12-08T16:00:00Z")));
+    expect(sum.late).toBe(0); // in his inbox before this round's due time
+  });
+
+  it("a reopen with no word of his on the ticket starts the round at the reopen", () => {
+    const { q, k, set } = oo27();
+    set(FILED + 20 * H + 37 * M);
+    const w = q.observe(k, { state: "working" })!;
+    expect(w.roundAt).toBe("2026-12-08T15:39:00.000Z");
+    expect(w.dueAt).toBe("2026-12-08T15:59:00.000Z");
+  });
+
+  it("a card the gate sends back before it reaches him stays in its round", () => {
+    const db = openDb(":memory:");
+    let now = FILED;
+    const q = createTicketQueue(db, { now: () => new Date(now) });
+    const k = q.file({ repo: "one-offs", code: "E907-S28", title: "URGENT: x", urgent: true }).id;
+    now = FILED + 10 * M;
+    q.observe(k, { state: "answer_ready" });
+    now = FILED + 12 * M;
+    const back = q.observe(k, { state: "working" })!;
+    expect(back.roundAt).toBe(back.filedAt);
+    expect(back.dueAt).toBe("2026-12-07T19:22:00.000Z");
+  });
+
+  it("a ticket kept before rounds were counted gets its round from its last move back from his inbox", () => {
+    const { db, q, k, set } = oo27();
+    set(FILED + 20 * H + 37 * M);
+    q.observe(k, { state: "working" });
+    set(FILED + 21 * H);
+    q.observe(k, { state: "answer_ready" });
+    set(FILED + 21 * H + 4 * M);
+    q.observe(k, { state: "in_inbox" });
+    // what production held on 8 Dec 16:06Z: no round, due and inbox minute still from 7 Dec
+    db.prepare("UPDATE ticket_queue SET round_at = NULL, due_at = '2026-12-07T19:22:00.000Z', inbox_at = '2026-12-07T19:15:26.000Z' WHERE key = ?").run(k);
+    backfillRounds(db);
+    const t = q.get(k)!;
+    expect(t.roundAt).toBe("2026-12-08T15:39:00.000Z");
+    expect(t.dueAt).toBe("2026-12-08T15:59:00.000Z");
+    expect(t.inboxAt).toBe("2026-12-08T16:06:00.000Z");
+    // a first-round ticket is left as it was
+    const one = q.file({ repo: "r", code: "E908-S9", title: "x", urgent: true }).id;
+    db.prepare("UPDATE ticket_queue SET round_at = NULL WHERE key = ?").run(one);
+    const before = q.get(one)!;
+    backfillRounds(db);
+    expect(q.get(one)!).toMatchObject({ roundAt: before.filedAt, dueAt: before.dueAt });
   });
 });
 

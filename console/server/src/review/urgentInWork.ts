@@ -29,6 +29,12 @@ export interface UrgentInWork {
   worker?: string;
   /** when the row was filed. */
   filedAt?: string;
+  /**
+   * E948-S148 (the owner, 8 Dec 16:01Z: "this is saying that I asked for these 20 hours ago ... since the latest request like
+   * the request that triggered the work"): when THIS round was asked, his newest request on the ticket or its reopen. The
+   * grey line's "asked" shows it; filedAt stays the ticket's first request.
+   */
+  askedAt?: string;
   /** the last step: the newest commit naming the row, with its time. */
   lastStep?: { text: string; at: string };
   /** the result's live link, once the row names one. */
@@ -192,6 +198,7 @@ export function urgentFromQueue(
       stageText: STAGE_TEXT[stage],
       ...(worker ? { worker } : {}),
       filedAt: q.filedAt,
+      askedAt: q.roundAt ?? q.filedAt,
       ...(step ? { lastStep: step } : {}),
       ...(t?.link && /^https?:\/\//.test(t.link) ? { link: t.link } : {}),
       ...(q.spine ? { spine: q.spine } : t?.spine ? { spine: t.spine } : {}),
@@ -203,5 +210,5 @@ export function urgentFromQueue(
       dead,
     });
   }
-  return out.sort((a, b) => (b.filedAt ?? "").localeCompare(a.filedAt ?? ""));
+  return out.sort((a, b) => (b.askedAt ?? "").localeCompare(a.askedAt ?? ""));
 }

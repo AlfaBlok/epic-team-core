@@ -59,10 +59,11 @@ export function UrgentInWorkLine({ row }: { row: UrgentInWork }) {
         <div id={id} className="grid gap-2 border-t border-border/60 px-3 pb-3 pt-2 text-sm" data-testid="urgent-in-work-open">
           <p data-testid="urgent-in-work-stage">
             {row.stageText} · {workerName(row.worker)}
-            {row.filedAt && (
+            {/* E948-S148: asked when THIS round was asked (his newest request), never the ticket's first request */}
+            {(row.askedAt ?? row.filedAt) && (
               <>
                 {" · asked "}
-                <RelTime iso={row.filedAt} />
+                <RelTime iso={(row.askedAt ?? row.filedAt)!} />
               </>
             )}
           </p>

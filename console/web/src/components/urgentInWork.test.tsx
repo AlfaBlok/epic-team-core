@@ -53,6 +53,16 @@ describe("urgent requests in work are grey one-liners that open on tap (E948-S29
     // a kept card he was shown, its face with live buttons, is his card: the grey line goes
     expect(stillInWork([ROW], [{ repo: "notes", ref: "E907-S3", kept: { ...kept, shown: true }, face: {} as never }])).toEqual([]);
   });
+  it("asked counts from the request that started this round, not the ticket's first (E948-S148, E907-S27's shape)", () => {
+    // the owner, 8 Dec 16:01Z: "this is saying that I asked for these 20 hours ago ... This is a request from not 20 hours ago"
+    const now = Date.now();
+    const row = { ...ROW, filedAt: new Date(now - 20 * 3_600_000).toISOString(), askedAt: new Date(now - 22 * 60_000).toISOString() };
+    render(<UrgentInWorkLines rows={[row]} />);
+    fireEvent.click(screen.getByTestId("urgent-in-work-line"));
+    const stage = screen.getByTestId("urgent-in-work-stage").textContent ?? "";
+    expect(stage).toMatch(/asked 22 min/);
+    expect(stage).not.toMatch(/20 h/);
+  });
   it("past 30 minutes the line says it may be delayed and, opened, why", () => {
     render(<UrgentInWorkLines rows={[{ ...ROW, late: { why: "The worker is still on it and needs more time." } }]} />);
     expect(screen.getByTestId("urgent-in-work-word").textContent).toBe("May be delayed");

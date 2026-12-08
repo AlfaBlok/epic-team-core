@@ -78,6 +78,10 @@ describe("one inbox pattern: what is ready leads its own section", () => {
       expect(within(first).getByTestId("ready-line").textContent).toContain("You asked for it.");
       expect(within(first).getByTestId("ready-where").textContent).toBe("Gmail Drafts, to help@example.com");
       expect(within(first).getByTestId("ready-open").getAttribute("href")).toBe("https://mail.google.com/mail/u/0/#drafts");
+      // E948-S307 round 2 (the owner 8 Dec: "Everything should be inside the card"): Ready for you sits inside its card, under the meta line
+      const card = within(first).getByTestId("review-card");
+      expect(card.contains(within(first).getByTestId("lead-lines"))).toBe(true);
+      expect(card.querySelector("[data-card-meta]")!.compareDocumentPosition(within(first).getByTestId("lead-lines")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
       expect(within(within(review).getAllByTestId("review-feed-item")[1]).getByTestId("deadline-line")).toBeTruthy();
       expect(within(review).getAllByTestId("review-feed-item")[2].getAttribute("data-lead")).toBeNull();
       // E948-S132: a ready decision he called urgent sits in Urgent, the section above every other, once

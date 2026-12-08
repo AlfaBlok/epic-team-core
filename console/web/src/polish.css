@@ -251,4 +251,4 @@ main:has(> [data-testid="chat-page"]) { padding-top: 24px !important; padding-bo
 @media (max-width: 767px) { html :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]), textarea, select) { font-size: 16px !important; } }
 
 /* E948-S307 (vn_a7c107f0): a folded inbox card keeps only its About line, its meta line (with Expand) and its title line */
-[data-card-folded] :has(> [data-card-meta]) > :not([data-card-about], [data-card-meta], .card-fold-title) { display: none !important; }
+[data-card-folded] :has(> [data-card-meta]) > :not([data-card-top], [data-card-about], [data-card-meta], .card-fold-title) { display: none !important; }
