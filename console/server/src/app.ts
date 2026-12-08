@@ -3078,7 +3078,9 @@ export function createApp(
   const epicJudge = opts.sameSubjectJudge ?? anthropicPairJudge(anthropicKey, fetch, undefined, EPIC_JUDGE_SYSTEM);
   if (!opts.passive && !process.env.VITEST && process.env.CONSOLE_SAME_MEANING !== "off") startSameMeaningJudge(pairJudge, 60_000, (m) => console.log(m), 120_000, epicJudge);
   // E948-S309: a ticket's later round takes the name of his newest request on it (tickets/roundName.ts), once a minute.
-  if (!opts.passive && !process.env.VITEST && process.env.CONSOLE_ROUND_NAMES !== "off") {
+  // Off until the owner says yes to the topic-and-newest-request card (his chat 8 Dec ~18:30Z asked for a proposal first):
+  // CONSOLE_ROUND_NAMES=on turns it on. Off, no round is named and every line keeps its row's own title.
+  if (!opts.passive && !process.env.VITEST && process.env.CONSOLE_ROUND_NAMES === "on") {
     const roundNamer = anthropicRoundNamer(anthropicKey);
     const run = () => void outsideRequest(() => nameRounds(ticketQueue, roundNamer).then((n) => n && console.log(`round names: ${n} named`)).catch((e) => console.error("round names:", e instanceof Error ? e.message : e)));
     setTimeout(run, 45_000).unref();
