@@ -154,6 +154,22 @@ export function snoozeOf(t: Ticket | undefined, now: number = Date.now()): strin
   return until && snoozedNow(until, now) ? until : undefined;
 }
 
+/**
+ * a dated wait the row's own status names (`monitoring (until 2026-12-10T12:00Z: …)`, `waiting (until …)`) while its date
+ * is ahead, else undefined. A normal ticket on such a wait runs no step clock before the date: a row that sat on
+ * `monitoring (until 10 Dec)` had the 200-minute working deadline queue a fresh worker every few hours, each briefed
+ * that he had just sent the card back.
+ */
+const TIMED_WAIT = /^(?:monitoring|waiting)\s*\(\s*until:?\s+(\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2})?Z?)?)/i;
+export function timedWaitOf(t: Pick<Ticket, "state" | "status"> | undefined, now: number = Date.now()): string | undefined {
+  // the full status cell carries the date; the index's state is its first word only
+  const m = TIMED_WAIT.exec((t?.status || t?.state || "").trim());
+  if (!m) return undefined;
+  const d = m[1];
+  const ms = Date.parse(d.length === 10 ? `${d}T00:00:00Z` : /Z$/.test(d) ? d : `${d}Z`);
+  return Number.isFinite(ms) && ms > now ? d : undefined;
+}
+
 /** where the ticket stands now, read from its row, its card and its worker run. */
 export function observedState(t: Ticket | undefined, card: CardSeen | undefined, run: { alive: boolean } | undefined, now: number = Date.now()): TicketState {
   if (t && snoozeOf(t, now) && !CLOSED.test((t.state || t.status || "").trim())) return "snoozed";
@@ -367,7 +383,11 @@ export function createTicketWatch(d: TicketWatchDeps) {
         const card = seen.find((x) => x.card?.inInbox)?.card;
         const t = lead.t;
         const lease = (/lease until:?\s*(\S+)/i.exec(t?.owner ?? "")?.[1] ?? t?.lease_until ?? "").replace(/[,;)]$/, "");
-        const state = live.length ? lead.state : "closed";
+        const state0 = live.length ? lead.state : "closed";
+        const urgent = seen.some((x) => rowLabelledUrgent(x.t?.title ?? "", (x.t?.his_words ?? []).join(" \n ")) || !!x.card?.urgent);
+        // a normal ticket whose row waits on a date of its own: no step clock before it (an urgent one keeps its clock)
+        const waitUntil = state0 === "working" && !urgent && had.urgency !== "urgent" && !lead.run?.alive ? timedWaitOf(t, at.getTime()) : undefined;
+        const state: TicketState = waitUntil ? "snoozed" : state0;
         const cardAt = d.cardAtOf && own && d.queue.needsRecord(had.id) ? recordOf(had.id, own, at.getTime()) : undefined;
         const after = d.queue.observe(had.id, {
           state,
@@ -375,12 +395,12 @@ export function createTicketWatch(d: TicketWatchDeps) {
           leaseUntil: lease,
           ...(card ? { cardId: card.id, ...(card.link ? { cardLink: card.link } : {}) } : {}),
           ...(own?.title ? { title: own.title } : {}),
-          urgent: seen.some((x) => rowLabelledUrgent(x.t?.title ?? "", (x.t?.his_words ?? []).join(" \n ")) || !!x.card?.urgent),
+          urgent,
           requestIds: requestIdsIn(own?.title ?? "", words),
-          why: imported ? "imported" : !t ? "row gone" : state === "snoozed" ? `he snoozed its card until ${snoozeOf(t, at.getTime())}` : state === "in_inbox" ? "its card is in his inbox" : `row ${(t.state || t.status || "").slice(0, 60)}`,
+          why: imported ? "imported" : !t ? "row gone" : waitUntil ? `its row waits until ${waitUntil}` : state === "snoozed" ? `he snoozed its card until ${snoozeOf(t, at.getTime())}` : state === "in_inbox" ? "its card is in his inbox" : `row ${(t.state || t.status || "").slice(0, 60)}`,
           imported,
           ...(cardAt ? { cardAt } : {}),
-          ...(state === "snoozed" && lead.t ? { snoozedUntil: snoozeOf(lead.t, at.getTime()) } : {}),
+          ...(waitUntil ? { snoozedUntil: waitUntil } : state === "snoozed" && lead.t ? { snoozedUntil: snoozeOf(lead.t, at.getTime()) } : {}),
         });
         if (after && after.state !== had.state) r.moved++;
         // the ticket's own row in full (every column of its ledger line), written only when a cell changed

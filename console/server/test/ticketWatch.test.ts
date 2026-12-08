@@ -124,6 +124,29 @@ describe("the ticket watcher (E948-S294)", () => {
     expect(r.s.queued).toEqual([K]);
   });
 
+  it("a normal row on `monitoring (until <date>)` runs no step clock before its date; an urgent one keeps it", async () => {
+    const r = rig();
+    const wait = "monitoring (until 2026-12-10T12:00Z: he said he will label 10)";
+    r.s.tickets = [tk({ title: "Correct automated actions: keep the reader running", his_words: ["Impossible to understand (vn_28d7b08a)"], state: "monitoring", status: wait })];
+    await r.watch.tick();
+    expect(r.queue.get(K)).toMatchObject({ state: "snoozed", snoozedUntil: "2026-12-10T12:00Z" });
+    r.at(24 * 60);
+    expect((await r.watch.tick()).retried).toBe(0);
+    expect(r.s.queued).toEqual([]);
+    // the date passed: back to working on a fresh clock, and a missed deadline then queues a worker as before
+    r.at(3 * 24 * 60);
+    await r.watch.tick();
+    expect(r.queue.get(K)!.state).toBe("working");
+    r.at(3 * 24 * 60 + 201);
+    await r.watch.tick();
+    expect(r.s.queued).toEqual([K]);
+
+    const u = rig();
+    u.s.tickets = [tk({ state: "monitoring", status: wait })];
+    await u.watch.tick();
+    expect(u.queue.get(K)!.state).toBe("working");
+  });
+
   it("answer_ready past 4 minutes refreshes its checkout; in_inbox stops the clock and stamps inbox_at once", async () => {
     const r = rig();
     r.s.tickets = [tk({ state: "review", status: "review" })];

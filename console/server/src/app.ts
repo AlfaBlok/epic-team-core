@@ -2227,7 +2227,7 @@ export function createApp(
       if (!queueHis) return;
       const all = createStore(db);
       const m = goalOf(all, t.repo, t.spine ?? "") ?? { id: "" };
-      return queueNow({ store: all, launch: (aid, i) => cycle.launchPickup(aid, i) }, m, { ref: t.code, title: t.title, path: t.spine ?? "", repo: t.repo, why: "relaunched", ...(t.hisWords ? { words: t.hisWords } : {}) });
+      return queueNow({ store: all, launch: (aid, i) => cycle.launchPickup(aid, i) }, m, { ref: t.code, title: t.title, path: t.spine ?? "", repo: t.repo, why: "retry", ...(t.hisWords ? { words: t.hisWords } : {}) });
     },
     refresh: async (t) => {
       const dir = resolveRepo(read.reposRoot, t.repo)?.path;

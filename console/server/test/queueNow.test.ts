@@ -78,7 +78,7 @@ describe("queueNow: the row's worker goes into the console's queue at once", () 
   });
 
   it("the wake line tells a Delivery Manager to leave a row already queued", () => {
-    expect(queuedLine([{ ref: "E907-S2", runId: "run_q" }])).toContain("leave it, never dispatch a second worker");
+    expect(queuedLine([{ ref: "E907-S3", runId: "run_q" }])).toContain("leave it, never dispatch a second worker");
     expect(queuedLine([])).toBe("");
   });
 });
@@ -163,5 +163,10 @@ describe("a ready Add of his: queued at once, no manager wake in between", () =>
     expect(r).toMatchObject({ wake: { runId: "run_dm" } });
     expect(r.notice).toContain("will not be delivered");
     expect(t.wakes[0]).toContain("could not queue its worker itself (the worker server is starting): dispatch it now");
+  });
+  it("a ticket-queue retry never tells the worker he just pressed", () => {
+    const b = queueBrief({ ref: "E907-S3", title: "x", path: "p.md", repo: "r", why: "retry", words: "vn_28d7b08a" });
+    expect(b).toMatch(/missed its step deadline/);
+    expect(b).not.toMatch(/moment he pressed|sent this card back/);
   });
 });

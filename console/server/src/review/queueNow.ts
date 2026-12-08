@@ -18,7 +18,7 @@ import { TEST_REPO, TEST_ROW } from "./rows.js";
  * A failure here falls back to the old path (the Delivery Manager wake); the ticket index's timer is the net under both.
  */
 
-export type QueueWhy = "added" | "placed" | "relaunched" | "followup";
+export type QueueWhy = "added" | "placed" | "relaunched" | "followup" | "retry";
 
 export interface QueueRow {
   ref: string;
@@ -95,6 +95,8 @@ export function queueBrief(r: QueueRow, owner: string = ownerName()): string {
     placed: `${owner}'s words were placed on this row and it is ready again on his ask. The console queued you the moment it was placed.`,
     relaunched: `${owner} sent this card back${r.iteration ? ` (iteration ${r.iteration})` : ""}. The console queued you the moment he pressed.`,
     followup: `${owner} closed a card and started this row as its follow-up. The console queued you the moment he pressed.`,
+    // the ticket queue's deadline retry is no press of his; saying so sent workers to redo answers already acted on
+    retry: `The console's ticket queue started you because this ticket missed its step deadline with no worker on it. This is no new press of ${owner}'s: his words below may already be acted on, so read the row's status and his notes first and do only what is still open.`,
   };
   return [
     `You are a Ticket worker on row ${r.ref} in ${r.repo}, spine ${r.path}. Bound epic: ${r.path}. Your console run id is <child run id>.`,
