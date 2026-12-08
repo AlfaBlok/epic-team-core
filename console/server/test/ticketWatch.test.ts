@@ -55,6 +55,13 @@ function rig(start = T0, topicOf?: (r: { title: string }) => string) {
     wake: async (t: QueueTicket, text: string, key: string) => void s.woke.push({ id: t.id, text, key }),
     now: clock,
   });
+  // deadline actions run behind the pass; the rig waits for them so each step reads what they did
+  const tick = watch.tick;
+  watch.tick = async () => {
+    const rep = await tick();
+    await watch.settled();
+    return rep;
+  };
   return { db, queue, watch, s, at: (min: number) => (now = start + min * 60_000) };
 }
 const K = "one-offs/OX-S1";
@@ -194,7 +201,28 @@ describe("the ticket watcher (E948-S294)", () => {
     const w = createTicketWatch({ queue: r.queue, tickets: () => r.s.tickets, cards: async () => new Map(), runOf: () => undefined, queueRow: async () => { if (n++ === 0) throw new Error("boom"); }, refresh: async () => {}, wake: async () => {}, now: () => new Date(T0 + 2 * 60_000) });
     const rep = await w.tick();
     expect(rep.retried).toBe(2);
-    expect(rep.errors).toHaveLength(1);
+    await w.settled(); // the relaunches ran behind the pass: the failed one shows on the next report
+    expect(w.cost().actions).toMatchObject({ done: 2, waiting: 0 });
+    expect((await w.tick()).errors).toEqual([expect.stringMatching(/^one-offs\/OX-S\d: boom$/)]);
+  });
+
+  it("a slow relaunch runs behind the pass, never inside it, and is not tried twice while it runs", async () => {
+    const r = rig();
+    await r.watch.tick();
+    let release!: () => void;
+    const hold = new Promise<void>((ok) => (release = ok));
+    let calls = 0;
+    let t = T0 + 2 * 60_000;
+    const w = createTicketWatch({ queue: r.queue, tickets: () => r.s.tickets, cards: async () => new Map(), runOf: () => undefined, queueRow: () => (calls++, hold), refresh: async () => {}, wake: async () => {}, now: () => new Date(t) });
+    const rep = await w.tick(); // returns while the launch still waits
+    expect(rep.retried).toBe(1);
+    expect(w.cost().actions.waiting).toBe(1);
+    t += 2 * 60_000;
+    expect((await w.tick()).retried).toBe(0); // its deadline passed again, but its launch still runs
+    release();
+    await w.settled();
+    expect(calls).toBe(1);
+    expect(w.cost().actions).toMatchObject({ done: 1, waiting: 0 });
   });
 
   it("a row folded into a ticket by its topic is read there: the ticket stands at its least advanced open row", async () => {

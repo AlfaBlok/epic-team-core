@@ -173,6 +173,13 @@ export function ensureTicketQueue(db: DB): void {
       why TEXT NOT NULL DEFAULT ''
     );
     CREATE INDEX IF NOT EXISTS ticket_queue_events_key ON ticket_queue_events (key, at);
+    -- the spine record's card minute per ticket (a git look-up), kept so a restart never asks it again;
+    -- a cache of the repo's history, never saved into the repo file
+    CREATE TABLE IF NOT EXISTS ticket_card_record (
+      key TEXT PRIMARY KEY,
+      card_at TEXT,
+      asked_at TEXT NOT NULL
+    );
   `);
   const cols = (db.prepare("PRAGMA table_info(ticket_queue)").all() as { name: string }[]).map((c) => c.name);
   if (!cols.includes("snoozed_until")) db.exec("ALTER TABLE ticket_queue ADD COLUMN snoozed_until TEXT");
@@ -646,6 +653,14 @@ export function createTicketQueue(db: DB, o: { now?: () => Date; topicOf?: Topic
     if (!r || !look) return false;
     return !r.inbox_at || Math.abs(ms(r.inbox_at) - ms(look)) < RECORD_SAME_TICK_MS;
   }
+  /** the record's kept answer for a ticket (its card minute, or none) and when it was asked. */
+  function recordAnswer(key: string): { at?: string; askedAt: string } | undefined {
+    const r = db.prepare("SELECT card_at, asked_at FROM ticket_card_record WHERE key = ?").get(key) as { card_at: string | null; asked_at: string } | undefined;
+    return r ? { ...(r.card_at ? { at: r.card_at } : {}), askedAt: r.asked_at } : undefined;
+  }
+  function saveRecordAnswer(key: string, at: string | undefined, askedAt: string): void {
+    db.prepare("INSERT INTO ticket_card_record (key, card_at, asked_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET card_at = excluded.card_at, asked_at = excluded.asked_at").run(key, at ?? null, askedAt);
+  }
   /** the record's minute when it may stand for the ticket's card: valid, after filing, before the queue's first look. */
   function recordFits(r: Row, cardAt: string): string | undefined {
     const c = ms(cardAt);
@@ -779,5 +794,5 @@ export function createTicketQueue(db: DB, o: { now?: () => Date; topicOf?: Topic
     return { timers: r.timers ?? 0, urgent: r.urgent ?? 0 };
   }
 
-  return { resolve, file, match, fold, possibleSameTopic, observe, needsRecord, unwoken, markWoke, due, retry, comment, list, get, events, byKey, prune, summary, setDetail, detailOf, quiet };
+  return { resolve, file, match, fold, possibleSameTopic, observe, needsRecord, recordAnswer, saveRecordAnswer, unwoken, markWoke, due, retry, comment, list, get, events, byKey, prune, summary, setDetail, detailOf, quiet };
 }

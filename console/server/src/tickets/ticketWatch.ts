@@ -72,7 +72,8 @@ export interface TicketWatchDeps {
   /**
    * when the row's card first reached his inbox by the spine record (review/inboxSince firstReviewStay), asked
    * only for a ticket whose card arrived before the queue first looked (`queue.needsRecord`), at most once per
-   * RECORD_RETRY_MS a ticket.
+   * RECORD_RETRY_MS a ticket. Never awaited inside a pass: asked one ticket at a time behind the passes, and
+   * each answer kept in the console's database (`queue.saveRecordAnswer`), so a restart asks nothing it already knows.
    */
   cardAtOf?: (t: Ticket) => Promise<string | undefined>;
 }
@@ -98,6 +99,8 @@ export interface TicketWatchReport {
   why?: string;
   /** quiet ticks skipped since this full pass (last() only). */
   skippedSince?: number;
+  /** card-time look-ups waiting behind the passes. */
+  recordWaiting?: number;
   errors: string[];
 }
 
@@ -124,6 +127,12 @@ export interface TicketWatchCost {
   avgMsSkipped: number;
   /** the full passes' average time per part (ms). */
   avgPhasesMs?: TickPhases;
+  /** ticks that came while a pass still ran and joined it instead of starting a second one (never overlap). */
+  overlapped: number;
+  /** card-time look-ups (git) done behind the passes since start, waiting now, and their total time (ms). */
+  recordLookups: { done: number; waiting: number; totalMs: number };
+  /** deadline actions (relaunch a worker, refresh a checkout, wake a manager) done one at a time behind the passes. */
+  actions: { done: number; waiting: number; totalMs: number };
 }
 
 /** a full pass at least this often when the quiet-minute skip is on. */
@@ -163,7 +172,7 @@ export function createTicketWatch(d: TicketWatchDeps) {
   let skippedSince = 0;
   const took: { at: string; ms: number; full: boolean; phases?: TickPhases }[] = [];
   /** what the last full pass saw of the cheap signals (the quiet-minute skip compares against it). */
-  let lastSeen: { at: string; version?: string; runs?: string } | undefined;
+  let lastSeen: { at: string; version?: string; runs?: string; found?: number } | undefined;
 
   /**
    * why this tick must do the full pass, or undefined when nothing can have moved (a quiet minute). Any signal that
@@ -188,7 +197,8 @@ export function createTicketWatch(d: TicketWatchDeps) {
     if (!lastSeen || !lastReport) return { why: "first tick", ...sig };
     if (version !== lastSeen.version) return { why: "a ticket row changed", ...sig };
     if (runs !== lastSeen.runs) return { why: "a worker run started or ended", ...sig };
-    if (lastReport.errors.length || lastReport.moved || lastReport.retried || lastReport.dead) return { why: "the last pass moved, retried or failed", ...sig };
+    if (lookups.found !== (lastSeen.found ?? 0)) return { why: "a card time was found in the record", ...sig };
+    if (actErrors.length || lastReport.errors.length || lastReport.moved || lastReport.retried || lastReport.dead) return { why: "the last pass moved, retried or failed", ...sig };
     if (at.getTime() - Date.parse(lastSeen.at) >= (q.fullEveryMs ?? FULL_EVERY_MS)) return { why: "five minutes since the last full pass", ...sig };
     try {
       const c = (q.clocks ?? d.queue.quiet)(lastSeen.at, at.toISOString());
@@ -199,19 +209,80 @@ export function createTicketWatch(d: TicketWatchDeps) {
     }
     return sig;
   }
-  /** the record's answer per ticket, and when it was asked. */
-  const asked = new Map<string, { at?: string; when: number }>();
-  async function recordOf(key: string, t: Ticket, when: number): Promise<string | undefined> {
-    const had = asked.get(key);
-    if (had && (had.at || when - had.when < RECORD_RETRY_MS)) return had.at;
-    const at = await d.cardAtOf!(t).catch(() => undefined);
-    asked.set(key, { ...(at ? { at } : {}), when });
-    return at;
+  /**
+   * the record's kept answer for the ticket, read from the database (no git in the pass). A ticket never asked,
+   * or whose "no card time" is older than RECORD_RETRY_MS, is queued for a look-up behind the passes; its answer is
+   * used by the next pass (a found minute makes that pass full).
+   */
+  const waiting = new Map<string, Ticket>();
+  const lookups = { done: 0, totalMs: 0, found: 0 };
+  let draining: Promise<void> | undefined;
+  /** the deadline actions, one at a time behind the passes, one per ticket at most (keyed by ticket id). */
+  const pending = new Map<string, () => Promise<unknown>>();
+  const acts = { done: 0, totalMs: 0 };
+  const actErrors: string[] = [];
+  let acting: Promise<void> | undefined;
+  function later(id: string, run: () => Promise<unknown>): void {
+    pending.set(id, run);
+    acting ??= act().finally(() => (acting = undefined));
+  }
+  async function act(): Promise<void> {
+    await Promise.resolve();
+    for (let next = pending.entries().next(); !next.done; next = pending.entries().next()) {
+      const [id, run] = next.value;
+      const s = performance.now();
+      try {
+        await run();
+      } catch (e) {
+        if (actErrors.length < 20) actErrors.push(`${id}: ${(e instanceof Error ? e.message : String(e)).slice(0, 200)}`);
+      }
+      acts.done++;
+      acts.totalMs += performance.now() - s;
+      pending.delete(id);
+    }
+  }
+  function recordOf(key: string, t: Ticket, when: number): string | undefined {
+    const had = d.queue.recordAnswer(key);
+    if (had && (had.at || when - Date.parse(had.askedAt) < RECORD_RETRY_MS)) return had.at;
+    if (!waiting.has(key)) waiting.set(key, t);
+    draining ??= drain().finally(() => (draining = undefined));
+    return had?.at;
+  }
+  /** one look-up at a time until none waits; each answer kept at once. */
+  async function drain(): Promise<void> {
+    await Promise.resolve();
+    for (let next = waiting.entries().next(); !next.done; next = waiting.entries().next()) {
+      const [key, t] = next.value;
+      const s = performance.now();
+      const at = await d.cardAtOf!(t).catch(() => undefined);
+      lookups.done++;
+      lookups.totalMs += performance.now() - s;
+      try {
+        d.queue.saveRecordAnswer(key, at, now().toISOString());
+        if (at) lookups.found++;
+      } catch {
+        // kept in memory only: the next pass asks again
+      }
+      waiting.delete(key);
+    }
   }
 
-  async function tick(): Promise<TicketWatchReport> {
+  /** one pass at a time: a tick that comes while a pass runs joins it. */
+  let running: Promise<TicketWatchReport> | undefined;
+  let overlapped = 0;
+  function tick(): Promise<TicketWatchReport> {
+    if (running) {
+      overlapped++;
+      return running;
+    }
+    running = pass().finally(() => (running = undefined));
+    return running;
+  }
+
+  async function pass(): Promise<TicketWatchReport> {
     const started = performance.now();
     const at = now();
+    const foundBefore = lookups.found;
     const go = whyFull(at);
     if (!go.why) {
       // a quiet minute: only the cheap signals were read
@@ -230,6 +301,8 @@ export function createTicketWatch(d: TicketWatchDeps) {
       phases[k] = Math.round((t - mark) * 100) / 100;
       mark = t;
     };
+    // a deadline action that failed behind the last pass shows on this report (and keeps this pass full)
+    for (const e of actErrors.splice(0)) if (r.errors.length < 20) r.errors.push(e);
     let all: Ticket[] = [];
     let cards = new Map<string, CardSeen>();
     try {
@@ -295,7 +368,7 @@ export function createTicketWatch(d: TicketWatchDeps) {
         const t = lead.t;
         const lease = (/lease until:?\s*(\S+)/i.exec(t?.owner ?? "")?.[1] ?? t?.lease_until ?? "").replace(/[,;)]$/, "");
         const state = live.length ? lead.state : "closed";
-        const cardAt = d.cardAtOf && own && d.queue.needsRecord(had.id) ? await recordOf(had.id, own, at.getTime()) : undefined;
+        const cardAt = d.cardAtOf && own && d.queue.needsRecord(had.id) ? recordOf(had.id, own, at.getTime()) : undefined;
         const after = d.queue.observe(had.id, {
           state,
           owner: lead.run?.alive ? lead.run.id : state === "working" ? (t?.owner ?? "").slice(0, 120) : "",
@@ -325,9 +398,11 @@ export function createTicketWatch(d: TicketWatchDeps) {
       }
     }
     lap("reconcileMs");
-    // b. the deadlines: urgent first
+    // b. the deadlines: urgent first. The pass only decides; the action itself (a worker launch, a git pull, a wake)
+    // runs behind it, one at a time (after a restart these waited inside the pass, 7 s on average)
     for (const q of d.queue.due(at)) {
       try {
+        if (pending.has(q.id)) continue; // its last action still runs: the deadline waits for the next pass
         const x = d.queue.retry(q.id, at);
         if (!x) continue;
         r.retried++;
@@ -335,14 +410,14 @@ export function createTicketWatch(d: TicketWatchDeps) {
           r.dead++;
           continue; // its wake comes below, at most WAKES_PER_TICK a tick
         }
-        if (q.state === "received") await d.queueRow(x.row);
+        if (q.state === "received") later(q.id, () => d.queueRow(x.row));
         else if (q.state === "working") {
           const t = byKey.get(q.id);
           const waits = t ? stageOfTicket(t) === "stuck" : false; // it waits on an answer: the retries count, no new worker
           // a lease still running on the row: a run the console did not launch (a thread, a manager) may hold it
           const leased = q.leaseUntil ? Date.parse(/T\d\d:\d\d$/.test(q.leaseUntil) ? `${q.leaseUntil}Z` : q.leaseUntil) > at.getTime() : false;
-          if (!waits && !leased && !d.runOf(q.repo, q.code)?.alive) await d.queueRow(x.row);
-        } else if (q.state === "answer_ready") await d.refresh(x.row);
+          if (!waits && !leased && !d.runOf(q.repo, q.code)?.alive) later(q.id, () => d.queueRow(x.row));
+        } else if (q.state === "answer_ready") later(q.id, () => d.refresh(x.row));
       } catch (e) {
         err(q.id, e);
       }
@@ -351,14 +426,15 @@ export function createTicketWatch(d: TicketWatchDeps) {
     let woken = 0;
     for (const q of d.queue.unwoken()) {
       if (woken >= WAKES_PER_TICK) break;
+      if (pending.has(q.id)) continue;
       try {
         const step = { received: "waiting for a worker", working: "in work", answer_ready: "its card waiting to reach his inbox" }[q.state as "received" | "working" | "answer_ready"] ?? q.state;
         const text = [
           `Ticket ${q.code} in ${q.repo} ("${q.title.slice(0, 160)}") is stuck: ${step} for ${mins(at.getTime() - Date.parse(q.stateSince))} minutes, filed ${mins(at.getTime() - Date.parse(q.filedAt))} minutes ago (${q.urgency}), and missed its deadline ${MAX_TRIES} times. The console's ticket queue put it on the stuck list.`,
           `Find why it does not move and unstick it now. Write the stall on the row in its spine${q.spine ? ` (${q.spine})` : ""}: what held it and what you did. Never start a second worker if one is still on it.`,
         ].join("\n");
-        await d.wake(q, text, `ticket-stuck:${q.id}:${q.stateSince}`.slice(0, 120));
-        d.queue.markWoke(q.id);
+        // marked woken only once the wake went out; until then pending keeps the next pass from waking it twice
+        later(q.id, () => d.wake(q, text, `ticket-stuck:${q.id}:${q.stateSince}`.slice(0, 120)).then(() => d.queue.markWoke(q.id)));
         woken++;
       } catch (e) {
         err(q.id, e);
@@ -377,8 +453,9 @@ export function createTicketWatch(d: TicketWatchDeps) {
     if (took.length > COST_TICKS) took.shift();
     skippedSince = 0;
     r.skippedSince = 0;
+    r.recordWaiting = waiting.size;
     lastReport = r;
-    lastSeen = { at: r.at, ...(go.version !== undefined ? { version: go.version } : {}), ...(go.runs !== undefined ? { runs: go.runs } : {}) };
+    lastSeen = { at: r.at, found: foundBefore, ...(go.version !== undefined ? { version: go.version } : {}), ...(go.runs !== undefined ? { runs: go.runs } : {}) };
     return r;
   }
 
@@ -403,6 +480,9 @@ export function createTicketWatch(d: TicketWatchDeps) {
       skipped: quiet.length,
       avgMsFull: r2(avgOf(full)),
       avgMsSkipped: r2(avgOf(quiet)),
+      overlapped,
+      recordLookups: { done: lookups.done, waiting: waiting.size, totalMs: Math.round(lookups.totalMs) },
+      actions: { done: acts.done, waiting: pending.size, totalMs: Math.round(acts.totalMs) },
       ...(ph.length ? { avgPhasesMs: { ticketsMs: avgPhase("ticketsMs"), cardsMs: avgPhase("cardsMs"), reconcileMs: avgPhase("reconcileMs"), deadlinesMs: avgPhase("deadlinesMs") } } : {}),
     };
   }
@@ -410,7 +490,12 @@ export function createTicketWatch(d: TicketWatchDeps) {
   /** the last FULL pass's report, with how many quiet ticks were skipped since. */
   const last = (): TicketWatchReport | undefined => (lastReport ? { ...lastReport, skippedSince } : undefined);
 
-  return { tick, last, cost };
+  /** the card-time look-ups and deadline actions waiting now, done (tests and a clean stop). */
+  const settled = async (): Promise<void> => {
+    while (draining || acting) await Promise.all([draining, acting]);
+  };
+
+  return { tick, last, cost, settled };
 }
 
 /** the newest worker run the console launched for a row (cycle_worker_launch), alive while it has not ended (6 h at most). */
