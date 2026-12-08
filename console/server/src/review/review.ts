@@ -31,7 +31,7 @@ import type { NoteMark } from "./noteMarks.js";
 import { CARD_FIELDS_RULE, FEATURE_LIST_RULE } from "./cardRule.js";
 import { parsePostCardId, type PostCard, type PostCardInfo, type PostReview, type PostWriteResult } from "./postCards.js";
 export { CARD_FIELDS_RULE, FEATURE_LIST_RULE };
-import { addDecisionRow, addSwitchedOnRow, closeGoalStatus, namedWork, parkProposedGoal, parksPress, readyProposedGoal, releaseWaiting, reopenGoalStatus, setSwitchedCell, tickDoneMeans, writeFollowups, type FollowupPick, type FollowupRow, type Suggestion } from "./followups.js";
+import { addDecisionRow, addSwitchedOnRow, closeGoalStatus, keepsOrClosesOnly, namedWork, parkProposedGoal, parksPress, readyProposedGoal, releaseWaiting, reopenGoalStatus, setSwitchedCell, tickDoneMeans, writeFollowups, type FollowupPick, type FollowupRow, type Suggestion } from "./followups.js";
 import { targetGoals } from "./face.js";
 import { AttachError, ATTACH_MAX_PER_MESSAGE } from "../desk/attachLimits.js";
 import type { Attachments } from "../desk/attachments.js";
@@ -1304,6 +1304,12 @@ export function createReview(db: DB, o: ReviewOptions) {
     if (gate) return gate;
     const item = toItem(r);
     if (o.chatRelaunch && r.milestoneId && heldDraftRow(r)) return relaunchInChat(r, item, feedback);
+    // E948-S310 (vn_99361f5f, "If I keep the Honor, that's it. We can close it."): a note that only keeps or closes is
+    // his Mark complete (its next steps parked), never a new round; when the card cannot close yet, it relaunches as before.
+    if (keepsOrClosesOnly(feedback)) {
+      const closed = await complete(id, { feedback });
+      if (!("error" in closed) || closed.code !== "not_in_review") return closed;
+    }
     // a TEST row (the daily press test's) takes the feedback write like any card, but nobody is woken for it
     const target = r.test ? undefined : relaunchTarget(r);
     if (r.test) {

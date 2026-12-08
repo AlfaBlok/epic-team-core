@@ -392,6 +392,23 @@ describe("E962-S2 Relaunch", () => {
     expect(woke[0].instructions).toContain(`row E959-S2 in ${EPIC}`);
   });
 
+  it("E948-S310: a note that only keeps or closes closes the card (his exact note), no round, nobody woken", async () => {
+    const store = createStore(db);
+    const m = store.createMilestone({ title: "home_repo", repo: "home_repo", path: "docs/spines/root.md", owner: "", paused: false });
+    const dm = store.createPersona({ name: "Delivery manager", remit: "d", skills: [], model: "", mayWrite: false });
+    store.createAssignment({ milestoneId: m.id, personaId: dm.id, cadence: { type: "interval", everyMinutes: 60 }, enabled: false });
+    const woke: string[] = [];
+    const review = createReview(db, { store, reposRoot: tmp, writer: createSpineWriter(), cycle: { runNowRequest: async (id: string) => (woke.push(id), { run: { id: "x" } }) }, live: { fetch: web({ [LIVE]: 200, [DOCS]: 200 }).f, consoleHosts: [] } });
+    await review.list({ wait: true });
+    const s2 = (await review.list()).find((i) => i.ref === "E959-S2")!;
+    const r = await review.relaunch(s2.id, "I will keep the Honor. Uh, the thing that is not clear to me is why keep the Honor, uh, makes a new, a new round happen. If I keep the Honor, that's it. We can close it.");
+    expect("error" in r ? r : r.item).toMatchObject({ state: "approved" });
+    const today = new Date().toISOString().slice(0, 10);
+    expect(repo.rowLine(EPIC, "E959-S2")).toContain(`| done (approved by Sam ${today}) |`);
+    expect(repo.rowLine(EPIC, "E959-S2")).not.toContain("relaunched");
+    expect(woke).toEqual([]);
+  });
+
   it("no persona to wake: nothing is written", async () => {
     const store = createStore(db);
     store.createMilestone({ title: "home_repo", repo: "home_repo", path: "docs/spines/root.md", owner: "", paused: false });

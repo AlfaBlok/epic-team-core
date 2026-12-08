@@ -711,3 +711,31 @@ export function addAcceptedAskRow(text: string, ask: { code: string; question: s
   });
   return { text: d ?? withRow, ref };
 }
+
+/**
+ * E948-S310 (the owner, vn_99361f5f, 8 Dec 21:14Z: "I will keep the Honor. Uh, the thing that is not clear to
+ * me is why keep the Honor, uh, makes a new, a new round happen. If I keep the Honor, that's it. We can close it."):
+ * a note on a card that only keeps, accepts or closes it closes the card (Mark complete) and never starts a round.
+ * Plain rules, sentence by sentence: every sentence must keep or close, be filler, or wonder why a round started; at
+ * least one must keep or close; a question mark, a negation of the close or any other sentence is an ask, so the note
+ * still starts a round (the safe side).
+ */
+const KEEPS_OR_CLOSES = /\b(?:(?:i|we)(?:'ll| will| am going to| are going to|'m going to)? keep(?:ing)?\b|keep (?:it|this|that|the)\b|(?:we|you) can close\b|close (?:it|this|the card)\b|(?:please )?close\b$|that'?s it\b|mark (?:it )?(?:as )?complete\b|(?:it'?s|all) (?:done|good|fine)\b|done with (?:it|this)\b|i (?:bought|chose|picked|accept)\b|(?:sounds )?good,? (?:close|keep)\b)/i;
+const NEGATES = /\b(?:not|don'?t|do not|never|no longer|won'?t|shouldn'?t|can'?t|cannot)\s+(?:\w+\s+)?(?:keep|close|complete)\b|\breturn\b|\bswap\b|\bexchange\b/i;
+const FILLER = /^(?:(?:uh|um|ok(?:ay)?|yes|yeah|yep|great|perfect|thanks?(?: you)?|cool|fine|good|alright|so|well)[\s,.!]*)+$/i;
+const ROUND_META = /\b(?:new,? (?:a )?(?:new )?round|round (?:happen|start)|another round|(?:a |the )?new iteration)\b/i;
+export function keepsOrClosesOnly(note: string): boolean {
+  const text = note.replace(/\s+/g, " ").trim();
+  if (!text || text.includes("?")) return false;
+  const sentences = text.split(/(?<=[.!;])\s+/).map((s) => s.replace(/^(?:(?:uh|um|and|so|ok(?:ay)?)[\s,]+)+/i, "").trim()).filter(Boolean);
+  let closes = false;
+  for (const s of sentences) {
+    const bare = s.replace(/[.!;]+$/, "");
+    if (!bare || FILLER.test(bare)) continue;
+    if (NEGATES.test(bare)) return false;
+    if (ROUND_META.test(bare)) continue;
+    if (KEEPS_OR_CLOSES.test(bare)) { closes = true; continue; }
+    return false;
+  }
+  return closes;
+}
