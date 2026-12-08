@@ -39,6 +39,12 @@ export const PICKUP_PER_TICK = 5;
 const HIS_FEEDBACK = /\brelaunched by\b/i;
 /** moved to another list (`moved (to …)`): the ticket lives on there under its own status. */
 const MOVED = /^moved\b/i;
+/**
+ * E948-S309 (the owner, 8 Dec ~18:40Z, on a folded phone card back on top of his inbox: "totally deprecated question, has
+ * nothing to do with what I asked. We are back into the mud."): a row folded, merged or superseded into another row lives on
+ * in that row's card (its topic's card with his newest request); reopening it would bring back an old question on its own.
+ */
+const FOLDED_INTO = /\b(?:folded|merged|moved)\s+into\s+(?:row\s+)?[A-Z][A-Z0-9]*-[A-Z]*\d+\b|\bsuperseded by\s+(?:row\s+)?[A-Z][A-Z0-9]*-[A-Z]*\d+\b/;
 const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const hisClose = (status: string, owner: string) =>
   new RegExp(`\\b(approved|denied|declined|dropped|parked|closed|cancell?ed|snoozed) by (the owner|${esc(owner)})\\b`, "i").test(status);
@@ -52,7 +58,7 @@ export function teamCloseRefusal(prev: string, next: string, owner: string = own
   const n = next.trim();
   if (!(CLOSED_STATUS.test(n) || PARKED_STATUS.test(n))) return undefined;
   // a move to another list is not a close: the ticket lives on there
-  if (MOVED.test(n) || hisClose(n, owner)) return undefined;
+  if (MOVED.test(n) || FOLDED_INTO.test(n) || hisClose(n, owner)) return undefined;
   return `refused: ${owner} sent this card back and only his press closes it. Finish the round and set the row to review with its card; he closes it there. It read "${prev.slice(0, 120)}".`;
 }
 
@@ -215,7 +221,7 @@ export function createPickup(d: PickupDeps) {
         const e = editRowStatus(text, c.ref, (status) => {
           const s = status.trim();
           // only a close the team made: a row he closed since, or one being worked on again, is left alone
-          if (!(CLOSED_STATUS.test(s) || PARKED_STATUS.test(s)) || MOVED.test(s) || hisClose(s, owner)) return { skip: `row ${c.ref} is not closed by the team any more (it reads "${s.slice(0, 80)}")` };
+          if (!(CLOSED_STATUS.test(s) || PARKED_STATUS.test(s)) || MOVED.test(s) || FOLDED_INTO.test(s) || hisClose(s, owner)) return { skip: `row ${c.ref} is not closed by the team any more (it reads "${s.slice(0, 80)}")` };
           return reopenedCell(c, s, today, owner);
         });
         if ("skip" in e) return e;

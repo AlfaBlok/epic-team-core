@@ -83,6 +83,10 @@ interface Row {
   test: number;
   filed_at: string;
   round_at: string | null;
+  /** E948-S309: his words that started this round, the round's short name (named from them), the row title it had then. */
+  round_words: string | null;
+  round_name: string | null;
+  round_title: string | null;
   inbox_at: string | null;
   snoozed_until: string | null;
   closed_at: string | null;
@@ -124,6 +128,12 @@ export interface QueueTicket {
    * request on the ticket or its reopen; filedAt for a first round. Asked, due, the step clock and inboxAt run from it.
    */
   roundAt?: string;
+  /**
+   * E948-S309 (the owner, 8 Dec: his Honor upgrade round showed as "Alternatives to the POCO X8 Pro Max"): this round's
+   * name, from his newest request on the ticket. Absent for a first round, before it is named, or once the row's own title
+   * was rewritten for the round (the row then names it).
+   */
+  roundName?: string;
   /** when this round's card reached his inbox. */
   inboxAt?: string;
   /** his snooze on its card ends then (state `snoozed`). */
@@ -196,7 +206,9 @@ export function ensureTicketQueue(db: DB): void {
   if (!cols.includes("detail")) db.exec("ALTER TABLE ticket_queue ADD COLUMN detail TEXT NOT NULL DEFAULT '{}'");
   if (!cols.includes("detail_at")) db.exec("ALTER TABLE ticket_queue ADD COLUMN detail_at TEXT");
   if (!cols.includes("round_at")) db.exec("ALTER TABLE ticket_queue ADD COLUMN round_at TEXT");
+  for (const c of ["round_words", "round_name", "round_title"]) if (!cols.includes(c)) db.exec(`ALTER TABLE ticket_queue ADD COLUMN ${c} TEXT`);
   backfillRounds(db);
+  backfillRoundWords(db);
 }
 
 /**
@@ -218,6 +230,30 @@ export function backfillRounds(db: DB): void {
     );
   });
   tx();
+}
+
+/**
+ * E948-S309: an open ticket in a later round, kept before rounds were named, gets its round's words from its comments:
+ * his, after its card last reached his inbox before the round, up to the round's start. Named on the next naming pass.
+ */
+export function backfillRoundWords(db: DB): void {
+  const rows = db
+    .prepare("SELECT key, title, comments, round_at, filed_at FROM ticket_queue WHERE state != 'closed' AND round_at > filed_at AND round_words IS NULL")
+    .all() as Pick<Row, "key" | "title" | "comments" | "round_at" | "filed_at">[];
+  const upd = db.prepare("UPDATE ticket_queue SET round_words = ?, round_title = ? WHERE key = ?");
+  for (const r of rows) {
+    const last = (db.prepare("SELECT MAX(at) AS at FROM ticket_queue_events WHERE key = ? AND to_state IN ('in_inbox', 'closed') AND at < ?").get(r.key, r.round_at) as { at: string | null }).at;
+    const words = roundWords(json<Comment[]>(r.comments, []), last ?? r.filed_at, ms(r.round_at));
+    if (words) upd.run(words, r.title, r.key);
+  }
+}
+
+/** E948-S309: his words that started a round: every comment of his since its card reached him (`since`) up to `t`, oldest first. */
+export function roundWords(comments: Comment[], since: string, t: number): string {
+  const lo = ms(since);
+  const seen = new Set<string>();
+  const his = comments.filter((c) => !TEAM_VOICE.test(c.by.trim()) && ms(c.at) > lo && ms(c.at) <= t).map((c) => c.text.trim());
+  return his.filter((x) => x && !seen.has(x) && seen.add(x)).join("\n").slice(0, 3000);
 }
 
 /** who speaks for the team on a ticket (never his request): the queue, the review gate, a run. */
@@ -292,6 +328,7 @@ export function toTicket(r: Row): QueueTicket {
     ...(r.dead_at ? { deadAt: r.dead_at } : {}),
     filedAt: r.filed_at,
     roundAt: roundOf(r),
+    ...(r.round_name && r.round_title === r.title ? { roundName: r.round_name } : {}),
     ...(r.inbox_at ? { inboxAt: r.inbox_at } : {}),
     ...(r.snoozed_until ? { snoozedUntil: r.snoozed_until } : {}),
     ...(r.closed_at ? { closedAt: r.closed_at } : {}),
@@ -682,6 +719,9 @@ export function createTicketQueue(db: DB, o: { now?: () => Date; topicOf?: Topic
       if ((r.state === "in_inbox" || r.state === "closed") && back !== "in_inbox") {
         const start = roundStart(json<Comment[]>(r.comments, []), r.state_since, t);
         Object.assign(f, { round_at: start, due_at: iso(ms(start) + TOTAL_MIN[u] * 60_000) });
+        // E948-S309: the round is named by his words that started it (the naming pass), until the row is retitled for it
+        const words = roundWords(json<Comment[]>(r.comments, []), r.state_since, t);
+        Object.assign(f, { round_words: words || null, round_name: null, round_title: words ? (f.title ?? r.title) : null });
         // the step's deadline: its fresh clock, or sooner when the round's own clock (from his request) ends first
         const step = deadlineFor(u, back, start, t);
         if (step && d) f.deadline_at = iso(Math.max(Math.min(ms(step), ms(d)), t + 60_000));
@@ -850,5 +890,20 @@ export function createTicketQueue(db: DB, o: { now?: () => Date; topicOf?: Topic
     return { timers: r.timers ?? 0, urgent: r.urgent ?? 0 };
   }
 
-  return { resolve, file, match, fold, possibleSameTopic, observe, needsRecord, recordAnswer, saveRecordAnswer, unwoken, markWoke, due, retry, comment, list, get, events, byKey, prune, summary, setDetail, detailOf, quiet };
+  /** E948-S309: open tickets whose round has his words and no name yet (the row not retitled since), for the naming pass. */
+  function unnamedRounds(limit = 10): { key: string; title: string; words: string }[] {
+    return (
+      db
+        .prepare("SELECT key, title, round_words FROM ticket_queue WHERE state != 'closed' AND round_words IS NOT NULL AND round_name IS NULL AND round_title = title ORDER BY round_at DESC LIMIT ?")
+        .all(limit) as { key: string; title: string; round_words: string }[]
+    ).map((r) => ({ key: r.key, title: r.title, words: r.round_words }));
+  }
+  /** E948-S309: the naming pass's name for a ticket's round (only while the row's title is still the one the round started on). */
+  function setRoundName(key: string, name: string): boolean {
+    const n = name.replace(/\s+/g, " ").trim().slice(0, 110);
+    if (!n) return false;
+    return db.prepare("UPDATE ticket_queue SET round_name = ?, updated_at = ? WHERE key = ? AND round_title = title AND round_name IS NULL").run(n, iso(now()), key).changes > 0;
+  }
+
+  return { unnamedRounds, setRoundName, resolve, file, match, fold, possibleSameTopic, observe, needsRecord, recordAnswer, saveRecordAnswer, unwoken, markWoke, due, retry, comment, list, get, events, byKey, prune, summary, setDetail, detailOf, quiet };
 }

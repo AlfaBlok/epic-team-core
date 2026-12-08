@@ -18,13 +18,18 @@ const card = (ref: string, o: Partial<SentBackCard> = {}): SentBackCard => ({ id
 
 describe("only his press closes a card he sent back", () => {
   const sent = "active (iteration 5, relaunched by Sam 2026-11-22: Where is the kernel thing)";
-  it("refuses every way the team closed one: no confirm, a fold, superseded, parked, fed an ask", () => {
-    for (const next of ["done (no confirm: its next steps run)", "done (folded into E907-S9)", "superseded (by E907-S9)", "parked", "done (fed E907-A3)", "deferred", "dropped"])
+  it("refuses every way the team closed one: no confirm, superseded, parked, fed an ask", () => {
+    for (const next of ["done (no confirm: its next steps run)", "superseded (by E907-S9)", "parked", "done (fed E907-A3)", "deferred", "dropped"])
       expect(teamCloseRefusal(sent, next, "Sam"), next).toMatch(/only his press closes it/);
   });
   it("allows the round to go on or come back to him, and his own close", () => {
     for (const next of ["review", "active (iteration 5, relaunched by Sam 2026-11-22: Where is the kernel thing)", "blocked (E907-A3)", "monitoring until 2026-11-24T10:00Z", "done (approved by Sam 2026-11-23)", "superseded (denied by Sam 2026-11-23: no)", "parked by Sam 2026-11-23"])
       expect(teamCloseRefusal(sent, next, "Sam"), next).toBeUndefined();
+  });
+  // E948-S309 (the owner, 8 Dec ~18:40Z, an old phone question reopened on top of his inbox: "We are back into the mud"):
+  // a fold into a named row lives on in that row's card, its topic's card with his newest request
+  it("a fold into another row is not a close: it lives on in that row's card", () => {
+    for (const next of ["done (folded into E907-S9)", "moved into E907-S27 (folded: one phone card)", "done (merged into E907-S9)"]) expect(teamCloseRefusal(sent, next, "Sam"), next).toBeUndefined();
   });
   it("a move to another list is not a close: the ticket lives on there", () => {
     expect(teamCloseRefusal(sent, "moved (to one-offs OO-S2)", "Sam")).toBeUndefined();

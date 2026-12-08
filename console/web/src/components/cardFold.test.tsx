@@ -7,6 +7,7 @@ import path from "node:path";
 import { api, type WaitingItem } from "@/api";
 import { WaitingCard } from "@/components/waiting";
 import { resetCardFolds } from "@/lib/cardFolds";
+import { CardMeta, FoldScope } from "@/components/cardShell";
 
 /**
  * E948-S307 (the owner, 8 Dec, vn_a7c107f0): when he is not ready for a card he collapses it instead of snoozing it; it
@@ -94,5 +95,64 @@ describe("E948-S307 a card folds to its title line and stays folded", () => {
   it("the fold only hides the card body: About, meta and title lines stay (polish.css)", () => {
     const css = fs.readFileSync(path.join(__dirname, "..", "polish.css"), "utf8");
     expect(css).toMatch(/\[data-card-folded\] :has\(> \[data-card-meta\]\) > :not\(\[data-card-top\], \[data-card-about\], \[data-card-meta\], \.card-fold-title\) \{ display: none/);
+  });
+
+  // E948-S308 (the owner 8 Dec 17:48Z: "the entire top line If I click it it expands or collapses")
+  it("a click anywhere on the top line folds and opens the card, not only on Expand", async () => {
+    vi.spyOn(api, "listCardFolds").mockResolvedValue({ folded: [] });
+    const write = vi.spyOn(api, "setCardFold").mockImplementation(async (slot, folded) => ({ slot, folded, at: "2026-12-08T18:30:00Z" }));
+    draw();
+    const top = document.querySelector("[data-card-top]") as HTMLElement;
+    expect(top.hasAttribute("data-fold-band")).toBe(true);
+    await act(async () => fireEvent.click(screen.getByTestId("card-about")));
+    expect(scope().hasAttribute("data-card-folded")).toBe(true);
+    expect(write).toHaveBeenLastCalledWith("ask:wj_1", true);
+    await act(async () => fireEvent.click(top));
+    expect(scope().hasAttribute("data-card-folded")).toBe(false);
+    // the control itself toggles once, never twice (its click does not also count as the band's)
+    await act(async () => fireEvent.click(screen.getByTestId("card-fold")));
+    expect(scope().hasAttribute("data-card-folded")).toBe(true);
+    expect(write).toHaveBeenCalledTimes(3);
+  });
+
+  it("a link on the top line keeps its own click and folds nothing", async () => {
+    vi.spyOn(api, "listCardFolds").mockResolvedValue({ folded: [] });
+    vi.spyOn(api, "setCardFold").mockImplementation(async (slot, folded) => ({ slot, folded, at: "2026-12-08T18:30:00Z" }));
+    draw();
+    const top = document.querySelector("[data-card-top]") as HTMLElement;
+    const a = document.createElement("a");
+    a.href = "#x";
+    a.textContent = "a link";
+    top.firstElementChild!.appendChild(a);
+    await act(async () => fireEvent.click(a));
+    expect(scope().hasAttribute("data-card-folded")).toBe(false);
+  });
+
+  it("keyboard and screen reader keep one toggle: the band adds no focus stop or role", () => {
+    vi.spyOn(api, "listCardFolds").mockResolvedValue({ folded: [] });
+    draw();
+    const top = document.querySelector("[data-card-top]") as HTMLElement;
+    expect(top.getAttribute("tabindex")).toBeNull();
+    expect(top.getAttribute("role")).toBeNull();
+    expect(top.querySelectorAll("[aria-expanded]").length).toBe(1);
+  });
+
+  it("a card with no About line: its meta line is the top line and toggles it", async () => {
+    vi.spyOn(api, "listCardFolds").mockResolvedValue({ folded: [] });
+    vi.spyOn(api, "setCardFold").mockImplementation(async (slot, folded) => ({ slot, folded, at: "2026-12-08T18:30:00Z" }));
+    render(
+      <MemoryRouter>
+        <FoldScope slot="t:1">
+          <div>
+            <CardMeta kind="Decision">plain words</CardMeta>
+            <p>body</p>
+          </div>
+        </FoldScope>
+      </MemoryRouter>,
+    );
+    const meta = document.querySelector("[data-card-meta]") as HTMLElement;
+    expect(meta.hasAttribute("data-fold-band")).toBe(true);
+    await act(async () => fireEvent.click(meta));
+    expect(document.querySelector("[data-card-slot='t:1']")!.hasAttribute("data-card-folded")).toBe(true);
   });
 });

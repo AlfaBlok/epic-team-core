@@ -193,7 +193,8 @@ export function urgentFromQueue(
     out.push({
       repo: t?.repo ?? q.repo,
       code: q.code,
-      name: urgentName(q.title),
+      // E948-S309: a later round is named by his newest request on the ticket, not the first round's title
+      name: q.roundName ?? urgentName(q.title),
       stage,
       stageText: STAGE_TEXT[stage],
       ...(worker ? { worker } : {}),

@@ -1,4 +1,4 @@
-import { forwardRef, type HTMLAttributes, type ReactNode } from "react";
+import { forwardRef, type HTMLAttributes, type MouseEvent, type ReactNode } from "react";
 import { cn } from "@/lib/utils";
 import { CardAge } from "@/components/common";
 import { FoldChevron } from "@/components/foldChevron";
@@ -77,6 +77,25 @@ function FoldToggle({ slot, after }: { slot: string; /** a right-hand control al
 }
 
 /**
+ * E948-S308 (the owner 8 Dec 17:48Z, att_54fc91024644: "the entire top line If I click it it expands or collapses"): a
+ * click or tap anywhere on the card's top line folds or opens it, the same as its Collapse / Expand control. A link,
+ * button or field on that line keeps its own click, and a drag that selects text folds nothing. The control stays the
+ * line's one keyboard and screen reader toggle (aria-expanded), so the band adds no second focus stop.
+ */
+const OWN_CLICK = "a, button, input, select, textarea, label, summary, [role='button'], [role='link'], [contenteditable='true']";
+function foldOnBandClick(slot: string, folded: boolean) {
+  return (e: MouseEvent<HTMLElement>) => {
+    if (e.defaultPrevented || e.button !== 0) return;
+    const hit = (e.target as Element | null)?.closest?.(OWN_CLICK);
+    if (hit && e.currentTarget.contains(hit)) return;
+    const sel = typeof window !== "undefined" ? window.getSelection?.() : null;
+    if (sel && sel.type === "Range" && sel.toString().trim()) return;
+    void setCardFolded(slot, !folded);
+  };
+}
+const BAND = "cursor-pointer";
+
+/**
  * E948-S172 (the owner 22 Nov, vn_106f5727: "somewhere there that says what's the topic, what is this related to"): the
  * card's first line, `About: <topic>`, above the line that names the project. Every card passes its topic to CardMeta.
  */
@@ -89,10 +108,16 @@ export function AboutLine({ about, className, slot }: { about?: string | null; c
     </p>
   );
   if (!slot) return line;
-  // the card's top line: About on the left, Collapse / Expand flush at its right end (polish.css keeps it on a folded card)
+  return <FoldBand slot={slot}>{line}</FoldBand>;
+}
+
+// the card's top line: About on the left, Collapse / Expand flush at its right end (polish.css keeps it on a folded card);
+// the whole line toggles the fold (E948-S308)
+function FoldBand({ slot, children }: { slot: string; children: ReactNode }) {
+  const folded = useCardFolded(slot);
   return (
-    <div className="mb-1 flex min-w-0 items-start gap-2" data-card-top="">
-      {line}
+    <div className={cn("mb-1 flex min-w-0 items-start gap-2", BAND)} data-card-top="" data-fold-band="" onClick={foldOnBandClick(slot, folded)}>
+      {children}
       <FoldToggle slot={slot} />
     </div>
   );
@@ -118,10 +143,19 @@ export function CardMeta({
 }: { kind: ReactNode; since?: string | null; sinceWhat?: string; /** first sight: not seen yet, reads "new" */ fresh?: boolean; /** first sight: the review card marked seen when its age is on screen */ seenId?: string; kindTestId?: string; children?: ReactNode; right?: ReactNode; className?: string; about?: string | null } & Omit<HTMLAttributes<HTMLDivElement>, "children">) {
   const slot = useCardSlot();
   const onTop = !!slot && !!about?.trim();
+  const folded = useCardFolded(slot);
+  // a card with no About line: its meta line is its top line, so the whole meta line toggles the fold (E948-S308)
+  const band = !!slot && !onTop;
   return (
     <>
     <AboutLine about={about} slot={slot} />
-    <div className={cn(CARD_META, className)} data-card-meta="" {...rest}>
+    <div
+      className={cn(CARD_META, band && BAND, className)}
+      data-card-meta=""
+      data-fold-band={band ? "" : undefined}
+      {...rest}
+      onClick={band ? (e) => { rest.onClick?.(e); foldOnBandClick(slot!, folded)(e); } : rest.onClick}
+    >
       <span className="font-medium text-foreground" data-card-kind-word="" data-testid={kindTestId}>
         {kind}
       </span>

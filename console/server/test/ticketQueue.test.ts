@@ -5,8 +5,9 @@ import { afterEach, describe, expect, it } from "vitest";
 import { createApp } from "../src/app.js";
 import { openDb } from "../src/db.js";
 import type { ReadConfig } from "../src/routes/read.js";
-import { backfillRounds, candidates, contentWords, createTicketQueue, holdLimitMs, MAX_TRIES, namedThings, sameTopicOf, STEP_MIN, TOTAL_MIN, type QueueTicket } from "../src/tickets/ticketQueue.js";
+import { backfillRoundWords, backfillRounds, candidates, contentWords, createTicketQueue, holdLimitMs, MAX_TRIES, namedThings, sameTopicOf, STEP_MIN, TOTAL_MIN, type QueueTicket } from "../src/tickets/ticketQueue.js";
 import { ownerName } from "../src/identity.js";
+import { cleanRoundName, nameRounds, roundNameOf } from "../src/tickets/roundName.js";
 import { urgentFromQueue } from "../src/review/urgentInWork.js";
 import { HELD_LATE_MS, heldPastLimit, keep, LANDED_NOTE, type KeepItem } from "../src/review/kept.js";
 import { reachedInboxAt } from "../src/review/inboxSince.js";
@@ -503,5 +504,87 @@ describe("the match and fold routes, and his words on a ticket (E948-S294)", () 
     const plain = await post({ by: "desk", text: "a note" }, "run_desk1");
     expect(((await plain.json()) as { ticket: QueueTicket }).ticket.comments.at(-1)).toMatchObject({ by: "desk" });
     db.close();
+  });
+});
+
+/**
+ * E948-S309 (the owner, 8 Dec, with a screenshot: his Honor upgrade round showed in Urgent as "Alternatives to the POCO X8
+ * Pro Max"): a later round is named by his newest request on the ticket, for every ticket; the row's own title wins once
+ * it is rewritten for the round. E907-S27's shape: the first round's title, then his Honor words 8 Dec 17:46Z.
+ */
+describe("a round is named by his newest request on the ticket (E948-S309)", () => {
+  const FILED = Date.parse("2026-12-07T19:02:00Z");
+  const M = 60_000;
+  const HONOR = "I bought the Honor Magic 8 Lite which seems to have a great battery but a really shitty processor ... Maybe I should spend a hundred euro more";
+  function honorRound() {
+    const db = openDb(":memory:");
+    let now = FILED;
+    const q = createTicketQueue(db, { now: () => new Date(now) });
+    const set = (t: number) => (now = t);
+    const title = "URGENT: alternatives to the POCO X8 Pro Max and OnePlus 15 he can actually get in Italy now";
+    const k = q.file({ repo: "one-offs", code: "E907-S27", title, urgent: true, filedAt: "2026-12-07T19:02:00Z" }).id;
+    set(FILED + 5 * M);
+    q.observe(k, { state: "working" });
+    set(FILED + 13 * M);
+    q.observe(k, { state: "in_inbox", cardId: "rv_1" });
+    set(Date.parse("2026-12-08T17:46:52Z"));
+    q.comment(k, { by: ownerName(), text: HONOR });
+    q.comment(k, { by: "review gate", text: "Reached you before its check passed" });
+    set(Date.parse("2026-12-08T17:47:14Z"));
+    q.comment(k, { by: ownerName(), text: "unieuro i meant" });
+    set(Date.parse("2026-12-08T17:47:30Z"));
+    q.observe(k, { state: "working", owner: "run_cccccccc" });
+    return { db, q, k, set, title };
+  }
+
+  it("the round keeps his words that started it, is named once, and Urgent's grey line shows that name", async () => {
+    const { q, k } = honorRound();
+    expect(q.get(k)!.roundName).toBeUndefined(); // not named yet: the first title still shows
+    expect(urgentFromQueue([q.get(k)!], { now: Date.parse("2026-12-08T17:48:00Z") })[0].name).toBe("Alternatives to the POCO X8 Pro Max and OnePlus 15 he can actually get in Italy now");
+    const asked: { title: string; words: string }[] = [];
+    const named = await nameRounds(q, async (x) => (asked.push(x), "getting a new phone, upgrade from the Honor."));
+    expect(named).toBe(1);
+    expect(asked[0].words).toBe(`${HONOR}\nunieuro i meant`); // his words only, oldest first, never the gate's line
+    expect(q.get(k)!.roundName).toBe("Getting a new phone, upgrade from the Honor");
+    expect(urgentFromQueue([q.get(k)!], { now: Date.parse("2026-12-08T17:48:00Z") })[0].name).toBe("Getting a new phone, upgrade from the Honor");
+    expect(await nameRounds(q, async () => "again")).toBe(0); // named once
+  });
+
+  it("a row retitled for the round names it itself", async () => {
+    const { q, k } = honorRound();
+    await nameRounds(q, async () => "Getting a new phone, upgrade from the Honor");
+    const t = q.observe(k, { state: "working", title: "URGENT: getting a new phone, upgrade from the Honor: trade it at Unieuro" })!;
+    expect(t.roundName).toBeUndefined();
+    expect(urgentFromQueue([t], { now: Date.parse("2026-12-08T17:48:00Z") })[0].name).toBe("Getting a new phone, upgrade from the Honor");
+  });
+
+  it("a first round, or a reopen with no word of his, keeps the row's own name", async () => {
+    const db = openDb(":memory:");
+    let now = FILED;
+    const q = createTicketQueue(db, { now: () => new Date(now) });
+    const k = q.file({ repo: "one-offs", code: "E907-S40", title: "URGENT: a laptop", urgent: true }).id;
+    now += 10 * M;
+    q.observe(k, { state: "in_inbox" });
+    now += 60 * M;
+    q.observe(k, { state: "working" });
+    expect(await nameRounds(q, async () => "never")).toBe(0);
+    expect(q.get(k)!.roundName).toBeUndefined();
+  });
+
+  it("an open ticket already in a later round at the deploy gets its round's words from its comments", () => {
+    const { db, q, k } = honorRound();
+    db.prepare("UPDATE ticket_queue SET round_words = NULL, round_title = NULL WHERE key = ?").run(k);
+    backfillRoundWords(db);
+    expect(q.unnamedRounds()).toEqual([{ key: k, title: expect.stringContaining("POCO"), words: `${HONOR}\nunieuro i meant` }]);
+  });
+
+  it("a namer that fails leaves the round for the next pass", async () => {
+    const { q, k } = honorRound();
+    expect(await nameRounds(q, async () => { throw new Error("no key"); })).toBe(0);
+    expect(q.unnamedRounds().map((r) => r.key)).toEqual([k]);
+    expect(cleanRoundName('  "upgrade from the Honor."  ')).toBe("Upgrade from the Honor");
+    // his words 8 Dec ~18:30Z: the general topic first, then his newest request
+    expect(roundNameOf("getting a new phone", "Upgrade from the Honor at Unieuro.")).toBe("Getting a new phone: upgrade from the Honor at Unieuro");
+    expect(roundNameOf("", "upgrade from the Honor")).toBe("Upgrade from the Honor");
   });
 });

@@ -114,6 +114,7 @@ import { chaptersLine, keyResultLines, objectiveCards, objectivesBlock, objectiv
 import { inboxWarmHealth } from "./warmInbox.js";
 import { keptJson, sendPrepared } from "./keptJson.js";
 import { ticketIndex } from "./tickets/ticketIndex.js";
+import { anthropicRoundNamer, nameRounds } from "./tickets/roundName.js";
 import { createTicketQueue, MAX_TRIES, requestIdsIn, STEP_MIN, ticketKey, TOTAL_MIN } from "./tickets/ticketQueue.js";
 import { createTicketWatch, workerRunOf, type TicketWatchReport } from "./tickets/ticketWatch.js";
 import { bootstrapFromFile, createTicketFileSaver, TICKET_FILE_REL, type TicketFileCommitter } from "./tickets/ticketFile.js";
@@ -3076,6 +3077,13 @@ export function createApp(
   const pairJudge = opts.sameMeaningJudge ?? anthropicPairJudge(anthropicKey);
   const epicJudge = opts.sameSubjectJudge ?? anthropicPairJudge(anthropicKey, fetch, undefined, EPIC_JUDGE_SYSTEM);
   if (!opts.passive && !process.env.VITEST && process.env.CONSOLE_SAME_MEANING !== "off") startSameMeaningJudge(pairJudge, 60_000, (m) => console.log(m), 120_000, epicJudge);
+  // E948-S309: a ticket's later round takes the name of his newest request on it (tickets/roundName.ts), once a minute.
+  if (!opts.passive && !process.env.VITEST && process.env.CONSOLE_ROUND_NAMES !== "off") {
+    const roundNamer = anthropicRoundNamer(anthropicKey);
+    const run = () => void outsideRequest(() => nameRounds(ticketQueue, roundNamer).then((n) => n && console.log(`round names: ${n} named`)).catch((e) => console.error("round names:", e instanceof Error ? e.message : e)));
+    setTimeout(run, 45_000).unref();
+    setInterval(run, 60_000).unref();
+  }
   // judge pairs now (scripts/duplicate_taps.py measures his taps with it; at most 60 a call), and what it merged or left borderline.
   api.post("/inbox/same-meaning", async (c) => {
     const b = (await c.req.json().catch(() => ({}))) as { pairs?: unknown; system?: unknown; epic?: unknown };
