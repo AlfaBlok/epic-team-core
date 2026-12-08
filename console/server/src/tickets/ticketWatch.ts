@@ -50,7 +50,35 @@ export interface TicketWatchDeps {
   inScope?: (t: Ticket) => boolean;
   /** reconcile tickets made or moved this many days back (3). */
   days?: number;
+  /**
+   * E948-S294 iteration 4 (his vn_7ece2820: "in the database you have all the full detail"): the ticket's own ledger row,
+   * header -> cell (the ticket index's line for its row); written on the ticket only when it changed.
+   */
+  detailOf?: (t: Ticket) => Record<string, string> | undefined;
+  /**
+   * the quiet-minute skip (his vn_a58b7ba9: "Every minute seems super heavy"): with these, a tick reads only cheap
+   * signals and does the full pass only when one says something may have moved (see `whyFull`). Absent: every tick is full.
+   */
+  quiet?: {
+    /** the ticket index's version (ticketIndex().version()). */
+    indexVersion: () => string;
+    /** a mark that changes when a worker run starts or ends (one small query on the runs). */
+    runsMark: () => string;
+    /** the open tickets' clocks: timers passed in (since, now], open urgent tickets in a clocked step (default: the queue's). */
+    clocks?: (since: string, now: string) => { timers: number; urgent: number };
+    /** a full pass at least this often (5 min). */
+    fullEveryMs?: number;
+  };
+  /**
+   * when the row's card first reached his inbox by the spine record (review/inboxSince firstReviewStay), asked
+   * only for a ticket whose card arrived before the queue first looked (`queue.needsRecord`), at most once per
+   * RECORD_RETRY_MS a ticket.
+   */
+  cardAtOf?: (t: Ticket) => Promise<string | undefined>;
 }
+
+/** a ticket whose record had no card time is asked again after this long. */
+const RECORD_RETRY_MS = 30 * 60_000;
 
 export interface TicketWatchReport {
   at: string;
@@ -62,7 +90,22 @@ export interface TicketWatchReport {
   woken?: number;
   /** how long this tick took, start to end (ms): plain code and one database, never an LLM call (E948-S294 round 3). */
   ms?: number;
+  /** where the time went (ms): reading tickets, reading cards, reconcile (with the detail), deadlines (with the wakes and prune). */
+  phases?: TickPhases;
+  /** ticket details written this pass (their ledger row changed). */
+  detailed?: number;
+  /** why this was a full pass (the quiet-minute signal that fired; "every tick" without the skip). */
+  why?: string;
+  /** quiet ticks skipped since this full pass (last() only). */
+  skippedSince?: number;
   errors: string[];
+}
+
+export interface TickPhases {
+  ticketsMs: number;
+  cardsMs: number;
+  reconcileMs: number;
+  deadlinesMs: number;
 }
 
 /** what the watcher costs, over its last ticks (his vn_a58b7ba9: "Every minute seems super heavy"). */
@@ -74,7 +117,17 @@ export interface TicketWatchCost {
   coreSharePct: number;
   llmCalls: 0;
   since?: string;
+  /** of those ticks: full passes, and quiet ticks skipped (read only the cheap signals). */
+  fullPasses: number;
+  skipped: number;
+  avgMsFull: number;
+  avgMsSkipped: number;
+  /** the full passes' average time per part (ms). */
+  avgPhasesMs?: TickPhases;
 }
+
+/** a full pass at least this often when the quiet-minute skip is on. */
+export const FULL_EVERY_MS = 5 * 60_000;
 
 /** the last ticks kept for the cost line (an hour at one a minute). */
 const COST_TICKS = 60;
@@ -107,13 +160,76 @@ export function observedState(t: Ticket | undefined, card: CardSeen | undefined,
 export function createTicketWatch(d: TicketWatchDeps) {
   const now = () => d.now?.() ?? new Date();
   let lastReport: TicketWatchReport | undefined;
-  const took: { at: string; ms: number }[] = [];
+  let skippedSince = 0;
+  const took: { at: string; ms: number; full: boolean; phases?: TickPhases }[] = [];
+  /** what the last full pass saw of the cheap signals (the quiet-minute skip compares against it). */
+  let lastSeen: { at: string; version?: string; runs?: string } | undefined;
+
+  /**
+   * why this tick must do the full pass, or undefined when nothing can have moved (a quiet minute). Any signal that
+   * cannot be read says "full" (conservative).
+   */
+  function whyFull(at: Date): { why?: string; version?: string; runs?: string } {
+    const q = d.quiet;
+    if (!q) return { why: "every tick" };
+    let version: string | undefined;
+    let runs: string | undefined;
+    try {
+      version = q.indexVersion();
+    } catch {
+      return { why: "index version unreadable" };
+    }
+    try {
+      runs = q.runsMark();
+    } catch {
+      return { why: "runs unreadable", version };
+    }
+    const sig = { version, runs };
+    if (!lastSeen || !lastReport) return { why: "first tick", ...sig };
+    if (version !== lastSeen.version) return { why: "a ticket row changed", ...sig };
+    if (runs !== lastSeen.runs) return { why: "a worker run started or ended", ...sig };
+    if (lastReport.errors.length || lastReport.moved || lastReport.retried || lastReport.dead) return { why: "the last pass moved, retried or failed", ...sig };
+    if (at.getTime() - Date.parse(lastSeen.at) >= (q.fullEveryMs ?? FULL_EVERY_MS)) return { why: "five minutes since the last full pass", ...sig };
+    try {
+      const c = (q.clocks ?? d.queue.quiet)(lastSeen.at, at.toISOString());
+      if (c.urgent > 0) return { why: "an open urgent ticket", ...sig };
+      if (c.timers > 0) return { why: "a deadline, snooze or lease passed", ...sig };
+    } catch {
+      return { why: "ticket clocks unreadable", ...sig };
+    }
+    return sig;
+  }
+  /** the record's answer per ticket, and when it was asked. */
+  const asked = new Map<string, { at?: string; when: number }>();
+  async function recordOf(key: string, t: Ticket, when: number): Promise<string | undefined> {
+    const had = asked.get(key);
+    if (had && (had.at || when - had.when < RECORD_RETRY_MS)) return had.at;
+    const at = await d.cardAtOf!(t).catch(() => undefined);
+    asked.set(key, { ...(at ? { at } : {}), when });
+    return at;
+  }
 
   async function tick(): Promise<TicketWatchReport> {
     const started = performance.now();
     const at = now();
-    const r: TicketWatchReport = { at: at.toISOString(), checked: 0, moved: 0, retried: 0, dead: 0, errors: [] };
+    const go = whyFull(at);
+    if (!go.why) {
+      // a quiet minute: only the cheap signals were read
+      skippedSince++;
+      const ms = Math.round((performance.now() - started) * 100) / 100;
+      took.push({ at: at.toISOString(), ms, full: false });
+      if (took.length > COST_TICKS) took.shift();
+      return { ...lastReport!, skippedSince };
+    }
+    const r: TicketWatchReport = { at: at.toISOString(), checked: 0, moved: 0, retried: 0, dead: 0, detailed: 0, why: go.why, errors: [] };
     const err = (k: string, e: unknown) => r.errors.length < 20 && r.errors.push(`${k}: ${(e instanceof Error ? e.message : String(e)).slice(0, 200)}`);
+    const phases: TickPhases = { ticketsMs: 0, cardsMs: 0, reconcileMs: 0, deadlinesMs: 0 };
+    let mark = performance.now();
+    const lap = (k: keyof TickPhases) => {
+      const t = performance.now();
+      phases[k] = Math.round((t - mark) * 100) / 100;
+      mark = t;
+    };
     let all: Ticket[] = [];
     let cards = new Map<string, CardSeen>();
     try {
@@ -121,11 +237,13 @@ export function createTicketWatch(d: TicketWatchDeps) {
     } catch (e) {
       err("tickets", e);
     }
+    lap("ticketsMs");
     try {
       cards = await d.cards();
     } catch (e) {
       err("cards", e);
     }
+    lap("cardsMs");
     const byKey = new Map(all.map((t) => [ticketKey(t.repo, t.id), t]));
     const indexed = new Set(all.map((t) => ticketKey(t.repo, "").slice(0, -1)));
     const since = new Date(at.getTime() - (d.days ?? 3) * 86_400_000).toISOString().slice(0, 16);
@@ -177,6 +295,7 @@ export function createTicketWatch(d: TicketWatchDeps) {
         const t = lead.t;
         const lease = (/lease until:?\s*(\S+)/i.exec(t?.owner ?? "")?.[1] ?? t?.lease_until ?? "").replace(/[,;)]$/, "");
         const state = live.length ? lead.state : "closed";
+        const cardAt = d.cardAtOf && own && d.queue.needsRecord(had.id) ? await recordOf(had.id, own, at.getTime()) : undefined;
         const after = d.queue.observe(had.id, {
           state,
           owner: lead.run?.alive ? lead.run.id : state === "working" ? (t?.owner ?? "").slice(0, 120) : "",
@@ -187,9 +306,15 @@ export function createTicketWatch(d: TicketWatchDeps) {
           requestIds: requestIdsIn(own?.title ?? "", words),
           why: imported ? "imported" : !t ? "row gone" : state === "snoozed" ? `he snoozed its card until ${snoozeOf(t, at.getTime())}` : state === "in_inbox" ? "its card is in his inbox" : `row ${(t.state || t.status || "").slice(0, 60)}`,
           imported,
+          ...(cardAt ? { cardAt } : {}),
           ...(state === "snoozed" && lead.t ? { snoozedUntil: snoozeOf(lead.t, at.getTime()) } : {}),
         });
         if (after && after.state !== had.state) r.moved++;
+        // the ticket's own row in full (every column of its ledger line), written only when a cell changed
+        if (d.detailOf && own) {
+          const cells = d.detailOf(own);
+          if (cells && d.queue.setDetail(had.id, cells)) r.detailed!++;
+        }
         // a held card that reached him past its hold: the gate's findings go on the ticket once
         for (const x of seen) {
           const landed = x.card?.landed;
@@ -199,6 +324,7 @@ export function createTicketWatch(d: TicketWatchDeps) {
         err(k, e);
       }
     }
+    lap("reconcileMs");
     // b. the deadlines: urgent first
     for (const q of d.queue.due(at)) {
       try {
@@ -244,22 +370,47 @@ export function createTicketWatch(d: TicketWatchDeps) {
     } catch (e) {
       err("prune", e);
     }
+    lap("deadlinesMs");
+    r.phases = phases;
     r.ms = Math.round(performance.now() - started);
-    took.push({ at: r.at, ms: r.ms });
+    took.push({ at: r.at, ms: r.ms, full: true, phases });
     if (took.length > COST_TICKS) took.shift();
+    skippedSince = 0;
+    r.skippedSince = 0;
     lastReport = r;
+    lastSeen = { at: r.at, ...(go.version !== undefined ? { version: go.version } : {}), ...(go.runs !== undefined ? { runs: go.runs } : {}) };
     return r;
   }
 
   /** the watcher's cost over its last ticks, at the pace it runs (ms between ticks, 60 000 by default). */
   function cost(everyMs = 60_000): TicketWatchCost {
     const n = took.length;
-    const sum = took.reduce((a, b) => a + b.ms, 0);
-    const avg = n ? sum / n : 0;
-    return { ticks: n, avgMs: Math.round(avg), maxMs: n ? Math.max(...took.map((x) => x.ms)) : 0, coreSharePct: Math.round((avg / everyMs) * 10_000) / 100, llmCalls: 0, ...(n ? { since: took[0]!.at } : {}) };
+    const avgOf = (xs: { ms: number }[]) => (xs.length ? xs.reduce((a, b) => a + b.ms, 0) / xs.length : 0);
+    const r2 = (x: number) => Math.round(x * 100) / 100;
+    const avg = avgOf(took);
+    const full = took.filter((x) => x.full);
+    const quiet = took.filter((x) => !x.full);
+    const ph = full.filter((x) => x.phases);
+    const avgPhase = (k: keyof TickPhases) => r2(ph.reduce((a, b) => a + b.phases![k], 0) / ph.length);
+    return {
+      ticks: n,
+      avgMs: Math.round(avg),
+      maxMs: n ? Math.max(...took.map((x) => x.ms)) : 0,
+      coreSharePct: Math.round((avg / everyMs) * 10_000) / 100,
+      llmCalls: 0,
+      ...(n ? { since: took[0]!.at } : {}),
+      fullPasses: full.length,
+      skipped: quiet.length,
+      avgMsFull: r2(avgOf(full)),
+      avgMsSkipped: r2(avgOf(quiet)),
+      ...(ph.length ? { avgPhasesMs: { ticketsMs: avgPhase("ticketsMs"), cardsMs: avgPhase("cardsMs"), reconcileMs: avgPhase("reconcileMs"), deadlinesMs: avgPhase("deadlinesMs") } } : {}),
+    };
   }
 
-  return { tick, last: () => lastReport, cost };
+  /** the last FULL pass's report, with how many quiet ticks were skipped since. */
+  const last = (): TicketWatchReport | undefined => (lastReport ? { ...lastReport, skippedSince } : undefined);
+
+  return { tick, last, cost };
 }
 
 /** the newest worker run the console launched for a row (cycle_worker_launch), alive while it has not ended (6 h at most). */

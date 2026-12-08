@@ -47,7 +47,8 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 // the hosted layer (our plugs and hooks) when its folder is here and CONSOLE_ONE_TEAM is not 1; the core runs without it.
 const hostedLoaded = await loadHosted(here);
 // dev copy, staging, box: their switches are forced before any env is read below (hooks.host; hosted/host.ts).
-const { devCopy, staging } = hooks.host.applyEnv(process.env);
+const hostMode = hooks.host.applyEnv(process.env);
+const { devCopy, staging } = hostMode;
 const dbPath = defaultDbPath();
 // log a blocked event loop, naming the timer that blocked it (CONSOLE_LOOP_LAG=0 = off).
 if (process.env.CONSOLE_LOOP_LAG !== "0") watchLoopLag({ thresholdMs: Number(process.env.CONSOLE_LOOP_LAG_MS) || 1_000 });
@@ -122,6 +123,9 @@ let releaseWarm: () => void = () => undefined;
 const inboxWarmed: Promise<void> = warmOn ? new Promise<void>((r) => (releaseWarm = r)) : Promise.resolve();
 const app = createApp(db, {
   passive,
+  // E948-S294 iteration 4: the ticket table saved into the home repo (data/tickets/tickets.db): never on the dev copy,
+  // staging or a box (their checkouts are not the team's record); TICKET_FILE=0 turns it off anywhere
+  ...(devCopy || staging || hostMode.box ? { ticketFile: { enabled: false } } : {}),
   answers: { ack: process.env.CONSOLE_ANSWER_ACK === "done" ? "done" : "saved", onJobs: (j) => (answerJobs = j) },
   // one answer closes many, with the model check (CONSOLE_SETTLE=0 turns it off).
   settle: process.env.CONSOLE_SETTLE !== "0",

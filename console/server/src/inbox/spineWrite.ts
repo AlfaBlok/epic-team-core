@@ -575,6 +575,8 @@ export type ScaffoldInput = {
   scaffold: (repoDir: string) => Promise<{ ok: true; files: string[] } | { ok: false; error: string }>;
   msg: string;
   body: string;
+  /** false commits with `--no-verify`: only for a file the console builds itself (the ticket table, tickets/ticketFile.ts). Default true. */
+  verify?: boolean;
 };
 type AnyInput = WriteInput | RevertInput | EditInput | ScaffoldInput;
 /** an input re-aimed at the file its ask line moved to (followMoved), so it is followed once, never in a loop. */
@@ -1283,7 +1285,7 @@ export function createSpineWriter(opts: SpineWriterOptions = {}): SpineWriter {
     // a press write (group) skips the hooks after the secret check and pushes in the background
     const press = "edit" in o && !!o.group;
     const commitAndPush = (files: string[], msg: string, body: string, flip: { before: string; after: string } | undefined) =>
-      commitPush(c, o.repoDir, rel, files, msg, body, flip, "edit" in o && o.verify === false ? false : press && opts.pressHooks !== "full" ? "scan" : true, press && bgOn, "edit" in o && o.press ? [o.press] : []);
+      commitPush(c, o.repoDir, rel, files, msg, body, flip, ("edit" in o || "scaffold" in o) && o.verify === false ? false : press && opts.pressHooks !== "full" ? "scan" : true, press && bgOn, "edit" in o && o.press ? [o.press] : []);
 
     if ("scaffold" in o) {
       const undo = async () => {

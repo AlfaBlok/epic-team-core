@@ -51,6 +51,11 @@ export interface TicketIndex {
   /** changes whenever the index file changes (a kept answer built from it is stale). */
   version(): string;
   /**
+   * changes only when a ticket's row did (how many tickets, the newest row change, the statuses' total length): the
+   * watcher's quiet-minute signal. version() moves on every build, even one that read no changed row.
+   */
+  rowsMark?(): string;
+  /**
    * the git blob of one spine file as the index last read it (its lines change only with it); "" when the index holds
    * no such file. A reader keys its kept parse on this instead of version(), so a build re-parses only changed files.
    */
@@ -272,6 +277,12 @@ export function createTicketIndex(o: { file?: string; script?: string; python?: 
     version() {
       current();
       return `${fileStamp}:${dataVersion}`;
+    },
+    rowsMark() {
+      const d = current();
+      if (!d) return "";
+      const r = d.prepare("SELECT COUNT(*) n, IFNULL(MAX(last_moved), '') m, IFNULL(SUM(LENGTH(status)), 0) s FROM tickets").get() as { n: number; m: string; s: number };
+      return `${r.n}|${r.m}|${r.s}`;
     },
     tickets(q = {}) {
       const d = current();

@@ -86,6 +86,8 @@ interface Row {
   snoozed_until: string | null;
   closed_at: string | null;
   updated_at: string;
+  detail: string;
+  detail_at: string | null;
 }
 
 /** a ticket as the API shows it. */
@@ -174,9 +176,15 @@ export function ensureTicketQueue(db: DB): void {
   `);
   const cols = (db.prepare("PRAGMA table_info(ticket_queue)").all() as { name: string }[]).map((c) => c.name);
   if (!cols.includes("snoozed_until")) db.exec("ALTER TABLE ticket_queue ADD COLUMN snoozed_until TEXT");
+  // E948-S294 iteration 4 (his vn_7ece2820: "in the database you have all the full detail"): the ticket's own ledger row,
+  // header name -> cell text, and when it last changed
+  if (!cols.includes("detail")) db.exec("ALTER TABLE ticket_queue ADD COLUMN detail TEXT NOT NULL DEFAULT '{}'");
+  if (!cols.includes("detail_at")) db.exec("ALTER TABLE ticket_queue ADD COLUMN detail_at TEXT");
 }
 
 const iso = (ms: number) => new Date(ms).toISOString();
+/** an inbox minute this close to the queue's first look was stamped by that look, not watched. */
+const RECORD_SAME_TICK_MS = 5_000;
 const ms = (s: string | null | undefined) => (s ? Date.parse(s) : NaN);
 const json = <T>(s: string, d: T): T => {
   try {
@@ -412,6 +420,14 @@ export interface Observed {
   imported?: boolean;
   /** with state `snoozed`: the date or minute his snooze ends. */
   snoozedUntil?: string;
+  /**
+   * when its card first reached his inbox by the spine record (the row's first stay in review of 5 minutes or
+   * more), for a ticket whose card arrived before the queue first looked at it. The queue was switched on at 21:01Z on
+   * 7 Dec and stamped every card already in his inbox with that minute, and a ticket already closed with none, so the key
+   * result read 2 of 24. Taken only when it is earlier than that first look (`needsRecord`); a card the queue watched
+   * arrive keeps the minute it saw.
+   */
+  cardAt?: string;
 }
 
 export interface QueueSummary {
@@ -609,8 +625,34 @@ export function createTicketQueue(db: DB, o: { now?: () => Date; topicOf?: Topic
       Object.assign(f, { state: back, state_since: at, deadline_at: d, attempts: 0, stale_since: null, dead_at: null, woke_at: null, closed_at: null });
       event(key, r.state, back, ob.why ?? "went back", at);
     }
+    const rec = ob.cardAt ? recordFits(r, ob.cardAt) : undefined;
+    if (rec && rec !== (f.inbox_at ?? r.inbox_at)) {
+      f.inbox_at = rec;
+      event(key, r.state, (f.state ?? r.state) as TicketState, `its card reached his inbox ${rec.slice(0, 16)}Z, before the queue first looked (the spine record)`, at);
+    }
     if (Object.keys(f).length) set(key, { ...f, updated_at: at });
     return toTicket(getRow(key)!);
+  }
+
+  /** when the queue first looked at the ticket: its last `imported` event (filing and first look are one tick). */
+  function firstLook(key: string): string | undefined {
+    return (db.prepare("SELECT MAX(at) AS at FROM ticket_queue_events WHERE key = ? AND why = 'imported'").get(key) as { at: string | null } | undefined)?.at ?? undefined;
+  }
+  /** the queue did not watch its card arrive: imported, and no inbox minute of its own after that first look. */
+  function needsRecord(key0: string): boolean {
+    const key = resolve(key0) ?? key0;
+    const r = getRow(key);
+    const look = firstLook(key);
+    if (!r || !look) return false;
+    return !r.inbox_at || Math.abs(ms(r.inbox_at) - ms(look)) < RECORD_SAME_TICK_MS;
+  }
+  /** the record's minute when it may stand for the ticket's card: valid, after filing, before the queue's first look. */
+  function recordFits(r: Row, cardAt: string): string | undefined {
+    const c = ms(cardAt);
+    const look = firstLook(r.key);
+    if (!Number.isFinite(c) || !look || !needsRecord(r.key)) return undefined;
+    if (c >= ms(look) || c < ms(r.filed_at) - 60_000) return undefined;
+    return iso(c);
   }
 
   /** open tickets past their step's deadline and not on the stuck list: urgent first, then the oldest deadline. */
@@ -704,5 +746,38 @@ export function createTicketQueue(db: DB, o: { now?: () => Date; topicOf?: Topic
     (db.prepare("SELECT * FROM ticket_queue WHERE dead_at IS NOT NULL AND woke_at IS NULL AND test = 0 AND state NOT IN ('closed', 'in_inbox', 'snoozed') ORDER BY CASE urgency WHEN 'urgent' THEN 0 ELSE 1 END, dead_at").all() as Row[]).map(toTicket);
   const markWoke = (key: string) => set(key, { woke_at: iso(now()), updated_at: iso(now()) });
 
-  return { resolve, file, match, fold, possibleSameTopic, observe, unwoken, markWoke, due, retry, comment, list, get, events, byKey, prune, summary };
+  /**
+   * the ticket's own ledger row in full (header -> cell), written only when it changed (a row is written only when
+   * something moved). Its own clock, detail_at: updated_at stays the queue's (lists, prune). true when it was written.
+   */
+  function setDetail(key: string, cells: Record<string, string>): boolean {
+    const r = db.prepare("SELECT detail FROM ticket_queue WHERE key = ?").get(key) as { detail: string } | undefined;
+    if (!r) return false;
+    const next = JSON.stringify(cells);
+    if (next === r.detail) return false;
+    db.prepare("UPDATE ticket_queue SET detail = ?, detail_at = ? WHERE key = ?").run(next, iso(now()), key);
+    return true;
+  }
+  /** the full detail of one ticket (GET /api/tickets/queue/:repo/:code; never on the list). */
+  function detailOf(key0: string): { detail: Record<string, string>; detailAt?: string } | undefined {
+    const r = db.prepare("SELECT detail, detail_at FROM ticket_queue WHERE key = ?").get(resolve(key0) ?? key0) as { detail: string; detail_at: string | null } | undefined;
+    return r ? { detail: json<Record<string, string>>(r.detail, {}), ...(r.detail_at ? { detailAt: r.detail_at } : {}) } : undefined;
+  }
+  /**
+   * the cheap signals the watcher reads on a quiet minute (one statement, the open tickets only): how many open tickets
+   * have a deadline, snooze end or lease end in (since, now], and how many open urgent tickets are in a step with a clock.
+   */
+  function quiet(since: string, at: string): { timers: number; urgent: number } {
+    const r = db
+      .prepare(
+        `SELECT
+           SUM(CASE WHEN (deadline_at > @since AND deadline_at <= @at) OR (snoozed_until > @since AND snoozed_until <= @at) OR (lease_until > @since AND lease_until <= @at) THEN 1 ELSE 0 END) AS timers,
+           SUM(CASE WHEN urgency = 'urgent' AND state IN ('received', 'working', 'answer_ready') THEN 1 ELSE 0 END) AS urgent
+         FROM ticket_queue WHERE state != 'closed'`,
+      )
+      .get({ since, at }) as { timers: number | null; urgent: number | null };
+    return { timers: r.timers ?? 0, urgent: r.urgent ?? 0 };
+  }
+
+  return { resolve, file, match, fold, possibleSameTopic, observe, needsRecord, unwoken, markWoke, due, retry, comment, list, get, events, byKey, prune, summary, setDetail, detailOf, quiet };
 }

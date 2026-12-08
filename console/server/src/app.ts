@@ -116,6 +116,8 @@ import { keptJson, sendPrepared } from "./keptJson.js";
 import { ticketIndex } from "./tickets/ticketIndex.js";
 import { createTicketQueue, MAX_TRIES, requestIdsIn, STEP_MIN, ticketKey, TOTAL_MIN } from "./tickets/ticketQueue.js";
 import { createTicketWatch, workerRunOf, type TicketWatchReport } from "./tickets/ticketWatch.js";
+import { bootstrapFromFile, createTicketFileSaver, TICKET_FILE_REL, type TicketFileCommitter } from "./tickets/ticketFile.js";
+import { firstReviewStay } from "./review/inboxSince.js";
 import { rowLabelledUrgent } from "./review/ready.js";
 import { lastCommitStep, urgentFromQueue, workerOfTicket, type HeldCard, type UrgentInWork } from "./review/urgentInWork.js";
 import { type ScorecardsBody, applyLiveKeyResults, buildScorecards, createGreenHistory, createSpineFileReader, createWorkFinder, spineSignature } from "./scorecards.js";
@@ -628,6 +630,12 @@ export function createApp(
     pickupMs?: number;
     /** E948-S294: the ticket queue's watcher ticks every this many ms (0 = off; default 1 min in production). */
     ticketWatchMs?: number;
+    /**
+     * E948-S294 iteration 4: the ticket table saved into the home repo (data/tickets/tickets.db) and the bootstrap from it.
+     * Default: on exactly when the watcher is, never under VITEST, passive, CONSOLE_STAGING=1, or TICKET_FILE=0 (index.ts
+     * turns it off on the dev copy and a box). `path`: repo-relative (TICKET_FILE_PATH). Tests pass `commit` and `repoDir`.
+     */
+    ticketFile?: { enabled?: boolean; path?: string; repoDir?: string; commit?: TicketFileCommitter; minGapMs?: number };
     /** review list: the live check (tests fake fetch/revision; default loopback for the console's own names + app/REVISION). */
     review?: { live?: LiveCheckDeps };
     /** how old the unread snapshot may get before a /counts read starts a new pass (default 20 s; tests 0). */
@@ -2184,6 +2192,37 @@ export function createApp(
       return out;
     },
     runOf: (_repo, code) => workerRunOf(db, code),
+    // E948-S294 iteration 4: the ticket's own ledger row in full, from the ticket index's line for it (kept per spine file)
+    detailOf: (t) => {
+      if (!t.spine) return undefined;
+      const dir = resolveRepo(read.reposRoot, t.repo)?.path;
+      if (!dir) return undefined;
+      const line = ticketIndex().lines(path.join(dir, t.spine)).find((l) => l.id === t.id);
+      if (!line) return undefined;
+      const out: Record<string, string> = {};
+      line.headers.forEach((h, i) => {
+        const name = h.trim() || `col${i + 1}`;
+        out[name in out ? `${name} (${i + 1})` : name] = line.cells[i] ?? "";
+      });
+      return out;
+    },
+    // the quiet-minute skip (his vn_a58b7ba9: "Every minute seems super heavy"): a full pass only when a cheap signal moved
+    quiet: {
+      // a ticket row changed (not merely an index build: those happen every minute and read no changed row)
+      indexVersion: () => ticketIndex().rowsMark?.() || ticketIndex().version(),
+      // the console's worker runs of the last day (cycle_worker_launch is one row per launch): a start or an end moves it
+      runsMark: () => {
+        const r = db
+          .prepare("SELECT COUNT(*) n, IFNULL(MAX(w.created_at), '') c, IFNULL(MAX(r.ended_at), '') e, SUM(r.ended_at IS NULL) open FROM cycle_worker_launch w JOIN runs r ON r.id = w.run_id WHERE w.created_at >= ?")
+          .get(new Date(Date.now() - 86_400_000).toISOString()) as { n: number; c: string; e: string; open: number | null };
+        return `${r.n}|${r.c}|${r.e}|${r.open ?? 0}`;
+      },
+    },
+    // a card that reached his inbox before the queue first looked: its minute from the spine record
+    cardAtOf: async (t) => {
+      const dir = resolveRepo(read.reposRoot, t.repo)?.path;
+      return dir && t.spine ? firstReviewStay(dir, t.spine, t.id, t.status || t.state || "") : undefined;
+    },
     queueRow: async (t) => {
       if (!queueHis) return;
       const all = createStore(db);
@@ -2204,8 +2243,62 @@ export function createApp(
     },
   });
   const ticketWatchMs = opts.ticketWatchMs ?? (opts.passive || process.env.VITEST || process.env.CONSOLE_STAGING === "1" ? 0 : 60_000);
+  // E948-S294 iteration 4 (his vn_7ece2820: "so long as the database itself lives in the repo as a SQLite ... we can
+  // re-bootstrap this"): the ticket table saved into the home repo, at most every 15 min and only when a row moved
+  const tf = opts.ticketFile ?? {};
+  const ticketFileOn =
+    tf.enabled ?? (ticketWatchMs > 0 && !opts.passive && !process.env.VITEST && process.env.CONSOLE_STAGING !== "1" && process.env.TICKET_FILE !== "0");
+  const ticketFileRel = (tf.path ?? process.env.TICKET_FILE_PATH ?? TICKET_FILE_REL).replace(/^\/+/, "");
+  const ticketFileDir = () => tf.repoDir ?? agentTeamDir();
+  const ticketFileCommit: TicketFileCommitter =
+    tf.commit ??
+    (async (c) => {
+      const repoDir = ticketFileDir();
+      if (!repoDir) return { ok: false, reason: `no ${homeRepo()} checkout` };
+      const w = await (clones ?? sharedWriter).scaffold({
+        repoDir,
+        path: c.rel,
+        label: "ticket table",
+        msg: c.msg,
+        body: c.body,
+        verify: false,
+        scaffold: async (d) => {
+          c.write(d);
+          return { ok: true, files: [c.rel] };
+        },
+      });
+      return w.status === "written" ? { ok: true, ...(w.sha ? { sha: w.sha } : {}) } : { ok: false, reason: w.reason ?? w.status };
+    });
+  const ticketFile = createTicketFileSaver({
+    db,
+    enabled: ticketFileOn,
+    rel: ticketFileRel,
+    current: () => {
+      const d = ticketFileDir();
+      return d ? path.join(d, ticketFileRel) : undefined;
+    },
+    commit: ticketFileCommit,
+    ...(tf.minGapMs !== undefined ? { minGapMs: tf.minGapMs } : {}),
+  });
+  if (ticketFileOn) {
+    // a fresh console database: every ticket back from the repo file, before the first watch tick
+    try {
+      const d = ticketFileDir();
+      const n = d ? bootstrapFromFile(db, path.join(d, ticketFileRel)) : 0;
+      if (n) console.log(`ticket table: bootstrapped ${n} tickets from the repo file`);
+    } catch (e) {
+      console.error("ticket table: bootstrap from the repo file failed:", e instanceof Error ? e.message : e);
+    }
+  }
   if (ticketWatchMs > 0) {
-    const run = () => void outsideRequest(() => ticketWatch.tick().catch((e) => console.error("ticket watch:", e instanceof Error ? e.message : e)));
+    const run = () =>
+      void outsideRequest(() =>
+        ticketWatch
+          .tick()
+          .catch((e) => console.error("ticket watch:", e instanceof Error ? e.message : e))
+          .then(() => ticketFile.maybeSave())
+          .catch((e) => console.error("ticket table:", e instanceof Error ? e.message : e)),
+      );
     setTimeout(run, 30_000).unref();
     setInterval(run, ticketWatchMs).unref();
   }
@@ -2218,6 +2311,7 @@ export function createApp(
       summary: ticketQueue.summary(new Date(), days),
       watch: (ticketWatch.last() as TicketWatchReport | undefined) ?? null,
       watchCost: ticketWatch.cost(ticketWatchMs || 60_000),
+      repoFile: ticketFile.status(),
       limits: { stepMin: STEP_MIN, totalMin: TOTAL_MIN, maxTries: MAX_TRIES },
     });
   });
@@ -2244,7 +2338,8 @@ export function createApp(
   api.get("/tickets/queue/:repo/:code", (c) => {
     const key = ticketKey(c.req.param("repo"), c.req.param("code"));
     const t = ticketQueue.get(key);
-    return t ? c.json({ ticket: t, events: ticketQueue.events(key) }) : c.json({ error: { code: "not_found", message: `no ticket ${key}` } }, 404);
+    const full = t ? ticketQueue.detailOf(t.id) : undefined;
+    return t ? c.json({ ticket: { ...t, detail: full?.detail ?? {}, ...(full?.detailAt ? { detailAt: full.detailAt } : {}) }, events: ticketQueue.events(key) }) : c.json({ error: { code: "not_found", message: `no ticket ${key}` } }, 404);
   });
   // a worker or a check annotates a ticket (comments never hold it); the owner's own comment also lands on the row's
   // spine and wakes its owner, through the same path as his reply on a late card (closed-cards/comment, in_work)

@@ -201,6 +201,55 @@ export function inboxSince(repoDir: string, rel: string, rowId: string, status: 
   return at;
 }
 
+/** a stay in review shorter than this never reached him: the console closed it a minute later. */
+export const RECORD_MIN_STAY_MS = 5 * 60_000;
+
+/**
+ * when the row's card first reached his inbox by the spine record, from git (`log`: `--reverse --format=C %ct
+ * -p -U0` output, oldest first): the start of the row's first stay in `review` of `minStayMs` or more, or a stay still
+ * open. The ticket queue reads it for a ticket whose card arrived before it first looked (it was switched on at 21:01Z on
+ * 7 Dec), so its start minute never stands in for the card's. ISO, or undefined.
+ */
+export function firstReviewStayFromLog(log: string, rowId: string, statusCol: number, width?: number, minStayMs = RECORD_MIN_STAY_MS): string | undefined {
+  const rowStart = new RegExp(`^\\+\\|\\s*${escapeRe(rowId)}\\s*\\|`);
+  let at: number | undefined;
+  let since: number | undefined;
+  for (const line of log.split("\n")) {
+    if (line.startsWith("C ")) {
+      const t = Number(line.slice(2).trim());
+      at = t ? t * 1000 : undefined;
+      continue;
+    }
+    if (at === undefined || !rowStart.test(line)) continue;
+    const inReview = statusWord(cells(line.slice(1)), statusCol, "review", width) === "review";
+    if (inReview && since === undefined) since = at;
+    else if (!inReview && since !== undefined) {
+      if (at - since >= minStayMs) return new Date(since).toISOString();
+      since = undefined;
+    }
+  }
+  return since !== undefined ? new Date(since).toISOString() : undefined;
+}
+
+/** the row's first stay in review from its spine's history (one `git log -G`), or undefined. */
+export function firstReviewStay(repoDir: string, rel: string, rowId: string, status: string): Promise<string | undefined> {
+  const abs = inside(repoDir, rel);
+  if (!abs) return Promise.resolve(undefined);
+  const line = rowsOf(abs)?.get(stripInline(rowId).toLowerCase());
+  if (!line) return Promise.resolve(undefined);
+  const s = stripInline(status).trim();
+  const c = cells(line);
+  const exact = c.findIndex((x, i) => i > 0 && x.trim() === s);
+  const col = exact >= 0 ? exact : c.findIndex((x, i) => i > 0 && !!word(s) && word(x) === word(s));
+  if (col < 0) return Promise.resolve(undefined);
+  const re = `^\\|[[:space:]]*${escapeRe(rowId)}[[:space:]]*\\|`;
+  return new Promise((resolve) => {
+    execFile("git", ["-C", repoDir, "log", "--reverse", "--no-merges", "-E", "--format=C %ct", "-p", "-U0", "-G", re, "--", rel], { timeout: 10_000, maxBuffer: 64 * 1024 * 1024 }, (err, stdout) => {
+      resolve(err ? undefined : firstReviewStayFromLog(stdout, rowId, col, c.length));
+    });
+  });
+}
+
 /**
  * Each row's inbox time, by id, waiting at most `budgetMs` in all (four lookups at a time). A row still being looked up
  * answers its last known time (`lastInboxSince`), so no list leaves out a time an earlier list had. E948-S231 iteration 2:
