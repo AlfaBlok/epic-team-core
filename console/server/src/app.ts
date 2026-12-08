@@ -2244,7 +2244,7 @@ export function createApp(
   });
   const ticketWatchMs = opts.ticketWatchMs ?? (opts.passive || process.env.VITEST || process.env.CONSOLE_STAGING === "1" ? 0 : 60_000);
   // E948-S294 iteration 4 (his vn_7ece2820: "so long as the database itself lives in the repo as a SQLite ... we can
-  // re-bootstrap this"): the ticket table saved into the home repo, at most every 15 min and only when a row moved
+  // re-bootstrap this"): the ticket table saved into the home repo, at the next tick after a state change (vn_1e93629b), quiet moves within 15 min
   const tf = opts.ticketFile ?? {};
   const ticketFileOn =
     tf.enabled ?? (ticketWatchMs > 0 && !opts.passive && !process.env.VITEST && process.env.CONSOLE_STAGING !== "1" && process.env.TICKET_FILE !== "0");

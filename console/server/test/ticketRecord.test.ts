@@ -122,7 +122,7 @@ describe("full detail on each ticket record", () => {
       const list = (await (await app.request("/api/tickets/queue")).json()) as { rows: Record<string, unknown>[]; repoFile: Record<string, unknown> };
       expect(list.rows[0]).not.toHaveProperty("detail");
       // off in tests: the saver never writes, and says so
-      expect(list.repoFile).toMatchObject({ path: TICKET_FILE_REL, savedAt: null, records: null, commit: null, everyMin: 15, enabled: false, pendingMoves: false });
+      expect(list.repoFile).toMatchObject({ path: TICKET_FILE_REL, savedAt: null, records: null, commit: null, everyMin: 15, stateEveryMin: 1, enabled: false, pendingMoves: false });
       db.close();
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
@@ -218,14 +218,62 @@ describe("the ticket table saved as a SQLite file in the home repo", () => {
     // a second move inside the next gap waits for it
     s.tick(5);
     s.queue.comment("one-offs/OX-S2", { by: "worker", text: "three lamps found" });
-    expect(await saver.maybeSave()).toEqual({ saved: false, why: "inside the gap" });
+    expect(await saver.maybeSave()).toEqual({ saved: false, why: "only quiet moves, inside the gap" });
     expect(calls).toHaveLength(2);
     s.tick(10);
     expect(await saver.maybeSave()).toMatchObject({ saved: true, moved: 1 });
     expect(calls).toHaveLength(3);
   });
 
-  it("a failed commit is tried again only after the gap", async () => {
+  it("a state change (a worker done) is saved at the next minute's tick, not after 15 minutes (vn_1e93629b)", async () => {
+    const s = seeded();
+    const dir = tmp("console-ticket-state-");
+    let n = 0;
+    const saver = createTicketFileSaver({ db: s.db, enabled: true, current: () => path.join(dir, TICKET_FILE_REL), commit: async (c) => (n++, c.write(dir), { ok: true }), minGapMs: 15 * 60_000, stateGapMs: 60_000, now: s.now, log: () => undefined });
+    expect(await saver.maybeSave()).toMatchObject({ saved: true });
+    // the worker finishes: its card reaches his inbox
+    s.tick(1);
+    s.queue.observe("one-offs/OX-S2", { state: "in_inbox", why: "card in review" });
+    expect(saver.status()).toMatchObject({ pendingStateMoves: 1, stateEveryMin: 1 });
+    expect(await saver.maybeSave()).toMatchObject({ saved: true, moved: 1 });
+    expect(n).toBe(2);
+    // two in the same minute: one commit at the next tick
+    s.queue.observe("one-offs/OX-S2", { state: "closed", why: "he closed it" });
+    expect(await saver.maybeSave()).toEqual({ saved: false, why: "inside the gap" });
+    s.tick(1);
+    expect(await saver.maybeSave()).toMatchObject({ saved: true });
+    expect(n).toBe(3);
+    expect(saver.status()).toMatchObject({ pendingStateMoves: 0, pendingMoves: false });
+  });
+
+  it("one writer, never blind: a file changed by anyone else is merged first, so the save adds only the console's delta", async () => {
+    const s = seeded();
+    const dir = tmp("console-ticket-foreign-");
+    const abs = path.join(dir, TICKET_FILE_REL);
+    const lines: string[] = [];
+    const saver = createTicketFileSaver({ db: s.db, enabled: true, current: () => abs, commit: async (c) => (c.write(dir), { ok: true }), stateGapMs: 60_000, now: s.now, log: (m) => lines.push(m) });
+    expect(await saver.maybeSave()).toMatchObject({ saved: true, records: 2 });
+    // someone else adds a ticket to the file in the repo while the console works
+    const other = openDb(":memory:");
+    const q2 = createTicketQueue(other, { now: s.now });
+    q2.file({ repo: "one-offs", code: "OX-S1", spine: "docs/spines/root.md", title: "three light laptops", urgent: true });
+    q2.file({ repo: "one-offs", code: "OX-S2", spine: "docs/spines/root.md", title: "a quiet desk lamp", urgent: false });
+    q2.file({ repo: "one-offs", code: "OX-S3", spine: "docs/spines/root.md", title: "a standing desk", urgent: false });
+    writeTicketFile(other, abs, s.now());
+    // and the console moves its own ticket
+    s.tick(1);
+    s.queue.observe(K, { state: "working", why: "a worker started" });
+    expect(await saver.maybeSave()).toMatchObject({ saved: true, records: 3 });
+    expect(lines.some((l) => l.includes("changed outside the console") && l.includes("1 missing tickets merged"))).toBe(true);
+    expect(saver.status().lastForeign).toMatchObject({ merged: 1 });
+    const f = new Database(abs, { readonly: true });
+    const states = Object.fromEntries((f.prepare("SELECT key, state FROM ticket_queue ORDER BY key").all() as { key: string; state: string }[]).map((r) => [r.key, r.state]));
+    f.close();
+    // the console's own ticket keeps the console's state (its live record), the other one's ticket is kept
+    expect(states).toMatchObject({ [K]: "working", "one-offs/OX-S3": "received" });
+  });
+
+  it("a failed commit is tried again after 5 minutes, not every minute", async () => {
     const s = seeded();
     let t = Date.parse("2026-12-07T21:00:00Z");
     let n = 0;
@@ -237,6 +285,9 @@ describe("the ticket table saved as a SQLite file in the home repo", () => {
     expect(n).toBe(1);
     expect(saver.status()).toMatchObject({ savedAt: null, lastError: "push refused", pendingMoves: true });
     expect(lines).toEqual([expect.stringContaining("save to data/tickets/tickets.db failed (push refused)")]);
+    t += 4 * 60_000;
+    expect(await saver.maybeSave()).toEqual({ saved: false, why: "push refused" });
+    expect(n).toBe(2);
   });
 
   it("off: never writes", async () => {

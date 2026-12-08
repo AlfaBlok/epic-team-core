@@ -14,8 +14,13 @@ import { ensureTicketQueue } from "./ticketQueue.js";
  *   - ticket_queue: every column of the console's table, every row but the TEST canary's, ORDER BY key;
  *   - ticket_queue_events: those rows' events, ORDER BY key, at;
  *   - meta(key, value): schema 1, saved_at, records, open, source console.
- * Built in a temp file beside it and renamed over it. Saved at most every TICKET_FILE_MIN_GAP_MS (15 min), and only when
- * a row moved; committed alone (that one path, `--no-verify`) and pushed by the console's spine writer (its guards, the
+ * Built in a temp file beside it and renamed over it. Iteration 5 (vn_1e93629b, 8 Dec: "I think we should commit the
+ * database as soon as ... the worker is done"): saved at the next watcher tick (within a minute) after any ticket changed
+ * state (a worker started or finished, a card reached his inbox, a ticket closed); a move with no state change (a deadline,
+ * a retry count, a row's text) waits at most TICKET_FILE_MIN_GAP_MS (15 min) or rides with the next state change.
+ * One writer only: the console, one save at a time, inside the checkout's git lock on a checkout synced with origin. Before
+ * it writes, it looks whether the file there is still its own last save; if anyone else changed it, the tickets it lacks
+ * are merged in first, so the commit adds only the console's delta (his "integrate the change before recommitting"). Committed alone (that one path, `--no-verify`) and pushed by the console's spine writer (its guards, the
  * checkout's git lock, its own clone, the push and its undo on a failed push). A console whose own table is empty imports
  * the file at start (bootstrap).
  */
@@ -23,6 +28,10 @@ import { ensureTicketQueue } from "./ticketQueue.js";
 export const TICKET_FILE_REL = "data/tickets/tickets.db";
 export const TICKET_FILE_SCHEMA = "1";
 export const TICKET_FILE_MIN_GAP_MS = Number(process.env.TICKET_FILE_MIN_GAP_MS ?? 15 * 60_000);
+/** a failed save (a refused push) is tried again after this long. */
+export const TICKET_FILE_RETRY_MS = 5 * 60_000;
+/** a state change saves at the next tick: at most one commit a minute however many tickets moved in it. */
+export const TICKET_FILE_STATE_GAP_MS = Number(process.env.TICKET_FILE_STATE_GAP_MS ?? 60_000);
 
 /** the row codes a commit message must not carry (the repo's hooks read a code as "this commit is that row's"). */
 export const ROW_CODE_IN = /\b(?!EPIC-)[A-Z][A-Z0-9]*-[A-Z]{0,2}\d+\b/;
@@ -39,6 +48,18 @@ export function movedMark(db: DB): string {
   return `${q.n}|${q.u}|${q.d}|${e.n}|${e.a}`;
 }
 
+/** how many state changes (events) of non-test rows were logged after `since` (all of them with no earlier save). */
+export function stateMovesSince(db: DB, since: string | undefined, afterEvent?: number): number {
+  // a real change of state only (from_state IS NOT to_state: a new ticket counts; a missed deadline's retry note does not)
+  const q = "SELECT COUNT(*) n FROM ticket_queue_events e JOIN ticket_queue q ON q.key = e.key WHERE q.test = 0 AND e.from_state IS NOT e.to_state";
+  // after a save in this process: by the events' own ids (two moves in the save's own millisecond are never missed)
+  if (afterEvent !== undefined) return (db.prepare(`${q} AND e.rowid > ?`).get(afterEvent) as { n: number }).n;
+  return (since ? (db.prepare(`${q} AND e.at > ?`).get(since) as { n: number }) : (db.prepare(q).get() as { n: number })).n;
+}
+
+/** the newest event's id in the console's table (0 with none). */
+export const lastEventId = (db: DB): number => (db.prepare("SELECT IFNULL(MAX(rowid), 0) n FROM ticket_queue_events").get() as { n: number }).n;
+
 /** how many non-test rows moved after `since` (all of them when there is no earlier save). */
 export function movedSince(db: DB, since: string | undefined): number {
   if (!since) return (db.prepare("SELECT COUNT(*) n FROM ticket_queue WHERE test = 0").get() as { n: number }).n;
@@ -50,6 +71,8 @@ export interface SavedFile {
   open: number;
   savedAt: string;
   mark: string;
+  /** the console's newest event id when the file was written. */
+  eventId: number;
 }
 
 /**
@@ -62,6 +85,7 @@ export function writeTicketFile(db: DB, abs: string, at: Date = new Date()): Sav
   const tmp = `${abs}.tmp-${process.pid}`;
   for (const f of [tmp, `${tmp}-journal`, `${tmp}-wal`, `${tmp}-shm`]) fs.rmSync(f, { force: true });
   const mark = movedMark(db);
+  const eventId = lastEventId(db);
   const qCols = columnsOf(db, "ticket_queue");
   const eCols = columnsOf(db, "ticket_queue_events");
   const rows = db.prepare("SELECT * FROM ticket_queue WHERE test = 0 ORDER BY key").all() as Record<string, unknown>[];
@@ -95,7 +119,7 @@ export function writeTicketFile(db: DB, abs: string, at: Date = new Date()): Sav
   }
   fs.renameSync(tmp, abs);
   for (const f of [`${tmp}-journal`, `${tmp}-wal`, `${tmp}-shm`]) fs.rmSync(f, { force: true });
-  return { records: rows.length, open, savedAt, mark };
+  return { records: rows.length, open, savedAt, mark, eventId };
 }
 
 /** the file's meta and fingerprint, or undefined when it is missing or unreadable. */
@@ -121,7 +145,18 @@ export function readTicketFileMeta(abs: string): { savedAt?: string; records: nu
 export function bootstrapFromFile(db: DB, abs: string): number {
   ensureTicketQueue(db);
   const have = (db.prepare("SELECT COUNT(*) n FROM ticket_queue WHERE test = 0").get() as { n: number }).n;
-  if (have > 0 || !fs.existsSync(abs)) return 0;
+  if (have > 0) return 0;
+  return mergeMissingFromFile(db, abs);
+}
+
+/**
+ * the tickets of the repo file the console's table does not hold yet, with their events, imported (INSERT OR IGNORE: a
+ * ticket the console holds keeps its own record, the console's table being the live one). Used at start on an empty
+ * table and before each save when someone else changed the file. Returns how many tickets it imported.
+ */
+export function mergeMissingFromFile(db: DB, abs: string): number {
+  ensureTicketQueue(db);
+  if (!fs.existsSync(abs)) return 0;
   const f = new Database(abs, { readonly: true, fileMustExist: true });
   try {
     const mine = new Set(columnsOf(db, "ticket_queue").map((c) => c.name));
@@ -134,9 +169,9 @@ export function bootstrapFromFile(db: DB, abs: string): number {
     const insE = db.prepare(`INSERT INTO ticket_queue_events (${eCols.join(", ")}) VALUES (${eCols.map((c) => `@${c}`).join(", ")})`);
     let n = 0;
     db.transaction(() => {
-      for (const r of rows) n += insQ.run(r).changes;
-      // the events of the rows just imported (a row that was there already keeps its own log)
-      const keys = new Set(rows.map((r) => r.key as string));
+      // only the rows just imported get the file's events (a row that was there already keeps its own log)
+      const keys = new Set<string>();
+      for (const r of rows) if (insQ.run(r).changes) (n++, keys.add(r.key as string));
       for (const e of events) if (keys.has(e.key as string)) insE.run(e);
     })();
     return n;
@@ -162,7 +197,14 @@ export interface TicketFileStatus {
   commit: string | null;
   /** rows moved since the last save. */
   pendingMoves: boolean;
+  /** state changes waiting for the next tick's save. */
+  pendingStateMoves: number;
+  /** quiet moves (no state change) are saved within this many minutes. */
   everyMin: number;
+  /** a state change is saved within this many minutes (the watcher's tick). */
+  stateEveryMin: number;
+  /** the last time the file in the repo was not the console's own last save, and what was merged in. */
+  lastForeign?: { at: string; merged: number };
   enabled: boolean;
   lastError?: string;
 }
@@ -178,6 +220,7 @@ export interface TicketFileSaverOptions {
   /** write + commit + push (production: the spine writer's scaffold, verify off). */
   commit: TicketFileCommitter;
   minGapMs?: number;
+  stateGapMs?: number;
   now?: () => Date;
   log?: (m: string) => void;
 }
@@ -189,11 +232,13 @@ export interface TicketFileSaverOptions {
 export function createTicketFileSaver(o: TicketFileSaverOptions) {
   const rel = o.rel ?? TICKET_FILE_REL;
   const gap = o.minGapMs ?? TICKET_FILE_MIN_GAP_MS;
+  const stateGap = o.stateGapMs ?? TICKET_FILE_STATE_GAP_MS;
   const now = () => (o.now?.() ?? new Date()).getTime();
   const log = o.log ?? ((m: string) => console.log(m));
-  let last: { at: number; savedAt?: string; records?: number; mark?: string; sha?: string } | undefined;
+  let last: { at: number; savedAt?: string; records?: number; mark?: string; sha?: string; eventId?: number } | undefined;
   let tried = 0;
   let lastError: string | undefined;
+  let lastForeign: { at: string; merged: number } | undefined;
   let running: Promise<SaveResult> | undefined;
   let seeded = false;
 
@@ -209,10 +254,15 @@ export function createTicketFileSaver(o: TicketFileSaverOptions) {
   async function save(): Promise<SaveResult> {
     seed();
     const t = now();
-    // at most once a gap: a save (or a failed try) starts the gap again
-    if (Math.max(last?.at ?? 0, tried) + gap > t) return { saved: false, why: "inside the gap" };
+    const since = Math.max(last?.at ?? 0, tried);
+    // a state change (a worker done, a card in his inbox, a close) saves at the next tick; a quiet move waits the long gap.
+    // A save starts both gaps again; a failed try is tried again after 5 minutes (never a commit attempt every minute).
+    if (since + stateGap > t) return { saved: false, why: "inside the gap" };
+    if (lastError && tried + Math.min(gap, TICKET_FILE_RETRY_MS) > t) return { saved: false, why: "inside the gap" };
     const mark = movedMark(o.db);
     if (last?.mark === mark) return { saved: false, why: "nothing moved" };
+    const states = stateMovesSince(o.db, last?.savedAt, last?.eventId);
+    if (!states && since + gap > t) return { saved: false, why: "only quiet moves, inside the gap" };
     tried = t;
     const moved = movedSince(o.db, last?.savedAt);
     const open = (o.db.prepare("SELECT COUNT(*) n FROM ticket_queue WHERE test = 0 AND state != 'closed'").get() as { n: number }).n;
@@ -222,7 +272,18 @@ export function createTicketFileSaver(o: TicketFileSaverOptions) {
         rel,
         msg: saveMessage(moved, open),
         body: `The console's ticket table (${rel}): every ticket but the TEST canary's, with its events, saved for search and re-bootstrap. Written only by the console.`,
-        write: (repoDir) => (saved = writeTicketFile(o.db, path.join(repoDir, rel), new Date(now()))),
+        write: (repoDir) => {
+          const abs = path.join(repoDir, rel);
+          // one writer, but never blind: the file in the synced checkout should be our own last save. If anyone else
+          // changed it, the tickets we lack are merged in first, so this commit carries only our delta on top.
+          const there = last?.mark ? readTicketFileMeta(abs) : undefined;
+          if (there && (there.mark !== last?.mark || there.savedAt !== last?.savedAt)) {
+            const merged = mergeMissingFromFile(o.db, abs);
+            lastForeign = { at: new Date(now()).toISOString(), merged };
+            log(`ticket table: ${rel} was changed outside the console since its last save; ${merged} missing tickets merged in before saving`);
+          }
+          return (saved = writeTicketFile(o.db, abs, new Date(now())));
+        },
       })
       .catch((e: Error) => ({ ok: false, reason: e.message }) as { ok: boolean; sha?: string; reason?: string });
     if (!r.ok || !saved) {
@@ -231,7 +292,7 @@ export function createTicketFileSaver(o: TicketFileSaverOptions) {
       return { saved: false, why: lastError };
     }
     lastError = undefined;
-    last = { at: t, savedAt: saved.savedAt, records: saved.records, mark: saved.mark, ...(r.sha ? { sha: r.sha } : {}) };
+    last = { at: t, savedAt: saved.savedAt, records: saved.records, mark: saved.mark, eventId: saved.eventId, ...(r.sha ? { sha: r.sha } : {}) };
     log(`ticket table: saved ${saved.records} tickets (${moved} moved, ${saved.open} open) to ${rel}${r.sha ? ` in ${r.sha}` : ""}`);
     return { saved: true, records: saved.records, open: saved.open, moved, ...(r.sha ? { sha: r.sha } : {}) };
   }
@@ -257,13 +318,24 @@ export function createTicketFileSaver(o: TicketFileSaverOptions) {
       records: last?.records ?? null,
       commit: last?.sha ?? null,
       pendingMoves: pending,
+      pendingStateMoves: o.enabled && last ? safe(() => stateMovesSince(o.db, last?.savedAt, last?.eventId)) : 0,
       everyMin: Math.round(gap / 60_000),
+      stateEveryMin: Math.max(1, Math.round(stateGap / 60_000)),
+      ...(lastForeign ? { lastForeign } : {}),
       enabled: o.enabled,
       ...(lastError ? { lastError } : {}),
     };
   }
 
   return { maybeSave, status };
+}
+
+function safe(f: () => number): number {
+  try {
+    return f();
+  } catch {
+    return 0;
+  }
 }
 
 export type SaveResult = { saved: true; records: number; open: number; moved: number; sha?: string } | { saved: false; why: string };
