@@ -120,7 +120,7 @@ import { createTicketWatch, workerRunOf, type TicketWatchReport } from "./ticket
 import { bootstrapFromFile, createTicketFileSaver, TICKET_FILE_REL, type TicketFileCommitter } from "./tickets/ticketFile.js";
 import { firstReviewStay } from "./review/inboxSince.js";
 import { rowLabelledUrgent } from "./review/ready.js";
-import { lastCommitStep, urgentFromQueue, workerOfTicket, type HeldCard, type UrgentInWork } from "./review/urgentInWork.js";
+import { inProgressFrom, lastCommitStep, urgentFromQueue, workerOfTicket, type HeldCard, type UrgentInWork } from "./review/urgentInWork.js";
 import { type ScorecardsBody, applyLiveKeyResults, buildScorecards, createGreenHistory, createSpineFileReader, createWorkFinder, spineSignature } from "./scorecards.js";
 import { objectiveCardText, tablesSignature } from "./objectivesStore.js";
 // registers the "scorecards" off job here too (the main thread runs it when the tree worker cannot)
@@ -2660,6 +2660,23 @@ export function createApp(
     });
     const body = { rows };
     if (!test) urgentMemo = { at: Date.now(), body };
+    return c.json(body);
+  });
+  // E948-S313 (the owner's voice note vn_9d46f507, 8 Dec 23:49Z: "a section in the inbox which shows all the things that are
+  // cooking ... if it's a ticket that is marked urgent, then those show in the urgent section, but otherwise, they're in this
+  // in progress"): every ticket in work that is not urgent, for his inbox's In progress section. The ticket queue's open
+  // normal tickets, then every other ticket a worker holds a live claim on. The home world's only (routeScope); kept 20 s.
+  let inProgressMemo: { at: number; body: { rows: UrgentInWork[] } } | undefined;
+  api.get("/in-progress", (c) => {
+    const test = c.req.query("test") === "1";
+    if (inProgressMemo && Date.now() - inProgressMemo.at < 20_000 && !test) return c.json(inProgressMemo.body);
+    const rows = inProgressFrom(ticketQueue.list({ open: true, test }), ticketIndex().tickets({ open: true }), {
+      test,
+      world: homeWorld(),
+      lastStep: (t) => lastCommitStep(resolveRepo(read.reposRoot, t.repo)?.path, t.id),
+    });
+    const body = { rows };
+    if (!test) inProgressMemo = { at: Date.now(), body };
     return c.json(body);
   });
   // an objective's one where-we-are: docs/scorecards/<id>.md beside its key results, the top of its Context tab.

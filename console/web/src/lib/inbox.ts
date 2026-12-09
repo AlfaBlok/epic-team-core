@@ -167,7 +167,11 @@ export function useBlocked(status: { items?: PendingItem[] } | undefined, o: { k
 export function useReviewCards(o: { keep?: Keep } = {}) {
   const { data: listedAll, error, loading } = useReviewList();
   // E948-S306: an urgent request back in work is its grey line in Urgent; its old card, a quiet kept line, is on no list and in no count
-  const inWork = useSharedQuery<{ rows: UrgentInWorkRef[] }>("urgent-in-work", () => api.listUrgentInWork(), { tag: "inbox" }).data?.rows;
+  const urgentInWork = useSharedQuery<{ rows: UrgentInWorkRef[] }>("urgent-in-work", () => api.listUrgentInWork(), { tag: "inbox" }).data?.rows;
+  // E948-S313 (his note on the row, 9 Dec ~00:14Z: "what does it mean that it's being reworked? ... why does it happen?"): the
+  // same for every other ticket in work; it shows in In progress (or Sent back, in progress), never as a line waiting on him
+  const cooking = useSharedQuery<{ rows: UrgentInWorkRef[] }>("in-progress", () => api.listInProgress(), { tag: "inbox" }).data?.rows;
+  const inWork = useMemo(() => (urgentInWork || cooking ? [...(urgentInWork ?? []), ...(cooking ?? [])] : undefined), [urgentInWork, cooking]);
   const listed = useMemo(() => withoutQuietInWork(listedAll, inWork), [listedAll, inWork]);
   // with the Gap finder switched off, its cards are on no list and in no count.
   const gapFinder = useGapFinder();

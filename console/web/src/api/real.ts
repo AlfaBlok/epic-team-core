@@ -612,6 +612,7 @@ export function createRealClient(): ApiClient {
     getBook: () => call("GET", "/book"),
     listReviewItems: (q) => call("GET", `/review-items${q?.state ? qs({ state: q.state }) : ""}`),
     listUrgentInWork: () => call("GET", "/urgent/in-work"),
+    listInProgress: () => call("GET", "/in-progress"),
     compactNow: () => call("POST", "/inbox/compact/now"),
     compactNowStatus: () => call("GET", "/inbox/compact/now"),
     snoozeReviewItem: (id, input) => press("POST", `/review-items/${encodeURIComponent(id)}/snooze`, input),

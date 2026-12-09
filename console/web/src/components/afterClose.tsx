@@ -20,7 +20,7 @@ import { cardPage, shortTo, useAnswerVoice } from "@/voice/AnswerVoice";
  * a voice note (Send sends it at once, like a card's own box), filed to the card's row or ask and sent to its owner, who
  * may change the decision (a new round). Saved first: the box says so at once and the console writes it in the background.
  */
-export function ThoughtBox({ card, label, onSent, onCancel, testid = "thought", stage, placeholder = "Anything: a last thought, a change, even a different decision.", sendLabel = "Send to the owner", sentLabel = "Sent. The owner reads it and acts on it." }: { card: ClosedCardRef & { title: string }; label: string; onSent?: () => void; onCancel?: () => void; testid?: string; /** E948-S289: `in_work` for a row still being built; E948-S295: `urgent` for an urgent request in work (straight to its worker) */ stage?: "in_work" | "urgent"; placeholder?: string; sendLabel?: string; sentLabel?: string }) {
+export function ThoughtBox({ card, label, onSent, onCancel, testid = "thought", stage, placeholder = "Anything: a last thought, a change, even a different decision.", sendLabel = "Send to the owner", sentLabel = "Sent. The owner reads it and acts on it." }: { card: ClosedCardRef & { title: string }; label: string; onSent?: () => void; onCancel?: () => void; testid?: string; /** E948-S289: `in_work` for a row still being built; E948-S295: `urgent` for an urgent request in work (straight to its worker) */ stage?: "in_work" | "urgent" | "in_progress"; placeholder?: string; sendLabel?: string; sentLabel?: string }) {
   const [text, setText] = useState("");
   const [state, setState] = useState<{ s: "sending" | "sent" } | { s: "failed"; why: string }>();
   const sending = state?.s === "sending";

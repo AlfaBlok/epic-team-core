@@ -51,7 +51,7 @@ const commentIn = cardIn.extend({ text: z.string().max(COMMENT_MAX), attachments
   /** `on_card` = a note he left with a card's own button that could not take it (the row had moved on, the
    * press refused): it lands on the row as his note on that card, never "after he closed it" and never a refusal. */
   /** `urgent` = his comment on an urgent request still in work (E948-S295): it goes straight into the running worker's thread. */
-  stage: z.enum(["closed", "in_work", "on_card", "urgent"]).optional(),
+  stage: z.enum(["closed", "in_work", "on_card", "urgent", "in_progress"]).optional(),
 });
 const reopenIn = cardIn.extend({ kind: z.literal("review").default("review"), /** the card's id (orders it after the close it undoes) */ id: z.string().max(80).optional() });
 
@@ -163,9 +163,12 @@ export function createAfterClose(o: AfterCloseOptions) {
     const what = c.kind === "ask" ? `ask ${ref}` : `row ${ref}`;
     // a card he sent back stays on his inbox while it is reworked, and his notes on it reach the round in work
     const urgent = c.stage === "urgent";
-    const inWork = c.stage === "in_work" || urgent;
+    // E948-S313: his comment on a ticket in work from his inbox's In progress section, steered like an urgent one
+    const cooking = c.stage === "in_progress";
+    const steer = urgent || cooking;
+    const inWork = c.stage === "in_work" || steer;
     const onCard = c.stage === "on_card";
-    const when = urgent ? "while his urgent request is in work" : inWork ? "while its next round is in work" : onCard ? "on its card" : "after he closed it";
+    const when = urgent ? "while his urgent request is in work" : cooking ? "while it is in work (his In progress section)" : inWork ? "while its next round is in work" : onCard ? "on its card" : "after he closed it";
     const note = inWork || onCard;
     const w = await o.writer.edit({
       repoDir: at.dir,
@@ -183,7 +186,7 @@ export function createAfterClose(o: AfterCloseOptions) {
             : onCard
               ? "his note from the card's own button, which could not take it as a press: the row's owner answers every point of it"
               : "it may change his decision: the owner reads it and acts on it (a new round, a follow-up row, or a reply); the answered line stays as he left it",
-          evidence: urgent ? "console comment on an urgent request in work" : inWork ? "console note on a sent-back card" : onCard ? "console note kept from a card button" : "console Add comment",
+          evidence: urgent ? "console comment on an urgent request in work" : cooking ? "console comment on a ticket in work" : inWork ? "console note on a sent-back card" : onCard ? "console note kept from a card button" : "console Add comment",
           revisit: "when the owner has acted on it",
         });
         return t === undefined
@@ -200,10 +203,10 @@ export function createAfterClose(o: AfterCloseOptions) {
         /* the spine line is the record */
       }
     }
-    if (urgent && o.steerWorker) {
+    if (steer && o.steerWorker) {
       // E948-S295: his words reach the worker on the ticket now, in its own thread; the spine line above stays the record
       const run = await o
-        .steerWorker(c.repo, ref, [`${by}'s comment on ${ref}${c.title ? ` ("${cell(c.title)}")` : ""}, from his inbox's Urgent section while you work on it (written in ${c.path} Decisions${w.sha ? `, commit ${w.sha}` : ""}):`, words, "Take it into this round now and answer every point of it in the result."].join("\n\n"))
+        .steerWorker(c.repo, ref, [`${by}'s comment on ${ref}${c.title ? ` ("${cell(c.title)}")` : ""}, from his inbox's ${urgent ? "Urgent" : "In progress"} section while you work on it (written in ${c.path} Decisions${w.sha ? `, commit ${w.sha}` : ""}):`, words, "Take it into this round now and answer every point of it in the result."].join("\n\n"))
         .catch(() => undefined);
       if (run) return { ...(w.sha ? { sha: w.sha } : {}), steered: run };
     }
@@ -212,7 +215,9 @@ export function createAfterClose(o: AfterCloseOptions) {
       [
         `${by} added a ${note ? "note" : "comment"} on ${what}${c.title ? ` ("${cell(c.title)}")` : ""} in ${c.repo} ${c.path} ${when} (written as a Decisions row${w.sha ? ` in commit ${w.sha}` : ""}).`,
         `His words: ${words}`,
-        ...(urgent
+        ...(cooking
+          ? [`It is a ticket in work, shown in his inbox's In progress section, and no worker was running on it to take his words. Hand them to the worker on ${ref} now (start the round with them when none runs), never open a second row for them, and answer every point of them in its result.`]
+          : urgent
           ? [`It is his urgent request, still in work, and no worker was running on it to take his words. Hand them to the worker on ${ref} now (start the round with them when none runs), never open a second row for them, and bring its result card to his Urgent answering every point.`]
           : inWork
           ? [`He sent this card back and it is still on his inbox, marked in progress: this is more input for the round being built. Hand his words to the worker on ${ref} now (a running worker: send them to its thread; none running: start the round with them), never open a second row for them, and bring the card back to his review answering every point.`]

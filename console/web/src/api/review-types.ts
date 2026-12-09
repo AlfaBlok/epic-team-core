@@ -381,6 +381,8 @@ export interface UrgentInWork {
   stage: "filed" | "in work" | "stuck" | "checking";
   stageText: string;
   worker?: string;
+  /** E948-S313: the persona holding it when no run does. */
+  who?: string;
   filedAt?: string;
   /** E948-S148: when THIS round was asked (his newest request or the reopen); "asked" shows it, never the first request. */
   askedAt?: string;

@@ -14,7 +14,7 @@ import { ThoughtBox } from "@/components/afterClose";
  * asked, its stage, the worker on it and its last step, refreshed with the inbox. It goes the moment that row's own
  * result card is in his inbox. It asks nothing of him, so it is drawn but never counted in a pill.
  */
-const STEP_WORD: Record<UrgentInWork["stage"], string> = { filed: "Filed", "in work": "In work", stuck: "Stuck", checking: "Checking" };
+export const STEP_WORD: Record<UrgentInWork["stage"], string> = { filed: "Filed", "in work": "In work", stuck: "Stuck", checking: "Checking" };
 
 /** the urgent rows still in work whose result card is not yet in the inbox (a quiet kept line is not a result card). */
 export function stillInWork(rows: UrgentInWork[] | undefined, reviews: Pick<ReviewItem, "ref" | "repo" | "kept" | "face">[] | undefined): UrgentInWork[] {
@@ -29,7 +29,7 @@ export function useUrgentInWork() {
   return { rows: q.error ? [] : reviews ? stillInWork(q.data?.rows, reviews) : [], ready: !!q.data || !!q.error };
 }
 
-const workerName = (run?: string) => (run ? `Worker ${run.replace(/^run_/, "").slice(0, 8)}` : "No worker yet");
+export const workerName = (run?: string) => (run ? `Worker ${run.replace(/^run_/, "").slice(0, 8)}` : "No worker yet");
 
 /**
  * E948-S295 (the owner's chat 7 Dec ~20:30Z, with a screenshot: the on-its-way cards looked like cards and sat above the

@@ -24,6 +24,7 @@ import { DeskCall } from "@/voice/DeskCall";
 import { Empty, ErrorBox, Loading, OutcomeBadge, PageHeader, PHONE_TAP, RelTime } from "@/components/common";
 import { WaitingOnYou } from "@/components/waiting";
 import { ClosedGoalsFold, InboxDecisions, InboxDoneForReview, InboxSnoozedReviews, InboxUrgent } from "@/components/review";
+import { InboxInProgress } from "@/components/inProgress";
 import { FoldSection, InboxPlace, LandFolded, useSectionOpen } from "@/components/homeSection";
 import { useInboxPlace } from "@/lib/inboxPlace";
 import { InboxNewLine } from "@/components/InboxNewLine";
@@ -471,6 +472,12 @@ export function TeamPage({
                 <InboxSentBack />
               </Slot>
             )}
+            {/* E948-S313 (vn_9d46f507): every ticket in work that is not urgent, one grey line each, a comment to its worker */}
+            {keeps.review && (
+              <Slot name="social-in-progress">
+                <InboxInProgress />
+              </Slot>
+            )}
             {keeps.kinds.length > 0 && (
               <Slot name="social-team-cards">
                 <InboxIdeasAndDigests kinds={keeps.kinds} scorecard={scorecardId} />
@@ -566,6 +573,12 @@ export function TeamPage({
             {keeps.review && (
               <Slot name="sent-back">
                 <InboxSentBack />
+              </Slot>
+            )}
+            {/* E948-S313 (vn_9d46f507): every ticket in work that is not urgent, one grey line each, a comment to its worker */}
+            {keeps.review && (
+              <Slot name="in-progress">
+                <InboxInProgress />
               </Slot>
             )}
             {keeps.kinds.length > 0 && (

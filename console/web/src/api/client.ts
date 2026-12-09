@@ -723,6 +723,8 @@ export interface ApiClient {
   listReviewItems(q?: { state?: "snoozed" | "pending" | "backlog" }): Promise<ReviewItem[]>;
   /** E948-S289: the requests filed URGENT still on their way, for the status cards in Urgent. */
   listUrgentInWork(): Promise<{ rows: UrgentInWork[] }>;
+  /** E948-S313: every ticket in work that is not urgent (GET /api/in-progress), for his inbox's In progress section. */
+  listInProgress(): Promise<{ rows: UrgentInWork[] }>;
   /** E948-S248 the inbox's Compact now button: this world's merge pass now (start) and its last run (read). */
   compactNow(): Promise<CompactNowRun>;
   compactNowStatus(): Promise<CompactNowRun>;
@@ -740,7 +742,7 @@ export interface ApiClient {
   undoAnswer(responseId: string): Promise<{ undone: true; itemId: string }>;
   reopenReviewRow(card: ClosedCardRef & { /** the card's id: it lands after the close it undoes */ id?: string }): Promise<{ status: "review"; sha?: string }>;
   /** Add a last thought / Add comment: his words on a closed card, to its row or ask owner (spine first, then a wake). */
-  commentClosedCard(input: ClosedCardRef & { text: string; attachments?: string[]; via?: "text" | "voice"; stage?: "closed" | "in_work" | "on_card" | "urgent" }): Promise<{ sha?: string; woke?: string; wakeError?: string; steered?: string }>;
+  commentClosedCard(input: ClosedCardRef & { text: string; attachments?: string[]; via?: "text" | "voice"; stage?: "closed" | "in_work" | "on_card" | "urgent" | "in_progress" }): Promise<{ sha?: string; woke?: string; wakeError?: string; steered?: string }>;
   /** every card he sent back that is not back in review yet (the Inbox's Sent back, in progress). */
   listSentBackCards?(): Promise<SentBackCard[]>;
   /** the cards he closed in the last 30 days (Team home's Recently closed). */

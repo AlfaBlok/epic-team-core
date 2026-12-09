@@ -1780,6 +1780,9 @@ const mockMail = () => ({
     async listUrgentInWork() {
       return ok({ rows: [] as UrgentInWork[] });
     },
+    async listInProgress() {
+      return ok({ rows: [] as UrgentInWork[] });
+    },
     async listReviewItems(q?: { state?: "snoozed" | "pending" | "backlog" }) {
       const snoozed = (i: ReviewItem) => !!i.snoozedUntil && Date.parse(i.snoozedUntil) > Date.now();
       if (q?.state === "pending") return ok(reviewItems.filter((i) => i.state === "pending_live"));

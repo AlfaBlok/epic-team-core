@@ -49,6 +49,8 @@ export interface UrgentInWork {
    * Past dueAt with no result card in his inbox: the card says it is late and why, and takes his reply.
    */
   late?: { why: string };
+  /** E948-S313: the persona holding it when no run does (its Owner cell, e.g. "Delivery manager"). */
+  who?: string;
   /** E948-S294 (additive): the ticket queue's state, this step's deadline, the tries used, on the stuck list. */
   state?: QueueTicket["state"];
   deadlineAt?: string;
@@ -171,12 +173,12 @@ export function lastCommitStep(dir: string | undefined, code: string): UrgentInW
  */
 export function urgentFromQueue(
   rows: QueueTicket[],
-  o: { now?: number; tickets?: Map<string, Ticket>; held?: (repo: string, code: string) => HeldCard | undefined; lastStep?: (t: Ticket) => UrgentInWork["lastStep"]; test?: boolean; world?: string } = {},
+  o: { now?: number; tickets?: Map<string, Ticket>; held?: (repo: string, code: string) => HeldCard | undefined; lastStep?: (t: Ticket) => UrgentInWork["lastStep"]; test?: boolean; world?: string; urgency?: QueueTicket["urgency"] } = {},
 ): UrgentInWork[] {
   const now = o.now ?? Date.now();
   const out: UrgentInWork[] = [];
   for (const q of rows) {
-    if (q.urgency !== "urgent" || (q.test && !o.test)) continue;
+    if (q.urgency !== (o.urgency ?? "urgent") || (q.test && !o.test)) continue;
     if (q.state !== "received" && q.state !== "working" && q.state !== "answer_ready") continue;
     const t = o.tickets?.get(q.id) ?? o.tickets?.get(ticketKey(q.repo, q.code));
     if (o.world && !q.test && t?.world && t.world !== o.world) continue;
@@ -184,6 +186,7 @@ export function urgentFromQueue(
     if (snooze && Date.parse(/T/.test(snooze) ? snooze.replace(/Z?$/, "Z") : `${snooze}T00:00Z`) > now) continue;
     const stage: UrgentStage = q.state === "received" ? "filed" : q.state === "answer_ready" ? "checking" : t && stageOfTicket(t) === "stuck" ? "stuck" : "in work";
     const worker = RUN_ID.exec(q.owner)?.[0] ?? RUN_ID.exec(t?.owner ?? "")?.[0];
+    const who = worker ? undefined : ownerWord(q.owner || t?.owner || undefined);
     const step = t ? o.lastStep?.(t) : undefined;
     const dead = !!q.deadAt;
     const late = !!q.staleSince || dead || (!!q.deadlineAt && now > Date.parse(q.deadlineAt));
@@ -197,7 +200,7 @@ export function urgentFromQueue(
       name: q.roundName ?? urgentName(q.title),
       stage,
       stageText: STAGE_TEXT[stage],
-      ...(worker ? { worker } : {}),
+      ...(worker ? { worker } : who ? { who } : {}),
       filedAt: q.filedAt,
       askedAt: q.roundAt ?? q.filedAt,
       ...(step ? { lastStep: step } : {}),
@@ -210,6 +213,69 @@ export function urgentFromQueue(
       attempts: q.attempts,
       dead,
     });
+  }
+  return out.sort((a, b) => (b.askedAt ?? "").localeCompare(a.askedAt ?? ""));
+}
+
+/** a plain owner word (a persona's name) from an Owner cell, never a run id, a date or "unassigned". */
+function ownerWord(owner?: string): string | undefined {
+  const w = (owner ?? "").split(/\s+[—-]\s+/)[0].trim();
+  if (!w || RUN_ID.test(w) || /^(unassigned|none|—|-)$/i.test(w) || w.length > 40) return undefined;
+  return w;
+}
+
+/** a ticket's plain name: its "One-off:" or "URGENT:" label cut, then up to its first stop (urgentName). */
+export function workName(title: string): string {
+  return urgentName(title.replace(/^\s*one-off\b[^:]{0,24}:\s*/i, ""));
+}
+
+/**
+ * E948-S313 (the owner's voice note vn_9d46f507, 8 Dec 23:49Z: "a section in the inbox which shows all the things that are
+ * cooking. It's not waiting on me ... if it's a ticket that is marked urgent, then those show in the urgent section, but
+ * otherwise, they're in this in progress"). Every ticket in work that is NOT urgent, one entry each, for his inbox's In
+ * progress section: the ticket queue's open normal tickets (received, working, answer_ready), then every other ticket a
+ * worker holds a live claim on (the ticket index's lease). Urgent ones stay in Urgent (urgentFromQueue).
+ */
+export function inProgressFrom(
+  rows: QueueTicket[],
+  open: Ticket[],
+  o: { now?: number; held?: (repo: string, code: string) => HeldCard | undefined; lastStep?: (t: Ticket) => UrgentInWork["lastStep"]; test?: boolean; world?: string } = {},
+): UrgentInWork[] {
+  const now = o.now ?? Date.now();
+  const tickets = new Map(open.map((t) => [ticketKey(t.repo, t.id), t]));
+  const urgentKeys = new Set(rows.filter((q) => q.urgency === "urgent").map((q) => ticketKey(q.repo, q.code)));
+  const byKey = new Map(rows.map((q) => [ticketKey(q.repo, q.code), q]));
+  const out = urgentFromQueue(rows, { ...o, now, tickets, urgency: "normal" }).map(({ late: _l, dueAt: _d, ...x }) => {
+    const q = byKey.get(ticketKey(x.repo, x.code));
+    return { ...x, name: q?.roundName ?? workName(q?.title ?? x.name) } as UrgentInWork;
+  });
+  const have = new Set([...out.map((r) => ticketKey(r.repo, r.code)), ...rows.map((q) => ticketKey(q.repo, q.code))]);
+  for (const t of open) {
+    const key = ticketKey(t.repo, t.id);
+    if (have.has(key) || urgentKeys.has(key)) continue;
+    if (o.world && t.world && t.world !== o.world) continue;
+    const lease = t.lease_until ? Date.parse(/Z$/.test(t.lease_until) ? t.lease_until : `${t.lease_until}Z`) : NaN;
+    if (!(lease > now)) continue;
+    const worker = workerOfTicket([t], t.repo, t.id);
+    if (!worker) continue;
+    // an URGENT-labelled row belongs to Urgent, never here
+    if (t.title && rowLabelledUrgent(t.title)) continue;
+    const stage = stageOfTicket(t) ?? "in work";
+    const step = o.lastStep?.(t);
+    out.push({
+      repo: t.repo,
+      code: t.id,
+      name: workName(t.title ?? t.id),
+      stage,
+      stageText: STAGE_TEXT[stage],
+      worker,
+      ...(t.made ? { filedAt: t.made } : {}),
+      ...(t.made ? { askedAt: t.made } : {}),
+      ...(step ? { lastStep: step } : {}),
+      ...(t.link && /^https?:\/\//.test(t.link) ? { link: t.link } : {}),
+      ...(t.spine ? { spine: t.spine } : {}),
+    });
+    have.add(key);
   }
   return out.sort((a, b) => (b.askedAt ?? "").localeCompare(a.askedAt ?? ""));
 }
