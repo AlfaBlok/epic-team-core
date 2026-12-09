@@ -5,7 +5,7 @@ import { FINISH_THE_JOB_RULE, REPO_IS_SOURCE_RULE, STEPS_PAGE_RULE, VISUAL_FIRST
 import { WORKER_FINISH_RULE, WORKER_TIER_RULE } from "./prompts.js";
 import { deckBriefLine } from "../wakePrompt.js";
 import { mainHost, workerHost } from "../identity.js";
-import { CONTEXT_HEAD } from "./ticketContext.js";
+import { CONTEXT_HEAD, OBJECTIVE_INDEX_HEAD } from "./ticketContext.js";
 
 /**
  * the worker route below refuses
@@ -71,12 +71,14 @@ export const worktreeLine = (path: string): string =>
   `Your thread starts in your own worktree ${path}, made for this run from origin/main: work and commit only there (it is your worktree for any worktree step the brief names), never in the repo's shared checkout, whose pre-commit hook refuses a worker's commit.`;
 
 /** The first message of the worker's thread: the manager's brief plus how this worker reports (it has no parent thread). */
-export function workerMessage(o: { base: string; runId: string; parentRunId: string; ticket: string; brief: string; deckUrl?: string; where?: string; context?: string; newest?: string }): string {
+export function workerMessage(o: { base: string; runId: string; parentRunId: string; ticket: string; brief: string; deckUrl?: string; where?: string; context?: string; newest?: string; index?: string }): string {
   const h = "-H 'content-type: application/json'";
   const brief = o.brief.split("<child run id>").join(o.runId);
   return [
     // the milestone's deck first, unless the manager's brief already names it.
     ...(o.deckUrl && !brief.includes(o.deckUrl) ? [deckBriefLine(o.deckUrl), ""] : []),
+    // then what we already know on the row's objective (its index), unless the brief already holds it.
+    ...(o.index && !brief.includes(OBJECTIVE_INDEX_HEAD) ? [o.index] : []),
     // then the ticket's context to read first, unless the manager's brief already opens with it.
     ...(o.context && !brief.includes(CONTEXT_HEAD) ? [o.context] : []),
     // then his newest words on the objectives the brief names, older ones marked replaced or stands.

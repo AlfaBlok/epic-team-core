@@ -71,6 +71,9 @@ function setup() {
   const voiceLines = () => engine.view().lines.filter((l) => l.who === "voice").map((l) => l.text);
   return { engine, run, speak, voiceLines, api: api as any };
 }
+// only his words switch (call_d3408c26): each switch here follows his ask
+const asks = (to: string) => hooks.onLine("owner", to === "desk" ? "Back to the desk, please." : `Pass me to the ${to} manager.`);
+const switchOn = async (to: string) => (asks(to), hooks.tools.switch_to({ to }));
 const checkIns = (l: string) => said.filter((n) => n.includes(`say exactly "${l}"`));
 const shown = (e: CallEngine) => ({ speaker: e.view().speaker, person: e.view().speakerPerson, face: e.view().speakerFace });
 
@@ -81,13 +84,13 @@ describe("the name on his screen follows every switch, the switch back too", () 
     await f.engine.start();
     hooks.onLive("conv_1");
     expect(shown(f.engine).speaker).toBeUndefined();
-    await hooks.tools.switch_to({ to: "Voice: Get to MVP" });
+    await switchOn("Voice: Get to MVP");
     expect(shown(f.engine)).toEqual({ speaker: "Voice: Get to MVP manager", person: undefined, face: undefined });
-    await hooks.tools.switch_to({ to: "Notes: Get to MVP" });
+    await switchOn("Notes: Get to MVP");
     expect(shown(f.engine)).toEqual({ speaker: "Notes: Get to MVP manager", person: "Alex", face: "/api/managers/alex/face" });
-    await hooks.tools.switch_to({ to: "desk" });
+    await switchOn("desk");
     expect(shown(f.engine)).toEqual({ speaker: "Team desk manager", person: "Sam", face: "/api/managers/sam/face" });
-    await hooks.tools.switch_to({ to: "Voice: Get to MVP" });
+    await switchOn("Voice: Get to MVP");
     // Alex's name and face never stay up after another switch
     expect(shown(f.engine)).toEqual({ speaker: "Voice: Get to MVP manager", person: undefined, face: undefined });
     const switched = f.engine.view().lines.filter((l) => l.who === "tool" && l.text.startsWith("switched to")).map((l) => l.text);
@@ -99,9 +102,10 @@ describe("the name on his screen follows every switch, the switch back too", () 
     const f = setup();
     await f.engine.start();
     hooks.onLive("conv_1");
-    await hooks.tools.switch_to({ to: "Notes: Get to MVP" });
+    await switchOn("Notes: Get to MVP");
     expect(shown(f.engine).person).toBe("Alex");
     await f.run(20_000);
+    asks("desk");
     await f.speak("Understood, Kim. I'm the desk again, and I'm putting a worker on it now.");
     await f.run(5_000);
     expect(shown(f.engine)).toEqual({ speaker: "Team desk manager", person: "Sam", face: "/api/managers/sam/face" });
@@ -118,7 +122,8 @@ describe("the name on his screen follows every switch, the switch back too", () 
     const f = setup();
     await f.engine.start();
     hooks.onLive("conv_1");
-    await hooks.tools.switch_to({ to: "Notes: Get to MVP" });
+    await switchOn("Notes: Get to MVP");
+    hooks.onLine("owner", "Take me to the Voice manager.");
     await f.speak("Handing you back to the desk now, and he'll take you to the clinic's manager.", 500);
     await hooks.tools.switch_to({ to: "Voice: Get to MVP" });
     await f.run(6_000);
@@ -131,8 +136,8 @@ describe("the name on his screen follows every switch, the switch back too", () 
     const f = setup();
     await f.engine.start();
     hooks.onLive("conv_1");
-    await hooks.tools.switch_to({ to: "Notes: Get to MVP" });
-    await hooks.tools.switch_to({ to: "Get to MVP" });
+    await switchOn("Notes: Get to MVP");
+    await switchOn("Get to MVP");
     expect(shown(f.engine).person).toBe("Alex");
   });
 });

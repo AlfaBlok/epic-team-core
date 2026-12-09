@@ -58,6 +58,11 @@ describe("switch_to: load another partner on the spot", () => {
     expect(r).toContain("Switching to the <objective> manager");
     expect(r).toContain("everything we said stays on this call");
     expect(r).toMatch(/Never hang up to hand over/);
+    // his call call_d3408c26: only his words switch; a topic, the talk moving on or his mood never do
+    expect(r).toContain("Only his own words switch who he talks to");
+    expect(r).toContain("never because the talk turns to an objective");
+    expect(r).toContain("Never take the line back or pass him on by yourself");
+    expect(r).not.toMatch(/When the talk turns to one objective \([^)]*\), or he asks/);
     expect(SWITCH_TOOL.name).toBe("switch_to");
     expect(SWITCH_TOOL.parameters.required).toEqual(["to"]);
   });

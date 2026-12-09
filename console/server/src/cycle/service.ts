@@ -43,7 +43,7 @@ import { createRepoPuller, type GitRunner } from "./repoPull.js";
 import { prepareCheckout, preWakeLine, staleSessionReason, type HostGit, type PreWake } from "./preWake.js";
 import { createEnvironments, migrateEnvironments } from "./environments.js";
 import { FOLLOW_UP_MARK } from "./followUp.js";
-import { briefNewestWords, readTicketContext } from "./ticketContext.js";
+import { briefNewestWords, briefObjectiveIndex, readTicketContext } from "./ticketContext.js";
 import { workersOffText, worktreeLine, getWorkerLaunch, migrateWorkerLaunch, saveWorkerLaunch, workerMessage, workerSummary, workerThreadTitle, type WorkerLaunchInput } from "./workerLaunch.js";
 import { getHandover, handoverMessage, handoverTitle, migrateHandover, saveHandover, threadUrl, type Handover, type HandoverInput } from "./handover.js";
 import {
@@ -2714,7 +2714,7 @@ export function createCycle(db: DB, store: Store, o: CycleOptions) {
     saveWorkerLaunch(db, child.id, i, iso());
     store.updateRun(child.id, { route: at.route });
     const message = hooks.worldCurls(
-      workerMessage({ base: route.base, runId: child.id, parentRunId, ticket: i.ticket, brief: i.brief, deckUrl: deckUrlOf(m), where, context: readTicketContext(o.repoDir?.(m), i.ticket), newest: briefNewestWords(o.repoDir?.(m), i.brief) }),
+      workerMessage({ base: route.base, runId: child.id, parentRunId, ticket: i.ticket, brief: i.brief, deckUrl: deckUrlOf(m), where, index: briefObjectiveIndex(o.repoDir?.(m), i.ticket), context: readTicketContext(o.repoDir?.(m), i.ticket), newest: briefNewestWords(o.repoDir?.(m), i.brief) }),
       { tenant: world, personaId: p.id, job: true },
     );
     console.log(`worker ${child.id} (${i.ticket}, wake ${parentRunId}) handed to ${where}`);
@@ -2773,7 +2773,7 @@ export function createCycle(db: DB, store: Store, o: CycleOptions) {
       seat = picked.seat;
       db.prepare("INSERT OR REPLACE INTO cycle_seat_hold (run_id, seat) VALUES (?, ?)").run(runId, seat);
       const project = await resolveProject(m.repo, host);
-      const message = workerMessage({ base: baseFor(host), runId, parentRunId: run.parentRunId!, ticket: spec.ticket!, brief: spec.brief!, deckUrl: deckUrlOf(m), where: host, context: readTicketContext(o.repoDir?.(m), spec.ticket!), newest: briefNewestWords(o.repoDir?.(m), spec.brief!) });
+      const message = workerMessage({ base: baseFor(host), runId, parentRunId: run.parentRunId!, ticket: spec.ticket!, brief: spec.brief!, deckUrl: deckUrlOf(m), where: host, index: briefObjectiveIndex(o.repoDir?.(m), spec.ticket!), context: readTicketContext(o.repoDir?.(m), spec.ticket!), newest: briefNewestWords(o.repoDir?.(m), spec.brief!) });
       const worktree = queue ? await workerWorktreeFor(project, spec.ticket!, runId) : undefined;
       const launch = (worktreePath?: string) =>
         clientFor(host).launchThread({ projectId: project.id, title: workerThreadTitle(spec.ticket!, spec.title), message: worktreePath ? `${message}\n${worktreeLine(worktreePath)}` : message, modelSelection: picked.modelSelection, ...(worktreePath ? { worktreePath } : {}) });

@@ -12,6 +12,7 @@
  * everything he said goes to the desk as one message, whose reply the voice confirms in one line ("Filed: …").
  */
 
+import { heAskedToSwitch, NOT_ASKED } from "./switchAsk";
 import { callMediaSession, stickyWakeLock } from "./keepAwake";
 import { ownerName } from "@/lib/identity";
 import { getCallLang, type CallLang } from "./callLang";
@@ -313,8 +314,9 @@ export const LISTEN_TOOL = "listen_for_feedback";
 /** the tools the console answers itself (POST …/calls/:cid/tool): the inbox walk. */
 /**
  * the voice says it hands him back to the desk (his call_f096e9a9: "Handing you back to the desk now", "I'm the desk again")
- * while someone else is on his screen. If no switch_to follows within BACK_SWITCH_WAIT_MS, the page makes that switch itself,
- * so the name on his screen and the package in the call follow the switch back too.
+ * while someone else is on his screen. If no switch_to follows within BACK_SWITCH_WAIT_MS and he asked for the desk himself,
+ * the page makes that switch itself, so the name on his screen and the package in the call follow the switch back too;
+ * when he never asked (call_d3408c26: the voice only offered it), the line stays and the voice is told so.
  */
 export const BACK_TO_DESK = /\b(?:back to the (?:team )?desk|hand(?:ing)? you back|i'?m the (?:team )?desk(?: manager)? again|(?:te )?devuelvo al (?:team )?desk|vuelvo al (?:team )?desk|soy (?:el )?(?:team )?desk otra vez)\b/i;
 export const BACK_SWITCH_WAIT_MS = 4_000;
@@ -1353,6 +1355,11 @@ export class CallEngine {
       // screen names who is on the line now. No hang-up, no second call.
       switch_to: (this.switchTool = async (a: Record<string, unknown>) => {
         if (!this.api.lookup) return "This line cannot switch. Stay as you are and tell him in one line.";
+        // only his own words switch who he talks to (call_d3408c26): a topic, the talk moving on or his mood never do
+        if (!heAskedToSwitch(this.v.lines)) {
+          this.line("tool", "kept the line: he did not ask to switch");
+          return NOT_ASKED;
+        }
         try {
           this.switchedAt = this.clock.now();
           const r = await this.api.lookup(id, "switch_to", a);
@@ -1480,6 +1487,8 @@ export class CallEngine {
     const said = this.backSaidAt;
     this.backSaidAt = 0;
     if (this.switchedAt >= said - 1_500 || !this.v.speaker || !this.switchTool) return;
+    // "Say the word ... or I'll hand you back to the desk" is an offer, not his ask (call_d3408c26): the line stays
+    if (!heAskedToSwitch(this.v.lines)) return void this.el?.context(`You spoke of handing him back to the desk, but he never asked for it: you are still the ${this.v.speaker}, and the line stays with you. ${NOT_ASKED}`);
     void this.switchTool({ to: "desk" }).then((r) => this.el?.context(`You said you handed him back to the desk without calling switch_to; the page did it for you. ${r}`));
   }
 

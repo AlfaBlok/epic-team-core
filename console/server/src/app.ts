@@ -40,7 +40,7 @@ import { buildTree, subtree, TREE_TODO_CAP, treeTodoSection, type Tree } from ".
 import { DEFAULT_OWNER, ownerOf } from "./tenancy/owner.js";
 import { activeGrantsFor } from "./cycle/grants.js";
 import { hisViewsFor, workerBriefRules, type HisView } from "./cycle/prompts.js";
-import { contextMissing, readTicketContext } from "./cycle/ticketContext.js";
+import { contextMissing, objectiveOfRow, readObjectiveIndex, readTicketContext } from "./cycle/ticketContext.js";
 import { readWhereWeAre, whereWeAreSection } from "./whereWeAre.js";
 import { blueprintDiagram, readBlueprint } from "./blueprint.js";
 import { readEngineShare } from "./engineShare.js";
@@ -1246,6 +1246,9 @@ export function createApp(
     const card = objectiveCardText(pursuits.homeDir(), objective) ?? null;
     const red = redFirstLine(objective, card);
     if (red) out.push(red);
+    // then what we already know on it: the objective's index, this objective's only.
+    const index = readObjectiveIndex(pursuits.homeDir(), objective);
+    if (index) out.push("", index.trim());
     return out.length > 1 ? out.join("\n") : "";
   };
   const totemMapFor = (m: { repo?: string; path: string }): string => {
@@ -3028,7 +3031,10 @@ export function createApp(
     } catch {
       kr = "";
     }
-    return c.text((text ?? contextMissing(row, repo)) + kr, text ? 200 : 404);
+    // what we already know on the row's objective opens it: its index, that objective's only.
+    const home = pursuits.homeDir();
+    const index = readObjectiveIndex(home, objectiveOfRow(home, repo, row));
+    return c.text((index ? index + "\n" : "") + (text ?? contextMissing(row, repo)) + kr, text ? 200 : 404);
   });
   // a pursuit's social kit, shown inside the console on the pursuit's own page (its kit.json, previews and fonts).
   api.get("/pursuits/:id/kit", (c) => {

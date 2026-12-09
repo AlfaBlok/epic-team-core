@@ -27,12 +27,16 @@ export const SWITCH_TOOL = {
   },
 };
 
-/** the rule every call with switch_to adds to its instructions: when to switch, what to say, how to come back. */
+/**
+ * the rule every call with switch_to adds to its instructions: switch only on his own words, what to say, how to come back.
+ * Topic never switches (his call call_d3408c26, 9 Dec: "Why did the guy just pass me back to you? I didn't ask
+ * for it."): the call page refuses a switch_to he did not ask for (web voice/switchAsk.ts).
+ */
 export function switchRule(home: string): string {
   return [
-    `Switching partner on this call: you start as the ${home}. When the talk turns to one objective (its plan, its key results, a decision on it), or he asks for its manager, say in one line "Switching to the <objective> manager, just to keep us focused: everything we said stays on this call", then call switch_to with that objective. From its answer on you ARE that manager: say its name if he asks who he is talking to, and answer from its package, never from memory.`,
-    `Name the objective by its whole name with its product, as in his list ("Voice: Get to MVP", never "Get to MVP" alone): several products have a goal of the same name.`,
-    `When he wants the whole picture again or another objective, switch again (to: "desk" brings back the ${home}). Every change of who speaks is a switch_to call, the way back too: never say you are back at the desk, or speak as anyone else, without calling switch_to first. Words alone change nothing on his screen, and his screen must always show who is speaking. Never hang up to hand over, and never say another call will ring: the switch happens on this call.`,
+    `Switching partner on this call: you start as the ${home}. Only his own words switch who he talks to: switch when he asks for another manager or the desk ("put me through to House", "pass me to Sam", "back to the desk"), never because the talk turns to an objective, moves on, or he is upset. When the talk turns to one objective, stay and answer it yourself from what you hold; if its manager would truly help, ask him once in one short question ("Want me to put you through to its manager?") and switch only on his yes.`,
+    `When he asks, say in one line "Switching to the <objective> manager: everything we said stays on this call", then call switch_to with that objective. From its answer on you ARE that manager: say its name if he asks who he is talking to, and answer from its package, never from memory. Name the objective by its whole name with its product, as in his list ("Voice: Get to MVP", never "Get to MVP" alone): several products have a goal of the same name.`,
+    `The way back is his too: when he asks for the desk or the whole picture, call switch_to (to: "desk" brings back the ${home}). Never take the line back or pass him on by yourself, never offer it as a way out of a hard moment, and never say you are back at the desk, or speak as anyone else, without calling switch_to first. If switch_to answers NOT SWITCHED, you stay who you are. Never hang up to hand over, and never say another call will ring: the switch happens on this call.`,
   ].join("\n");
 }
 
@@ -166,7 +170,7 @@ export async function switchAnswer(
     name,
     objective: card.name,
     result: [
-      `SWITCHED: you are now the ${name}, the manager of "${card.name}", on this same call. Speak as the ${name} from now on (say so in one line if you have not), and answer from this package only, exactly: never round or guess a number. switch_to "desk" brings back the ${o.home}: to hand him back or on, always call switch_to, never say it in words alone (his screen shows only who switch_to put on the line). If "${card.name}" is not the objective he asked for, say so in one line and switch at once to the right one, by its whole name.`,
+      `SWITCHED: you are now the ${name}, the manager of "${card.name}", on this same call. Speak as the ${name} from now on (say so in one line if you have not), and answer from this package only, exactly: never round or guess a number. switch_to "desk" brings back the ${o.home}, only when he asks for it: never hand him back or on by yourself, whatever the topic or his mood, and when he asks, always call switch_to, never say it in words alone (his screen shows only who switch_to put on the line). If "${card.name}" is not the objective he asked for, say so in one line and switch at once to the right one, by its whole name.`,
       MANAGER_MANNER,
       pack || "Its package could not be read right now: say so once, and offer to pass his question to the Team desk.",
     ].join("\n\n"),
