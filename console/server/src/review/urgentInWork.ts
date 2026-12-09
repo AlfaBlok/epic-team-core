@@ -115,6 +115,17 @@ export function workerOfTicket(tickets: Pick<Ticket, "repo" | "id" | "owner">[],
   return RUN_ID.exec(t?.owner ?? "")?.[0];
 }
 
+/**
+ * E948-S313 (the owner 9 Dec 11:11Z, vn_cc6048bd: "How difficult is it to understand that when I ask for something urgent,
+ * whether it's in progress or finished, I want to see it in urgent?"): the one rule for "urgent" that his Urgent section
+ * and his In progress section both read. The ticket queue's urgency (set from every copy: the row's title label, the card
+ * file's `label: urgent`, his urgent words; never lowered while open), or the row's title label itself, so a ticket the
+ * queue has not caught up on yet never shows as normal for a pass. A ticket is in exactly one of the two sections.
+ */
+export function isUrgentTicket(q: Pick<QueueTicket, "urgency" | "title">, t?: Pick<Ticket, "title"> | null): boolean {
+  return q.urgency === "urgent" || rowLabelledUrgent(q.title ?? "") || (!!t?.title && rowLabelledUrgent(t.title));
+}
+
 /** the urgent rows not yet closed, newest first, from the ticket index's open tickets. */
 export function urgentInWork(tickets: Ticket[], o: { now?: number; dueMin?: number; held?: (repo: string, code: string) => HeldCard | undefined; days?: number; world?: string; lastStep?: (t: Ticket) => UrgentInWork["lastStep"] } = {}): UrgentInWork[] {
   const since = new Date((o.now ?? Date.now()) - (o.days ?? URGENT_IN_WORK_DAYS) * 86_400_000).toISOString().slice(0, 16);
@@ -178,9 +189,10 @@ export function urgentFromQueue(
   const now = o.now ?? Date.now();
   const out: UrgentInWork[] = [];
   for (const q of rows) {
-    if (q.urgency !== (o.urgency ?? "urgent") || (q.test && !o.test)) continue;
+    if (q.test && !o.test) continue;
     if (q.state !== "received" && q.state !== "working" && q.state !== "answer_ready") continue;
     const t = o.tickets?.get(q.id) ?? o.tickets?.get(ticketKey(q.repo, q.code));
+    if ((isUrgentTicket(q, t) ? "urgent" : "normal") !== (o.urgency ?? "urgent")) continue;
     if (o.world && !q.test && t?.world && t.world !== o.world) continue;
     const snooze = /snoozed until:?\s*(\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}Z?)?)/i.exec(t?.status ?? "")?.[1];
     if (snooze && Date.parse(/T/.test(snooze) ? snooze.replace(/Z?$/, "Z") : `${snooze}T00:00Z`) > now) continue;
@@ -243,7 +255,7 @@ export function inProgressFrom(
 ): UrgentInWork[] {
   const now = o.now ?? Date.now();
   const tickets = new Map(open.map((t) => [ticketKey(t.repo, t.id), t]));
-  const urgentKeys = new Set(rows.filter((q) => q.urgency === "urgent").map((q) => ticketKey(q.repo, q.code)));
+  const urgentKeys = new Set(rows.filter((q) => isUrgentTicket(q, tickets.get(ticketKey(q.repo, q.code)))).map((q) => ticketKey(q.repo, q.code)));
   const byKey = new Map(rows.map((q) => [ticketKey(q.repo, q.code), q]));
   const out = urgentFromQueue(rows, { ...o, now, tickets, urgency: "normal" }).map(({ late: _l, dueAt: _d, ...x }) => {
     const q = byKey.get(ticketKey(x.repo, x.code));

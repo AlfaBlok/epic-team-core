@@ -3,7 +3,7 @@ import type { OwnerPriority } from "@/api/inbox-types";
 import type { ScorecardNode, ScorecardsBody } from "@/api/pursuit-types";
 import { useSharedQuery } from "@/lib/data";
 import { listGoalSets } from "@/lib/goalSetsRead";
-import { saysBroken } from "@/lib/cardKind";
+import { isUrgentReview, saysBroken } from "@/lib/cardKind";
 
 /**
  * (the owner 26 Nov 00:02Z, vn_b5b6f567: "whatever ... has a pill, is contributing to a pill count, I would like
@@ -128,9 +128,13 @@ export function cardTime(i: GoalInput): number | undefined {
   const t = Date.parse(i.inboxSince ?? i.since ?? i.createdAt ?? "");
   return Number.isFinite(t) ? t : undefined;
 }
-/** does this card fall in the window: no window, a broken service, no time known, or it came in the last `h` hours. */
+/**
+ * does this card fall in the window: no window, a broken service, an urgent card, no time known, or it came in the last `h`
+ * hours. E948-S313 (the owner 9 Dec 11:11Z, vn_cc6048bd: "Right now there is not even an urgent section when I filter by
+ * the last two hours"): whatever sits in Urgent shows under every time window, so Urgent never hides under a filter.
+ */
 export function inWindow(i: GoalInput, h: Window | null, now = Date.now()): boolean {
-  if (!h || isBrokenService(i)) return true;
+  if (!h || isBrokenService(i) || isUrgentReview(i as Parameters<typeof isUrgentReview>[0])) return true;
   const t = cardTime(i);
   return t === undefined || t >= now - h * 3_600_000;
 }

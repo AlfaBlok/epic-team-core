@@ -31,4 +31,17 @@ describe("inbox time window", () => {
     expect(isTimeBound({ id: "a", face: { title: "Your WhatsApp notes stopped saving" } } as never, now)).toBe(true);
     expect(isTimeBound({ id: "b", face: { title: "A logo was made for the clinic." } } as never, now)).toBe(false);
   });
+  // E948-S313 next round (the owner 9 Dec 11:11Z, vn_cc6048bd: "Right now there is not even an urgent section when I filter by
+  // the last two hours"): whatever sits in Urgent shows under every time window.
+  it("keeps every urgent card and ask under the 2 and 4 hour windows", () => {
+    const ticketUrgent = { id: "u1", inboxSince: ago(30), ticket: { urgency: "urgent" } };
+    const stamped = { id: "u2", inboxSince: ago(30), urgent: "urgent" as const };
+    const ask = { id: "u3", since: ago(30), urgent: true };
+    for (const c of [ticketUrgent, stamped, ask]) {
+      expect(inWindow(c as never, 2, now)).toBe(true);
+      expect(inWindow(c as never, 4, now)).toBe(true);
+    }
+    expect(inWindow({ id: "n", inboxSince: ago(30), ticket: { urgency: "normal" } } as never, 2, now)).toBe(false);
+    expect(inWindow({ id: "s", inboxSince: ago(30), urgent: null } as never, 2, now)).toBe(false);
+  });
 });

@@ -251,7 +251,9 @@ describe("GET /api/urgent/in-work from the queue (E948-S294)", () => {
     expect(urgentFromQueue([row({ state: "received" })])[0].stage).toBe("filed");
   });
   it("leaves out normal, in-inbox and closed tickets, and TEST tickets unless asked", () => {
-    expect(urgentFromQueue([row({ urgency: "normal" }), row({ state: "in_inbox" }), row({ state: "closed" })])).toEqual([]);
+    // E948-S313: a normal ticket is one with no urgent label either (an URGENT title is urgent before the queue catches up)
+    expect(urgentFromQueue([row({ urgency: "normal", title: "Three light laptops he can buy" }), row({ state: "in_inbox" }), row({ state: "closed" })])).toEqual([]);
+    expect(urgentFromQueue([row({ urgency: "normal" })])).toHaveLength(1);
     expect(urgentFromQueue([row({ test: true })])).toEqual([]);
     expect(urgentFromQueue([row({ test: true })], { test: true })).toHaveLength(1);
   });

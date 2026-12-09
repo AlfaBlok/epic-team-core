@@ -2651,7 +2651,8 @@ export function createApp(
     // E948-S294: built from the one ticket queue (its urgent, open tickets), no longer by scanning titles
     const test = c.req.query("test") === "1";
     const tickets = new Map(ticketIndex().tickets({ open: true }).map((t) => [ticketKey(t.repo, t.id), t]));
-    const rows = urgentFromQueue(ticketQueue.list({ open: true, urgent: true, test }), {
+    // E948-S313: every open ticket, and the one urgent rule (isUrgentTicket) picks, the same rule /in-progress leaves out
+    const rows = urgentFromQueue(ticketQueue.list({ open: true, test }), {
       tickets,
       test,
       world: homeWorld(),

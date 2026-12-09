@@ -59,8 +59,16 @@ export const saysTopPriority = (titleCell: string, source = ""): boolean =>
  */
 export const URGENT_LEAD = /^\s*(?:\*\*|__)?\s*urgent\s*(?:\*\*|__)?\s*(?:[.:!]+|\s[—–-])\s*(?:\*\*|__)?\s*/i;
 /** the title without its leading Urgent label, and whether it had one ("Urgent." alone keeps nothing, so the rest stays). */
+/**
+ * E948-S313 (the owner 9 Dec 11:11Z, vn_cc6048bd: "when I ask for something urgent, whether it's in progress or finished, I
+ * want to see it in urgent"): the desk also labels his urgent requests `URGENT, today: …`, `URGENT, part of OO-S24: …`,
+ * `URGENT One-off: …` or `URGENT regression, his 4th time: …`. The old lead took only `URGENT:` or `URGENT.`, so HD-S230
+ * ("URGENT, today: where he goes next from Milan") was filed normal and showed under In progress. The word URGENT in
+ * capitals at the start, or `Urgent,`, is the label, whatever follows it up to its colon.
+ */
+export const URGENT_WORD_LEAD = /^\s*(?:\*\*|__)?\s*(?:URGENT\b|[Uu]rgent,)(?:\*\*|__)?(?:[^:"“\n]{0,48}:(?!\/\/))?\s*(?:\*\*|__)?\s*/;
 export function cutUrgentLead(title: string): { title: string; urgent: boolean } {
-  const m = URGENT_LEAD.exec(title ?? "");
+  const m = URGENT_LEAD.exec(title ?? "") ?? URGENT_WORD_LEAD.exec(title ?? "");
   if (!m) return { title: title ?? "", urgent: false };
   const rest = title.slice(m[0].length).trim();
   return { title: rest ? rest.charAt(0).toUpperCase() + rest.slice(1) : title, urgent: true };
