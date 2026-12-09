@@ -252,8 +252,10 @@ export function dayLine(r: Omit<PressTestRun, "line" | "record" | "ask" | "ended
   const kinds = r.presses.map((p) => p.kind).join(", ");
   const landed = r.presses.filter((p) => p.state === "landed").length;
   // the slowest reply a button gave (the browser's wait; the landing runs after it)
-  const replies = r.presses.map((p) => p.replyMs).filter((x): x is number => typeof x === "number");
-  const reply = replies.length ? `, slowest reply ${Math.max(...replies)} ms` : "";
+  // names the press that gave it, so a slow day says which button to look at
+  const timed = r.presses.filter((p): p is typeof p & { replyMs: number } => typeof p.replyMs === "number");
+  const slow = timed.reduce<(typeof timed)[number] | undefined>((a, p) => (!a || p.replyMs > a.replyMs ? p : a), undefined);
+  const reply = slow ? `, slowest reply ${slow.replyMs} ms (${slow.kind})` : "";
   const base = `- ${r.day} ${hm(r.at)} ${r.ok ? "PASS" : "FAIL"}: ${landed} of ${r.presses.length} presses landed (${kinds})${reply}; write-health today ${r.health.before.presses} to ${r.health.after.presses}, failed ${r.health.before.failed} to ${r.health.after.failed}`;
   const restore = r.restore && (r.restore.status === "written" || r.restore.status === "unchanged") ? `; TEST rows back at rest${r.restore.sha ? ` ${short(r.restore.sha)}` : ""}` : "";
   return `${base}${restore}${r.failures.length ? `; failures: ${r.failures.join(" / ").replace(/\|/g, "/").slice(0, 600)}` : "; lists clean"}`;
