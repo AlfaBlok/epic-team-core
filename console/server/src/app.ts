@@ -2071,6 +2071,8 @@ export function createApp(
   const review = createReview(db, {
     store,
     tickets: () => ticketQueue.byKey(),
+    // E948-S315: his relaunch words are his newest comment on the ticket: its next round starts at them
+    onRelaunched: (repo, ref, by, words) => void ticketQueue.comment(ticketKey(repo, ref), { by, text: words }),
     ...(queueHis ? { queue: queueHis } : {}),
     posts: () => postReview,
     postsHere: () => postInboxOf.postsHere(viewWorld()), // no post approvals on a team inbox paired with a social one

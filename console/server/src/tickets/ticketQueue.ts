@@ -1,5 +1,5 @@
 import type { DB } from "../db.js";
-import { homeRepo } from "../identity.js";
+import { homeRepo, ownerName } from "../identity.js";
 import { quotedWords } from "../review/ready.js";
 import { topicPage, topicWords, urlsIn } from "../inbox/sameTopic.js";
 
@@ -726,7 +726,10 @@ export function createTicketQueue(db: DB, o: { now?: () => Date; topicOf?: Topic
       Object.assign(f, { state: back, state_since: at, deadline_at: d, attempts: 0, stale_since: null, dead_at: null, woke_at: null, stuck_why: null, closed_at: null });
       // E948-S148: back into work from his inbox (or from closed) is a new round, asked by his newest word on it: asked, due
       // and the step clocks run from it (a card the gate sent back before it reached him stays in its round)
-      if ((r.state === "in_inbox" || r.state === "closed") && back !== "in_inbox") {
+      // E948-S315: a card that only left his inbox for its check (answer_ready) with no word of his since is not a new round:
+      // it wiped the words of the round he asked
+      const asked = back !== "answer_ready" || roundStart(json<Comment[]>(r.comments, []), r.state_since, t) !== iso(t);
+      if ((r.state === "in_inbox" || r.state === "closed") && back !== "in_inbox" && asked) {
         const start = roundStart(json<Comment[]>(r.comments, []), r.state_since, t);
         Object.assign(f, { round_at: start, due_at: iso(ms(start) + TOTAL_MIN[u] * 60_000) });
         // E948-S309: the round is named by his words that started it (the naming pass), until the row is retitled for it
@@ -808,7 +811,8 @@ export function createTicketQueue(db: DB, o: { now?: () => Date; topicOf?: Topic
   /** what a worker or a check says about the ticket (comments annotate, never hold). Last 20 kept. */
   function comment(key: string, c: { by: string; text: string; at?: string }): QueueTicket | undefined {
     const r = getRow(key);
-    const text = c.text.replace(/\s+/g, " ").trim().slice(0, 300);
+    // E948-S315: his own words are kept whole enough to name a round (his relaunch note's ask sat past 300 characters)
+    const text = c.text.replace(/\s+/g, " ").trim().slice(0, c.by.trim() === ownerName() ? 1500 : 300);
     if (!r || !text) return undefined;
     const at = c.at ?? iso(now());
     const list = [...json<Comment[]>(r.comments, []), { at, by: c.by.trim().slice(0, 80) || "someone", text }].slice(-20);

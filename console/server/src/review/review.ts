@@ -473,6 +473,11 @@ export interface ReviewOptions {
   onBadQuestion?: () => ((r: { ref: string; repo?: string; row?: string; team?: string; what: string; words?: string; kind: "card" | "ask"; at?: string }) => Promise<unknown> | void) | undefined;
   /** E948-S294: the one ticket queue's tickets by ticketKey (one read per list): each card carries its ticket. */
   tickets?: () => Map<string, QueueTicket>;
+  /**
+   * E948-S315: his Changes wanted (relaunch) words on a card, once its row is active again: a comment of his on its ticket,
+   * so the ticket's next round starts at his relaunch and is named by it (a ticket kept his older note as its round).
+   */
+  onRelaunched?: (repo: string, ref: string, by: string, words: string) => void;
 }
 
 /** a press write skips `git fetch` when its checkout fetched or pushed this recently (as an ask's Snooze). */
@@ -1335,6 +1340,13 @@ export function createReview(db: DB, o: ReviewOptions) {
     );
     if (!w.ok) return landMoved(id, r, w.result, pressed);
     o.readModel?.patch({ kind: "review", id, op: "closed" });
+    if (feedback.trim()) {
+      try {
+        o.onRelaunched?.(r.repo, r.ref, by, feedback);
+      } catch (e) {
+        console.warn(`relaunch ${r.ref}: his words not on its ticket: ${e instanceof Error ? e.message : String(e)}`);
+      }
+    }
     const done: ReviewItem = { ...item, state: "relaunched", ...(w.write.sha ? { sha: w.write.sha } : {}) };
     // his press queues the next round's worker now; the Delivery manager is woken only when that fails
     const queued = await queueRows(r, [{ ref: r.ref, title: r.title, path: r.path, why: "relaunched", words: feedback, iteration: (r.iteration ?? 1) + 1, ...(w.write.sha ? { sha: w.write.sha } : {}) }]);
