@@ -5,7 +5,8 @@ import { FINISH_THE_JOB_RULE, REPO_IS_SOURCE_RULE, STEPS_PAGE_RULE, VISUAL_FIRST
 import { WORKER_FINISH_RULE, WORKER_TIER_RULE } from "./prompts.js";
 import { deckBriefLine } from "../wakePrompt.js";
 import { mainHost, workerHost } from "../identity.js";
-import { CONTEXT_HEAD, OBJECTIVE_INDEX_HEAD } from "./ticketContext.js";
+import { CONTEXT_HEAD, OBJECTIVE_INDEX_HEAD, briefNewestWords, readTicketContext } from "./ticketContext.js";
+import { buildAgentContext, departmentOf } from "./agentContext.js";
 
 /**
  * the worker route below refuses
@@ -70,20 +71,37 @@ export const workerThreadTitle = (ticket: string, title?: string | null) => `${t
 export const worktreeLine = (path: string): string =>
   `Your thread starts in your own worktree ${path}, made for this run from origin/main: work and commit only there (it is your worktree for any worktree step the brief names), never in the repo's shared checkout, whose pre-commit hook refuses a worker's commit.`;
 
-/** The first message of the worker's thread: the manager's brief plus how this worker reports (it has no parent thread). */
-export function workerMessage(o: { base: string; runId: string; parentRunId: string; ticket: string; brief: string; deckUrl?: string; where?: string; context?: string; newest?: string; index?: string }): string {
+/**
+ * The first message of the worker's thread, built by code (blueprint step 3): his question, company rules, the department
+ * (the row's objective index), then the ticket (deck, context to read first, his newest words, the manager's brief as its
+ * detail), then how this worker reports (it has no parent thread). With `repoDir` it reads the index, the context and his
+ * newest words itself; given ones (a caller that read them) win. A part the brief already holds is not repeated.
+ */
+export function workerMessage(o: { base: string; runId: string; parentRunId: string; ticket: string; brief: string; deckUrl?: string; where?: string; context?: string; newest?: string; index?: string; repoDir?: string }): string {
   const h = "-H 'content-type: application/json'";
   const brief = o.brief.split("<child run id>").join(o.runId);
+  const context = o.context ?? readTicketContext(o.repoDir, o.ticket);
+  const newest = o.newest ?? briefNewestWords(o.repoDir, o.brief);
+  const dept = departmentOf(o.repoDir, o.ticket);
+  const index = o.index ?? (dept.text.includes(OBJECTIVE_INDEX_HEAD) ? dept.text : undefined);
+  const department = brief.includes(OBJECTIVE_INDEX_HEAD) ? { objective: dept.objective, text: "Its index is in the brief below." } : index ? { objective: dept.objective, text: index } : dept;
   return [
-    // the milestone's deck first, unless the manager's brief already names it.
-    ...(o.deckUrl && !brief.includes(o.deckUrl) ? [deckBriefLine(o.deckUrl), ""] : []),
-    // then what we already know on the row's objective (its index), unless the brief already holds it.
-    ...(o.index && !brief.includes(OBJECTIVE_INDEX_HEAD) ? [o.index] : []),
-    // then the ticket's context to read first, unless the manager's brief already opens with it.
-    ...(o.context && !brief.includes(CONTEXT_HEAD) ? [o.context] : []),
-    // then his newest words on the objectives the brief names, older ones marked replaced or stands.
-    ...(o.newest && !brief.includes(NEWEST_HEAD) ? [o.newest] : []),
-    brief,
+    buildAgentContext({
+      role: "worker",
+      row: o.ticket,
+      repoDir: o.repoDir,
+      brief,
+      department,
+      // the milestone's deck first, right under the stamp, unless the manager's brief already names it.
+      lead: o.deckUrl && !brief.includes(o.deckUrl) ? [deckBriefLine(o.deckUrl)] : [],
+      ticket: [
+        // the ticket's context to read first, unless the manager's brief already opens with it.
+        ...(context && !brief.includes(CONTEXT_HEAD) ? [context] : []),
+        // his newest words on the objectives the brief names, older ones marked replaced or stands.
+        ...(newest && !brief.includes(NEWEST_HEAD) ? [newest] : []),
+        brief,
+      ],
+    }),
     "",
     `## Console protocol (child run ${o.runId} of wake ${o.parentRunId}, launched by the console on ${o.where ?? mainHost()})`,
     `You work ticket ${o.ticket}. End every commit message with the trailer line \`Run: ${o.runId}\`.`,

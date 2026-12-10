@@ -40,9 +40,10 @@ describe("T47-S4 r4: the milestone's deck in every wake and worker brief", () =>
     expect(wakeProtocol(o as never)).not.toMatch(/milestone's deck|epic's deck|tab=deck/);
   });
 
-  it("a console-launched worker's message opens with the deck, once", () => {
+  it("a console-launched worker's message opens with the deck right under its built-by-code stamp, once", () => {
     const m = workerMessage({ base: "http://c", runId: "run_2", parentRunId: "run_1", ticket: "T47-S4", brief: "Do the row.", deckUrl: deck });
-    expect(m.split("\n")[0]).toBe(`This milestone's deck: ${deck}`);
+    expect(m.split("\n")[0]).toMatch(/^Context built by code: /);
+    expect(m.split("\n")[2]).toBe(`This milestone's deck: ${deck}`);
     const named = workerMessage({ base: "http://c", runId: "run_2", parentRunId: "run_1", ticket: "T47-S4", brief: `This milestone's deck: ${deck}\nDo the row.`, deckUrl: deck });
     expect(named.split(deck).length - 1).toBe(1);
     expect(workerMessage({ base: "http://c", runId: "run_2", parentRunId: "run_1", ticket: "T47-S4", brief: "Do the row." })).not.toMatch(/milestone's deck|epic's deck|tab=deck/);
