@@ -93,6 +93,8 @@ interface Row {
   updated_at: string;
   detail: string;
   detail_at: string | null;
+  /** why the sweeper put it on the stuck list itself (`<kind>: <text>`), cleared when the ticket moves. */
+  stuck_why: string | null;
 }
 
 /** a ticket as the API shows it. */
@@ -141,6 +143,10 @@ export interface QueueTicket {
   closedAt?: string;
   requestIds: string[];
   test: boolean;
+  /** the sweeper's reason it is on the stuck list (`<kind>: <text>`): a card gone without his press, a late start, a request that never reported back. */
+  stuckWhy?: string;
+  /** when its Delivery Manager was woken for the stuck list. */
+  wokeAt?: string;
 }
 
 export interface QueueEvent {
@@ -206,7 +212,7 @@ export function ensureTicketQueue(db: DB): void {
   if (!cols.includes("detail")) db.exec("ALTER TABLE ticket_queue ADD COLUMN detail TEXT NOT NULL DEFAULT '{}'");
   if (!cols.includes("detail_at")) db.exec("ALTER TABLE ticket_queue ADD COLUMN detail_at TEXT");
   if (!cols.includes("round_at")) db.exec("ALTER TABLE ticket_queue ADD COLUMN round_at TEXT");
-  for (const c of ["round_words", "round_name", "round_title"]) if (!cols.includes(c)) db.exec(`ALTER TABLE ticket_queue ADD COLUMN ${c} TEXT`);
+  for (const c of ["round_words", "round_name", "round_title", "stuck_why"]) if (!cols.includes(c)) db.exec(`ALTER TABLE ticket_queue ADD COLUMN ${c} TEXT`);
   backfillRounds(db);
   backfillRoundWords(db);
 }
@@ -334,6 +340,8 @@ export function toTicket(r: Row): QueueTicket {
     ...(r.closed_at ? { closedAt: r.closed_at } : {}),
     requestIds: json<string[]>(r.request_ids, []),
     test: !!r.test,
+    ...(r.stuck_why ? { stuckWhy: r.stuck_why } : {}),
+    ...(r.woke_at ? { wokeAt: r.woke_at } : {}),
   };
 }
 
@@ -510,6 +518,8 @@ export interface Observed {
   imported?: boolean;
   /** with state `snoozed`: the date or minute his snooze ends. */
   snoozedUntil?: string;
+  /** the step must end by then (a held card's hold limit): its deadline is pulled in to it, never pushed out. */
+  dueBy?: string;
   /**
    * when its card first reached his inbox by the spine record (the row's first stay in review of 5 minutes or
    * more), for a ticket whose card arrived before the queue first looked at it. The queue was switched on at 21:01Z on
@@ -690,7 +700,7 @@ export function createTicketQueue(db: DB, o: { now?: () => Date; topicOf?: Topic
       // his snooze: waiting by his choice, no clock, any miss and the stuck list cleared
       const until = ob.snoozedUntil ?? null;
       if (r.state !== "snoozed" || until !== r.snoozed_until) {
-        Object.assign(f, { state: "snoozed", snoozed_until: until, deadline_at: null, attempts: 0, stale_since: null, dead_at: null, woke_at: null });
+        Object.assign(f, { state: "snoozed", snoozed_until: until, deadline_at: null, attempts: 0, stale_since: null, dead_at: null, woke_at: null, stuck_why: null });
         if (r.state !== "snoozed") f.state_since = at;
         event(key, r.state, "snoozed", ob.why ?? `snoozed by him until ${until ?? "?"}`, at);
       }
@@ -698,13 +708,13 @@ export function createTicketQueue(db: DB, o: { now?: () => Date; topicOf?: Topic
       // the snooze ended (its date, or his press): the state its row shows now, on a fresh step clock
       const back = ob.state;
       const d = back === "in_inbox" || back === "closed" ? null : iso(t + STEP_MIN[u][back as (typeof STEPS)[number]] * 60_000);
-      Object.assign(f, { state: back, state_since: at, snoozed_until: null, deadline_at: d, attempts: 0, stale_since: null, dead_at: null, woke_at: null });
+      Object.assign(f, { state: back, state_since: at, snoozed_until: null, deadline_at: d, attempts: 0, stale_since: null, dead_at: null, woke_at: null, stuck_why: null });
       if (back === "in_inbox" && !r.inbox_at) f.inbox_at = at;
       if (back === "closed") f.closed_at = at;
       event(key, "snoozed", back, ob.why ?? "snooze ended", at);
     } else if (to > from) {
       // forward: a new step, its own deadline; a miss shown before is cleared (tries used stay)
-      Object.assign(f, { state: ob.state, state_since: at, deadline_at: stepDeadline(u, ob.state, roundOf(r), t, ob.imported), stale_since: null, dead_at: null, woke_at: null });
+      Object.assign(f, { state: ob.state, state_since: at, deadline_at: stepDeadline(u, ob.state, roundOf(r), t, ob.imported), stale_since: null, dead_at: null, woke_at: null, stuck_why: null });
       // E948-S148: this round's card: its inbox minute is this arrival, not the first round's
       if (ob.state === "in_inbox" && (!r.inbox_at || r.inbox_at < roundOf(r))) f.inbox_at = at;
       if (ob.state === "closed") f.closed_at = at;
@@ -713,7 +723,7 @@ export function createTicketQueue(db: DB, o: { now?: () => Date; topicOf?: Topic
       // back (sent back, a rework, reopened): a fresh step clock from now, tries reset
       const back = ob.state;
       const d = back === "in_inbox" ? null : iso(t + STEP_MIN[u][back as (typeof STEPS)[number]] * 60_000);
-      Object.assign(f, { state: back, state_since: at, deadline_at: d, attempts: 0, stale_since: null, dead_at: null, woke_at: null, closed_at: null });
+      Object.assign(f, { state: back, state_since: at, deadline_at: d, attempts: 0, stale_since: null, dead_at: null, woke_at: null, stuck_why: null, closed_at: null });
       // E948-S148: back into work from his inbox (or from closed) is a new round, asked by his newest word on it: asked, due
       // and the step clocks run from it (a card the gate sent back before it reached him stays in its round)
       if ((r.state === "in_inbox" || r.state === "closed") && back !== "in_inbox") {
@@ -728,6 +738,10 @@ export function createTicketQueue(db: DB, o: { now?: () => Date; topicOf?: Topic
       }
       event(key, r.state, back, ob.why ?? "went back", at);
     }
+    // a step that must end sooner than its clock (a held card's hold limit): its deadline pulled in, never pushed out
+    const step = (f.state ?? r.state) as TicketState;
+    const dl = f.deadline_at !== undefined ? f.deadline_at : r.deadline_at;
+    if (ob.dueBy && step !== "in_inbox" && step !== "closed" && step !== "snoozed" && !(f.dead_at ?? r.dead_at) && (!dl || ob.dueBy < dl)) f.deadline_at = iso(Math.max(ms(ob.dueBy), t));
     const rec = ob.cardAt ? recordFits(r, ob.cardAt) : undefined;
     if (rec && rec !== (f.inbox_at ?? r.inbox_at)) {
       f.inbox_at = rec;
@@ -854,7 +868,23 @@ export function createTicketQueue(db: DB, o: { now?: () => Date; topicOf?: Topic
 
   /** tickets on the stuck list whose Delivery Manager was not woken yet (never TEST): urgent first, oldest first. */
   const unwoken = (): QueueTicket[] =>
-    (db.prepare("SELECT * FROM ticket_queue WHERE dead_at IS NOT NULL AND woke_at IS NULL AND test = 0 AND state NOT IN ('closed', 'in_inbox', 'snoozed') ORDER BY CASE urgency WHEN 'urgent' THEN 0 ELSE 1 END, dead_at").all() as Row[]).map(toTicket);
+    (db.prepare("SELECT * FROM ticket_queue WHERE dead_at IS NOT NULL AND woke_at IS NULL AND test = 0 AND (state NOT IN ('closed', 'in_inbox', 'snoozed') OR (state = 'closed' AND stuck_why IS NOT NULL)) ORDER BY CASE urgency WHEN 'urgent' THEN 0 ELSE 1 END, dead_at").all() as Row[]).map(toTicket);
+  /**
+   * the sweeper's own catch (blueprint step 2): the ticket goes on the stuck list at once with its reason, so its
+   * Delivery Manager is woken once for it. One catch of a kind a round: the same kind again changes nothing until the
+   * ticket moves (a move clears it). Returns whether it was put on the list now.
+   */
+  function chase(key0: string, kind: string, text: string, at: Date = new Date(now())): boolean {
+    const key = resolve(key0) ?? key0;
+    const r = getRow(key);
+    if (!r || r.test) return false;
+    if (r.dead_at && (r.stuck_why ?? "").startsWith(`${kind}:`)) return false;
+    const why = `${kind}: ${text.replace(/\s+/g, " ").trim()}`.slice(0, 300);
+    const t = at.getTime();
+    set(key, { dead_at: iso(t), woke_at: null, stuck_why: why, stale_since: r.stale_since ?? iso(t), updated_at: iso(t) });
+    event(key, r.state, r.state, `the sweeper: ${why}`, iso(t));
+    return true;
+  }
   const markWoke = (key: string) => set(key, { woke_at: iso(now()), updated_at: iso(now()) });
 
   /**
@@ -905,5 +935,5 @@ export function createTicketQueue(db: DB, o: { now?: () => Date; topicOf?: Topic
     return db.prepare("UPDATE ticket_queue SET round_name = ?, updated_at = ? WHERE key = ? AND round_title = title AND round_name IS NULL").run(n, iso(now()), key).changes > 0;
   }
 
-  return { unnamedRounds, setRoundName, resolve, file, match, fold, possibleSameTopic, observe, needsRecord, recordAnswer, saveRecordAnswer, unwoken, markWoke, due, retry, comment, list, get, events, byKey, prune, summary, setDetail, detailOf, quiet };
+  return { unnamedRounds, setRoundName, resolve, file, match, fold, possibleSameTopic, observe, needsRecord, recordAnswer, saveRecordAnswer, unwoken, markWoke, chase, due, retry, comment, list, get, events, byKey, prune, summary, setDetail, detailOf, quiet };
 }

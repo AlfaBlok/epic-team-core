@@ -116,7 +116,7 @@ import { keptJson, sendPrepared } from "./keptJson.js";
 import { ticketIndex } from "./tickets/ticketIndex.js";
 import { anthropicRoundNamer, nameRounds } from "./tickets/roundName.js";
 import { createTicketQueue, MAX_TRIES, requestIdsIn, STEP_MIN, ticketKey, TOTAL_MIN } from "./tickets/ticketQueue.js";
-import { createTicketWatch, workerRunOf, type TicketWatchReport } from "./tickets/ticketWatch.js";
+import { createTicketWatch, heldCards, workerRunOf, type TicketWatchReport } from "./tickets/ticketWatch.js";
 import { bootstrapFromFile, createTicketFileSaver, TICKET_FILE_REL, type TicketFileCommitter } from "./tickets/ticketFile.js";
 import { firstReviewStay } from "./review/inboxSince.js";
 import { rowLabelledUrgent } from "./review/ready.js";
@@ -197,7 +197,7 @@ import { mountPresses, whoPressed, type PressWorker } from "./press/mount.js";
 import { createAfterClose, mountAfterClose } from "./review/afterClose.js";
 import { heldCard, heldRowBrief } from "./press/heldRow.js";
 import { createSentBack, mountSentBack } from "./review/sentBack.js";
-import { createPickup, PICKUP_TICK_MS, type Pickup } from "./review/pickup.js";
+import { createPickup, PICKUP_TICK_MS, reopenForRequest, type Pickup } from "./review/pickup.js";
 import { goalOf, isTestRow, queueAssignment, queueNow, type QueueRow } from "./review/queueNow.js";
 import type { WorkerLaunchInput } from "./cycle/workerLaunch.js";
 import { computeReviewRows, rowClaimIn, TEST_REPO, TEST_ROW, type ReviewPayload } from "./review/rows.js";
@@ -2187,15 +2187,17 @@ export function createApp(
     // the home world's tickets, and the TEST repo's (the hourly canary walks the same queue; its rows are on no list of his)
     inScope: (t) => !t.world || t.world === homeWorld() || t.world === "test",
     cards: async () => {
-      const out = new Map<string, { id: string; link?: string; inInbox: boolean; urgent?: boolean; landed?: string }>();
+      const out = new Map<string, { id: string; link?: string; inInbox: boolean; urgent?: boolean; landed?: string; held?: string }>();
       const add = (i: { id: string; ref: string; repo: string; liveUrl?: string; face?: { ready?: { why?: string } | null }; kept?: { shown?: boolean; urgent?: boolean }; verdict?: { reason?: string } } & { landed?: unknown }) => {
-        if (!i.ref || (i.kept && i.kept.shown === false)) return; // a quiet line is not his answer yet
+        if (!i.ref || (i.kept && i.kept.shown === false)) return; // a quiet line is not his answer yet (its held card is read below)
         out.set(ticketKey(i.repo, i.ref), { id: i.id, ...(i.liveUrl ? { link: i.liveUrl } : {}), inInbox: true, urgent: i.face?.ready?.why === "urgent" || !!i.kept?.urgent, ...(i.landed && i.verdict?.reason ? { landed: i.verdict.reason } : {}) });
       };
       // his inbox's cards (a held card that reached him anyway is among them, review/kept.ts), and the TEST list's
       // ages: false, as the counts do: the watcher needs which cards are in, never each card's age (a git look-up per card)
       for (const i of await review.list({ state: "review", ages: false })) add(i);
       for (const i of await review.list({ state: "test", ages: false })) if (i.verdict.kind === "card" || (i.testVerdict?.kind === "card" && i.state === "review" && !i.snoozedUntil)) add(i);
+      // the sweeper (blueprint step 2): a card the card check holds, not in his inbox, gets an owner and a due time
+      for (const [k, c] of heldCards(await review.list({ state: "agents", ages: false }))) if (!out.has(k)) out.set(k, c);
       return out;
     },
     runOf: (_repo, code) => workerRunOf(db, code),
@@ -2248,6 +2250,8 @@ export function createApp(
       const aid = queueAssignment(all, goalOf(all, t.repo, t.spine ?? "") ?? { id: "" });
       if (aid) await cycle.runNowRequest(aid, { instructions: text, instructionsBy: "the console's ticket queue" }, key);
     },
+    // a new request of his on a closed row reopens it (the console's spine writer; a row handed on is chased instead)
+    reopen: (t, why) => reopenForRequest({ reposRoot: read.reposRoot, writer: spine, wrote: dropSpines }, { repo: t.repo, ...(t.spine ? { spine: t.spine } : {}), code: t.code, title: t.title }, why),
   });
   const ticketWatchMs = opts.ticketWatchMs ?? (opts.passive || process.env.VITEST || process.env.CONSOLE_STAGING === "1" ? 0 : 60_000);
   // E948-S294 iteration 4 (his vn_7ece2820: "so long as the database itself lives in the repo as a SQLite ... we can

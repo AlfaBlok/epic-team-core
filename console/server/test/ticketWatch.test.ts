@@ -333,13 +333,15 @@ describe("the ticket watcher (E948-S294)", () => {
       await r.watch.tick();
     }
     expect(r.queue.list().filter((q) => q.deadAt)).toHaveLength(4);
-    expect(r.s.woke.map((w) => w.id)).toEqual(["one-offs/OX-S1", "one-offs/OX-S2"]);
+    // the stuck-list wakes (a late start on an urgent ticket is woken apart, once a round: test/ticketSweep.test.ts)
+    const stuck = () => r.s.woke.filter((w) => /is stuck:/.test(w.text));
+    expect(stuck().map((w) => w.id)).toEqual(["one-offs/OX-S1", "one-offs/OX-S2"]);
     r.at(34);
     expect((await r.watch.tick()).woken).toBe(2);
-    expect(r.s.woke.map((w) => w.id).slice(2)).toEqual(["one-offs/OX-S3", "one-offs/OX-S4"]);
+    expect(stuck().map((w) => w.id).slice(2)).toEqual(["one-offs/OX-S3", "one-offs/OX-S4"]);
     r.at(35);
     await r.watch.tick();
-    expect(r.s.woke).toHaveLength(4);
+    expect(stuck()).toHaveLength(4);
   });
 
   it("a card he snoozed waits by his choice: snoozed until its date, no deadline, no retry, no stuck list, then back on a fresh clock", async () => {

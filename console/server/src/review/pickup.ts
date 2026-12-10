@@ -362,3 +362,46 @@ export function createPickup(d: PickupDeps) {
 }
 
 export type Pickup = ReturnType<typeof createPickup>;
+
+/**
+ * The sweeper's reopen (the blueprint's build step 2, "From your words to a card"): a new request of his that lands on a
+ * closed row reopens it, so it never sits on the closed row. The row goes back to `ready` with the request named and what
+ * it read; a row handed on to another row (moved, folded, merged, superseded by one) or not closed any more is left
+ * alone (false: the sweeper then chases it to its manager).
+ */
+export async function reopenForRequest(
+  d: { reposRoot: string; writer?: Pick<SpineWriter, "edit">; wrote?: (dir: string) => void; now?: () => Date; log?: (m: string) => void },
+  t: { repo: string; spine?: string; code: string; title: string },
+  why: string,
+): Promise<boolean> {
+  const dir = resolveRepo(d.reposRoot, t.repo)?.path;
+  if (!d.writer || !dir || !t.spine) return false;
+  const today = (d.now?.() ?? new Date()).toISOString().slice(0, 10);
+  const clean = (s: string, n: number) => s.replace(/\|/g, "/").replace(/[()]/g, (x) => (x === "(" ? "[" : "]")).replace(/\s+/g, " ").trim().slice(0, n);
+  const w = await d.writer.edit({
+    repoDir: dir,
+    path: t.spine,
+    label: t.code,
+    group: true,
+    fetchFreshMs: 30_000,
+    edit: (text) => {
+      const e = editRowStatus(text, t.code, (status) => {
+        const s = status.trim();
+        if (!(CLOSED_STATUS.test(s) || PARKED_STATUS.test(s)) || MOVED.test(s) || FOLDED_INTO.test(s)) return { skip: `row ${t.code} is not closed in place (it reads "${s.slice(0, 80)}")` };
+        return `ready (reopened by the console ${today}: ${clean(why, 200)}; it read "${clean(s, 100)}")`;
+      });
+      if ("skip" in e) return e;
+      return {
+        text: e.text,
+        msg: `${t.code}: reopened by the console, a new request of ${ownerName()} landed on it after it closed`,
+        body: `${why}. A request never sits on a closed row: row ${t.code} in ${t.spine} is ready again and the ticket queue starts its worker (it read "${e.status.slice(0, 200)}").`,
+      };
+    },
+  });
+  if (w.status !== "written") {
+    (d.log ?? console.log)(`sweeper: ${t.code} not reopened: ${w.status} ${w.reason ?? ""}`);
+    return false;
+  }
+  d.wrote?.(dir);
+  return true;
+}

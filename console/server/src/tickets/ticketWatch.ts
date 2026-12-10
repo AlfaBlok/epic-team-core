@@ -5,7 +5,7 @@ import { rowLabelledUrgent } from "../review/ready.js";
 import { snoozeOfCell } from "../review/rows.js";
 import { stageOfTicket } from "../review/urgentInWork.js";
 import type { Ticket } from "./ticketIndex.js";
-import { MAX_TRIES, requestIdsIn, ticketKey, type QueueTicket, type TicketQueue, type TicketState } from "./ticketQueue.js";
+import { holdLimitMs, MAX_TRIES, requestIdsIn, roundWords, ticketKey, type QueueTicket, type TicketQueue, type TicketState } from "./ticketQueue.js";
 
 const ORDER: TicketState[] = ["received", "working", "answer_ready", "snoozed", "in_inbox", "closed"];
 
@@ -16,7 +16,14 @@ const ORDER: TicketState[] = ["received", "working", "answer_ready", "snoozed", 
  *     worker runs show now (the spine is the record; this only reads it);
  *  b. every ticket past its step's deadline gets one more try (queue a worker again, refresh a stale checkout); the third
  *     miss puts it on the stuck list and wakes its Delivery Manager once, asking it to write the stall on the row.
- * The watcher never writes a spine itself. One bad ticket never stops the pass.
+ *  c. the sweep (the blueprint's build step 2, "From your words to a card"): every card waiting on him and every request
+ *     of his, not only the hand-offs. A card gone from his inbox without his press is brought back (its checkout
+ *     refreshed at once, its manager woken if it stays gone); a request that lands on a closed row reopens it; a card
+ *     the card check holds gets an owner and a due time and its worker again past it; an urgent request with no worker
+ *     by its due time is caught; a row carrying his request that closes with no card and no press of his is chased;
+ *     a retry is briefed only with his words still open, never a request whose card already reached him.
+ * The watcher never writes a spine itself (a reopen goes through `reopen`, the console's own writer). One bad ticket
+ * never stops the pass.
  */
 
 /** what the inbox shows of a row's card now. */
@@ -29,6 +36,22 @@ export interface CardSeen {
   urgent?: boolean;
   /** a held card that reached him past its hold: what the gate found (noted on the ticket once). */
   landed?: string;
+  /** the card check holds the card now (not in his inbox): what it found. */
+  held?: string;
+}
+
+/** what the sweep caught in one pass. */
+export interface SweepCount {
+  /** cards that left his inbox without his press. */
+  cardsLeft: number;
+  /** closed rows a new request of his landed on, sent to be reopened. */
+  reopened: number;
+  /** held cards given an owner and a due time this pass. */
+  held: number;
+  /** urgent requests with no worker by their due time. */
+  lateStarts: number;
+  /** rows carrying his request closed with no card and no press of his. */
+  unreported: number;
 }
 
 export interface TicketWatchDeps {
@@ -37,14 +60,19 @@ export interface TicketWatchDeps {
   tickets: () => Ticket[];
   /** the cards his inbox (and the TEST list) shows now, by ticketKey. */
   cards: () => Promise<Map<string, CardSeen>>;
-  /** the newest worker run for the row: alive while it has not ended. */
-  runOf: (repo: string, code: string) => { id: string; alive: boolean } | undefined;
+  /** the newest worker run for the row: alive while it has not ended; when it started. */
+  runOf: (repo: string, code: string) => { id: string; alive: boolean; started?: string } | undefined;
   /** queue one worker for the ticket (queueNow, why "relaunched"; it answers a run already queued). */
   queueRow: (t: QueueTicket) => Promise<unknown>;
   /** pull the ticket's checkout and refresh the ticket index for it, so a card behind a stale checkout appears. */
   refresh: (t: QueueTicket) => Promise<unknown>;
   /** wake the row's Delivery Manager once (idempotency key). */
   wake: (t: QueueTicket, text: string, key: string) => Promise<unknown>;
+  /**
+   * reopen a closed row a new request of his landed on (the console's spine writer; false when it would not, e.g. a row
+   * folded into another: then the ticket is chased instead). Absent: the ticket is chased.
+   */
+  reopen?: (t: QueueTicket, why: string) => Promise<boolean | unknown>;
   now?: () => Date;
   /** the tickets this console watches (its home world's: only its inbox is read); every ticket when absent. */
   inScope?: (t: Ticket) => boolean;
@@ -101,6 +129,8 @@ export interface TicketWatchReport {
   skippedSince?: number;
   /** card-time look-ups waiting behind the passes. */
   recordWaiting?: number;
+  /** what the sweep caught this pass. */
+  swept?: SweepCount;
   errors: string[];
 }
 
@@ -144,6 +174,32 @@ const COST_TICKS = 60;
 const CLOSED = /^(done|dropped|superseded|cancel+ed|closed|folded|moved|dismissed|parked|deferred|draft)\b/i;
 /** a ticket filed at intake waits this long for the index to hold its row before "row gone" can close it. */
 const GONE_GRACE_MS = 15 * 60_000;
+/** what the card check holds back from his inbox (review/rows.ts VerdictKind): a held card gets an owner and a due time. */
+export const HELD_KINDS: ReadonlySet<string> = new Set(["needs-evidence", "needs-rewriting", "fails-qc"]);
+/**
+ * the cards the card check holds now, by ticket key: a row waiting on him (in review, its evidence link checked or not
+ * yet: `pending_live`) whose verdict is a hold. Production on 10 Dec held 12, every one `pending_live`.
+ */
+export function heldCards(items: { id: string; ref: string; repo: string; state: string; verdict: { kind: string; reason?: string; problems?: string[] } }[]): Map<string, CardSeen> {
+  const out = new Map<string, CardSeen>();
+  for (const i of items) {
+    if (!i.ref || (i.state !== "review" && i.state !== "pending_live") || !HELD_KINDS.has(i.verdict.kind)) continue;
+    out.set(ticketKey(i.repo, i.ref), { id: i.id, inInbox: false, held: (i.verdict.reason || i.verdict.problems?.[0] || i.verdict.kind).slice(0, 200) });
+  }
+  return out;
+}
+/** a card gone from his inbox without his press, still gone this long after its refresh: its manager is woken. */
+export const CARD_LEFT_GRACE_MS = 2 * 60_000;
+const CARD_LEFT = "its card left his inbox without his press";
+const HELD = "held by the card check:";
+const LATE = "late start:";
+/** a close that is his own press (approved, denied, his send-back), or a hand-on to another row: never chased. */
+const HIS_PRESS = /\b(?:approved|denied|declined|relaunched|snoozed) by\b/i;
+const HANDED_ON = /^(?:moved|folded|superseded|merged)\b|\b(?:folded|merged|moved)\s+(?:in)?to\b|\bsuperseded by\b|^done \(fed\b/i;
+/** his words still open on a ticket: those since its card last reached him, else (a first round) his words it was filed with. */
+export function openWords(q: Pick<QueueTicket, "inboxAt" | "comments" | "hisWords">, at: number): string {
+  return q.inboxAt ? roundWords(q.comments, q.inboxAt, at) : q.hisWords;
+}
 /** at most this many stuck-list wakes a tick; the rest wait for the next tick. */
 export const WAKES_PER_TICK = 2;
 const mins = (ms: number) => Math.max(1, Math.round(ms / 60_000));
@@ -308,7 +364,10 @@ export function createTicketWatch(d: TicketWatchDeps) {
       if (took.length > COST_TICKS) took.shift();
       return { ...lastReport!, skippedSince };
     }
-    const r: TicketWatchReport = { at: at.toISOString(), checked: 0, moved: 0, retried: 0, dead: 0, detailed: 0, why: go.why, errors: [] };
+    const swept: SweepCount = { cardsLeft: 0, reopened: 0, held: 0, lateStarts: 0, unreported: 0 };
+    const r: TicketWatchReport = { at: at.toISOString(), checked: 0, moved: 0, retried: 0, dead: 0, detailed: 0, why: go.why, swept, errors: [] };
+    /** the tickets whose card the card check holds this pass: past their due time their worker is started again. */
+    const heldNow = new Set<string>();
     const err = (k: string, e: unknown) => r.errors.length < 20 && r.errors.push(`${k}: ${(e instanceof Error ? e.message : String(e)).slice(0, 200)}`);
     const phases: TickPhases = { ticketsMs: 0, cardsMs: 0, reconcileMs: 0, deadlinesMs: 0 };
     let mark = performance.now();
@@ -345,6 +404,72 @@ export function createTicketWatch(d: TicketWatchDeps) {
     });
     fresh.sort(([, a], [, b]) => (a.made ?? "").localeCompare(b.made ?? ""));
     for (const [k] of fresh) tickets.add(d.queue.resolve(k) ?? k);
+    // every request of his: a closed ticket whose row now carries a request id it did not know is read too (an old row)
+    try {
+      const known = d.queue.byKey();
+      for (const [k, t] of byKey) {
+        const q = known.get(k);
+        if (q?.state !== "closed" || (d.inScope && !d.inScope(t))) continue;
+        if (requestIdsIn(t.title ?? "", t.his_words.join(" \n ")).some((x) => !q.requestIds.includes(x))) tickets.add(k);
+      }
+    } catch (e) {
+      err("requests", e);
+    }
+    /** c. the sweep of one ticket, after its reconcile: `had` is the ticket before this pass, `after` now. */
+    const sweep = (had: QueueTicket, after: QueueTicket, x: { t?: Ticket; own?: Ticket; card?: CardSeen; heldBy?: string; newIds: string[]; cardLeft: boolean; imported: boolean; run?: { id: string; alive: boolean; started?: string } }) => {
+      const id = had.id;
+      const t = at.getTime();
+      // a card waiting on him that left his inbox without his press: its checkout refreshed at once, then its manager
+      if (x.cardLeft) {
+        swept.cardsLeft++;
+        d.queue.comment(id, { by: "queue", text: `${CARD_LEFT} (its row still waits on him): its checkout refreshed at once to bring it back` });
+        later(id, () => d.refresh(after));
+      } else if (after.state === "answer_ready" && !x.card && !x.heldBy && !after.deadAt && t - Date.parse(after.stateSince) >= CARD_LEFT_GRACE_MS) {
+        const ev = d.queue.events(id).filter((e) => e.to === "answer_ready" && e.at === after.stateSince).at(-1);
+        if (ev?.why === CARD_LEFT) d.queue.chase(id, "card-left", `${CARD_LEFT} ${mins(t - Date.parse(after.stateSince))} minutes ago and is still gone after its checkout was refreshed`, at);
+      }
+      // a card the card check holds: an owner and a due time, noted once; past it its worker is started again
+      if (x.heldBy) {
+        heldNow.add(id);
+        if (!had.comments.some((c) => c.by === "queue" && c.text.startsWith(HELD))) {
+          swept.held++;
+          d.queue.comment(id, { by: "queue", text: `${HELD} ${x.heldBy.slice(0, 160)}; owner ${after.owner || "its Delivery Manager"}, due ${(after.deadlineAt ?? "").slice(11, 16)}Z` });
+        }
+      }
+      // a request of his that landed on a closed row reopens it
+      if (x.newIds.length) {
+        swept.reopened++;
+        const why = `his request ${x.newIds.join(", ")} landed on the closed row ${had.code}`;
+        d.queue.comment(id, { by: "queue", text: `${why}: reopened for it` });
+        if (d.reopen) later(id, async () => void ((await d.reopen!(after, why)) === false && d.queue.chase(id, "request-on-closed", `${why}, and the row could not be reopened`, now())));
+        else d.queue.chase(id, "request-on-closed", why, at);
+      }
+      // a row carrying his request closed with no card reaching him and no press of his: it never reported back
+      const status = (x.own?.status || x.own?.state || "").trim();
+      const reached = !!had.inboxAt && had.inboxAt >= (had.roundAt ?? had.filedAt);
+      if (had.state !== "closed" && after.state === "closed" && !x.imported && x.own && CLOSED.test(status) && (had.requestIds.length > 0 || !!had.hisWords.trim()) && !reached && !HIS_PRESS.test(status) && !HANDED_ON.test(status)) {
+        if (d.queue.chase(id, "unreported", `his request${had.requestIds.length ? ` ${had.requestIds.join(", ")}` : ""} never reported back: its row closed ("${status.slice(0, 80)}") with no card reaching him and no press of his`, at)) swept.unreported++;
+      }
+      // an urgent request with no worker started by its due time: a late start, caught once a round (its manager woken,
+      // unless the stuck list already woke it this round); the retries go on
+      if (after.urgency === "urgent" && (after.state === "received" || after.state === "working") && !after.test) {
+        const round = after.roundAt ?? after.filedAt;
+        // a run whose start is not known counts as started (never a false alarm)
+        const started = !!x.run && (x.run.alive || !x.run.started || Date.parse(x.run.started) >= Date.parse(round));
+        const lease = after.leaseUntil ? Date.parse(/T\d\d:\d\d$/.test(after.leaseUntil) ? `${after.leaseUntil}Z` : after.leaseUntil) : NaN;
+        const told = (after.wokeAt ?? "") >= round || after.comments.some((c) => c.by === "queue" && c.text.startsWith(LATE) && c.at >= round);
+        if (!started && !(lease > t) && t > Date.parse(after.dueAt) && !told) {
+          swept.lateStarts++;
+          const why = `${LATE} no worker started on his urgent request in ${mins(t - Date.parse(round))} minutes (due ${after.dueAt.slice(11, 16)}Z)`;
+          d.queue.comment(id, { by: "queue", text: why });
+          const text = [
+            `Ticket ${after.code} in ${after.repo} ("${after.title.slice(0, 160)}"), the console's sweeper caught it: ${why}.`,
+            `Start its worker now, or write on the row in its spine${after.spine ? ` (${after.spine})` : ""} what holds it. Never start a second worker if one is still on it.`,
+          ].join("\n");
+          later(`${id}#late`, () => d.wake(after, text, `ticket-sweep:${id}:late-start:${round}`.slice(0, 120)));
+        }
+      }
+    };
     // a. reconcile
     for (const k of tickets) {
       try {
@@ -389,15 +514,23 @@ export function createTicketWatch(d: TicketWatchDeps) {
         const waitUntil = state0 === "working" && !urgent && had.urgency !== "urgent" && !lead.run?.alive ? timedWaitOf(t, at.getTime()) : undefined;
         const state: TicketState = waitUntil ? "snoozed" : state0;
         const cardAt = d.cardAtOf && own && d.queue.needsRecord(had.id) ? recordOf(had.id, own, at.getTime()) : undefined;
+        // the sweep reads what the ticket was before this pass: a request new on a closed row, a card gone, a card held
+        const heldBy = state === "answer_ready" && !card ? seen.find((x) => x.card?.held)?.card?.held : undefined;
+        const firstHeld = !!heldBy && !had.comments.some((c) => c.by === "queue" && c.text.startsWith(HELD));
+        const rowOwner = ((t?.owner ?? "").split(/\s+—\s+|\s+-\s+lease\b/)[0] ?? "").trim().slice(0, 120);
+        const newIds = had.state === "closed" && state === "closed" && own ? requestIdsIn(own.title ?? "", words).filter((x) => !had!.requestIds.includes(x)) : [];
+        const cardLeft = had.state === "in_inbox" && state === "answer_ready" && !card && !heldBy;
         const after = d.queue.observe(had.id, {
           state,
-          owner: lead.run?.alive ? lead.run.id : state === "working" ? (t?.owner ?? "").slice(0, 120) : "",
+          owner: lead.run?.alive ? lead.run.id : state === "working" ? (t?.owner ?? "").slice(0, 120) : heldBy ? rowOwner || "its Delivery Manager" : "",
+          // first seen held: due within the hold limit (later passes leave the deadline to the retries)
+          ...(firstHeld ? { dueBy: new Date(at.getTime() + holdLimitMs(urgent || had.urgency === "urgent")).toISOString() } : {}),
           leaseUntil: lease,
           ...(card ? { cardId: card.id, ...(card.link ? { cardLink: card.link } : {}) } : {}),
           ...(own?.title ? { title: own.title } : {}),
           urgent,
           requestIds: requestIdsIn(own?.title ?? "", words),
-          why: imported ? "imported" : !t ? "row gone" : waitUntil ? `its row waits until ${waitUntil}` : state === "snoozed" ? `he snoozed its card until ${snoozeOf(t, at.getTime())}` : state === "in_inbox" ? "its card is in his inbox" : `row ${(t.state || t.status || "").slice(0, 60)}`,
+          why: imported ? "imported" : !t ? "row gone" : cardLeft ? CARD_LEFT : waitUntil ? `its row waits until ${waitUntil}` : state === "snoozed" ? `he snoozed its card until ${snoozeOf(t, at.getTime())}` : state === "in_inbox" ? "its card is in his inbox" : `row ${(t.state || t.status || "").slice(0, 60)}`,
           imported,
           ...(cardAt ? { cardAt } : {}),
           ...(waitUntil ? { snoozedUntil: waitUntil } : state === "snoozed" && lead.t ? { snoozedUntil: snoozeOf(lead.t, at.getTime()) } : {}),
@@ -413,6 +546,7 @@ export function createTicketWatch(d: TicketWatchDeps) {
           const landed = x.card?.landed;
           if (landed && after && !d.queue.get(had.id)!.comments.some((c) => c.by === "review gate" && c.text === landed.replace(/\s+/g, " ").trim().slice(0, 300))) d.queue.comment(had.id, { by: "review gate", text: landed });
         }
+        if (after) sweep(had, after, { t, own, card, heldBy, newIds, cardLeft, imported, run: lead.run });
       } catch (e) {
         err(k, e);
       }
@@ -430,14 +564,18 @@ export function createTicketWatch(d: TicketWatchDeps) {
           r.dead++;
           continue; // its wake comes below, at most WAKES_PER_TICK a tick
         }
-        if (q.state === "received") later(q.id, () => d.queueRow(x.row));
+        // a retry is briefed only with his words still open: a request whose card already reached him never restarts a round
+        const words = openWords(x.row, at.getTime());
+        const row = words === x.row.hisWords ? x.row : { ...x.row, hisWords: words };
+        if (q.state === "received") later(q.id, () => d.queueRow(row));
         else if (q.state === "working") {
           const t = byKey.get(q.id);
           const waits = t ? stageOfTicket(t) === "stuck" : false; // it waits on an answer: the retries count, no new worker
           // a lease still running on the row: a run the console did not launch (a thread, a manager) may hold it
           const leased = q.leaseUntil ? Date.parse(/T\d\d:\d\d$/.test(q.leaseUntil) ? `${q.leaseUntil}Z` : q.leaseUntil) > at.getTime() : false;
-          if (!waits && !leased && !d.runOf(q.repo, q.code)?.alive) later(q.id, () => d.queueRow(x.row));
-        } else if (q.state === "answer_ready") later(q.id, () => d.refresh(x.row));
+          if (!waits && !leased && !d.runOf(q.repo, q.code)?.alive) later(q.id, () => d.queueRow(row));
+        } else if (q.state === "answer_ready" && heldNow.has(q.id)) later(q.id, () => d.queueRow(row)); // the held card is fixed by its worker
+        else if (q.state === "answer_ready") later(q.id, () => d.refresh(x.row));
       } catch (e) {
         err(q.id, e);
       }
@@ -449,6 +587,17 @@ export function createTicketWatch(d: TicketWatchDeps) {
       if (pending.has(q.id)) continue;
       try {
         const step = { received: "waiting for a worker", working: "in work", answer_ready: "its card waiting to reach his inbox" }[q.state as "received" | "working" | "answer_ready"] ?? q.state;
+        if (q.stuckWhy) {
+          // the sweep's own catch: its reason, and one wake per catch and round
+          const kind = q.stuckWhy.split(":")[0]!;
+          const text = [
+            `Ticket ${q.code} in ${q.repo} ("${q.title.slice(0, 160)}"), the console's sweeper caught it: ${q.stuckWhy.slice(kind.length + 1).trim()} (${q.urgency}, now ${step}).`,
+            `Bring it back to him now: his request must come back as one card in his inbox. Write on the row in its spine${q.spine ? ` (${q.spine})` : ""} what held it and what you did. Never start a second worker if one is still on it.`,
+          ].join("\n");
+          later(q.id, () => d.wake(q, text, `ticket-sweep:${q.id}:${kind}:${q.roundAt ?? q.filedAt}`.slice(0, 120)).then(() => d.queue.markWoke(q.id)));
+          woken++;
+          continue;
+        }
         const text = [
           `Ticket ${q.code} in ${q.repo} ("${q.title.slice(0, 160)}") is stuck: ${step} for ${mins(at.getTime() - Date.parse(q.stateSince))} minutes, asked ${mins(at.getTime() - Date.parse(q.roundAt ?? q.filedAt))} minutes ago in this round (${q.urgency}), and missed its deadline ${MAX_TRIES} times. The console's ticket queue put it on the stuck list.`,
           `Find why it does not move and unstick it now. Write the stall on the row in its spine${q.spine ? ` (${q.spine})` : ""}: what held it and what you did. Never start a second worker if one is still on it.`,
@@ -519,14 +668,14 @@ export function createTicketWatch(d: TicketWatchDeps) {
 }
 
 /** the newest worker run the console launched for a row (cycle_worker_launch), alive while it has not ended (6 h at most). */
-export function workerRunOf(db: DB, code: string, now: number = Date.now()): { id: string; alive: boolean } | undefined {
+export function workerRunOf(db: DB, code: string, now: number = Date.now()): { id: string; alive: boolean; started?: string } | undefined {
   try {
     const r = db
       .prepare("SELECT r.id AS id, r.ended_at AS ended, r.started_at AS started FROM cycle_worker_launch w JOIN runs r ON r.id = w.run_id WHERE w.ticket = ? ORDER BY w.created_at DESC LIMIT 1")
       .get(code) as { id: string; ended: string | null; started: string | null } | undefined;
     if (!r) return undefined;
     const fresh = !r.started || now - Date.parse(r.started) < 6 * 60 * 60_000;
-    return { id: r.id, alive: !r.ended && fresh };
+    return { id: r.id, alive: !r.ended && fresh, ...(r.started ? { started: r.started } : {}) };
   } catch {
     return undefined;
   }
