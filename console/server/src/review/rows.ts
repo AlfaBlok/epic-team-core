@@ -12,7 +12,7 @@ import type { Milestone, Store } from "../store.js";
 import { parseFollowups, stepState, type StepState, type Suggestion } from "./followups.js";
 import { evidenceLabelOf, evidenceProblem, gateProblems } from "./card.js";
 import { createAskLogReader, type PriorAnswer } from "../inbox/askRepeat.js";
-import { qcFace, qcPicture, qcRequired, qcVerdict, readQc } from "./qc.js";
+import { PENDING_NOTE, qcFace, qcPending, qcPicture, qcRequired, qcVerdict, readQc } from "./qc.js";
 import { createPagesReader, pageParentProblem } from "../pagesIndex.js";
 import { splitCardFiles } from "../desk/attachLimits.js";
 import { activeMark, noteMarksOf, type NoteMark } from "./noteMarks.js";
@@ -150,6 +150,8 @@ export interface ReviewRow {
   test?: boolean;
   /** a long voice note of the owner's touched it (updated, or stale) and its owner has not acted yet. */
   noteMark?: NoteMark;
+  /** it reached him before its check (the checker was down): the one line his card shows about it. */
+  landed?: { since: string; note: string };
 }
 
 /** what becomes a card. Only `card` reaches the owner's list and counts. */
@@ -775,6 +777,7 @@ export function computeReviewRows(store: Pick<Store, "listMilestones">, reposRoo
             iteration > 1
               ? { kind: "needs-rewriting", reason: "card needs rewriting", problems: [`${ownerName()} sent this card back, so only his press closes it (it would have closed itself: ${reason}). Write its card with \`confirm: yes\` so this round returns to him`] }
               : { kind: "closes-itself", reason };
+          let pendingSince: string | undefined;
           const verdict: ReviewVerdict = (() => {
             // the console never closes a ticket by default: a row in review that says neither `confirm: yes` nor
             // `confirm: no` goes back to its worker to say which. (A ticket the owner asked for at 10:06Z on 22 Nov was
@@ -808,6 +811,12 @@ export function computeReviewRows(store: Pick<Store, "listMilestones">, reposRoo
             }
             if (problems.length) return { kind: "needs-rewriting", reason: "card needs rewriting", problems };
             // E948-S62: did he get what he asked for, and does it look right at 390 and 1280: else back to its worker
+            // the checker down never holds a card: it reaches him now, marked check pending, and is checked after
+            const pend = qcPending({ required: qcRequired(g.dir), qc, cardText: cardRaw });
+            if (pend) {
+              pendingSince = pend.since;
+              return { kind: "card", reason: `${PENDING_NOTE} (${pend.why})`.slice(0, 800) };
+            }
             const q = qcVerdict({ row: r.id, required: qcRequired(g.dir), qc, cardText: cardRaw });
             // E948-S266 (the owner, 6 Dec: "Only one path and it's the same path for everybody"): the check holds every card
             // alike, urgent or not; a hold lasts at most 30 minutes, then the card reaches him as it is (kept.ts HELD_LATE_MS)
@@ -853,6 +862,7 @@ export function computeReviewRows(store: Pick<Store, "listMilestones">, reposRoo
             ...(cf ? { cardPath: cf.rel } : {}),
             ...(g.github ? { github: g.github } : {}),
             ...(noteMark ? { noteMark } : {}),
+            ...(pendingSince !== undefined ? { landed: { since: pendingSince, note: PENDING_NOTE } } : {}),
           });
           if (branch) branchOf.set(rows[rows.length - 1], branch);
         }

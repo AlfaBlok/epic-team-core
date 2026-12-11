@@ -3,6 +3,7 @@ import { PageHeader } from "@/components/common";
 import { TeamPage } from "@/pages/Team";
 import { useOperatorPages } from "@/lib/settingsPath";
 import { TranscriptionSettings } from "@/components/transcriptionSettings";
+import { AutonomyDial } from "@/components/autonomyDial";
 
 /**
  * Settings: only what the owner changes (root L-80, the owner: "settings is about things where the
@@ -14,12 +15,14 @@ export function SettingsPage() {
   const pages = useOperatorPages();
   return (
     <>
-      <PageHeader title="Settings" description="Only what you change: red lines, keys, sign-ins, skills, credits." />
+      <PageHeader title="Settings" description="Only what you change: how much the team starts on its own, red lines, keys, sign-ins, skills, credits." />
       <TeamPage
         section="settings"
         dashboard={false}
         between={
           <>
+          {/* how much the team starts without him (the dial): 80/20 by default, kept in the repo. */}
+          <AutonomyDial />
           {/* the model his voice notes are written out with, its paid backup, and what it cost (his own console only). */}
           <TranscriptionSettings />
           {pages.length > 0 && (

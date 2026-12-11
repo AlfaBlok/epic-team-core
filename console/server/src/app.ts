@@ -132,6 +132,7 @@ import { setOutcomeDefsDir } from "./outcomeDefs.js";
 import { createAskLog, mountAskLog, type WaitingLike } from "./asks/askLog.js";
 import { createPagesReader, mountPinnedAddresses, pinnedStatus } from "./pagesIndex.js";
 import { mountPagePins } from "./pagePins.js";
+import { configureAutonomy, heldRowsSection, mountAutonomy } from "./autonomy.js";
 import { createDayGoal } from "./dayGoal.js";
 import { mountAudioStore } from "./voice/audioStore.js";
 import { createVoiceNotesReader } from "./voiceNotesIndex.js";
@@ -1344,7 +1345,10 @@ export function createApp(
       if (worldOf(m.id) !== DEFAULT_TENANT) return "";
       const defs = worldObjectiveDefs(store, read.reposRoot);
       const repo = resolveRepo(read.reposRoot, m.repo)?.name ?? m.repo;
-      return defs.length ? dispatchOrderSection(byObjective(rows.map((r) => ({ ...r, repo, ref: r.id })), (r) => objectiveOf(defs, r))) : "";
+      // the autonomy dial: the ready rows it holds, so a manager's own pick never starts them
+      const held = heldRowsSection(resolveRepo(read.reposRoot, m.repo)?.path, rows.map((r) => r.id));
+      const order = defs.length ? dispatchOrderSection(byObjective(rows.map((r) => ({ ...r, repo, ref: r.id })), (r) => objectiveOf(defs, r))) : "";
+      return [held, order].filter(Boolean).join("\n\n");
     },
     // a queued row's objective (its key result, epic, repo, words), so his first objective leads the queue by default
     queueObjective: (m, row) => queueObjectiveOf(m, row)?.n,
@@ -2877,6 +2881,10 @@ export function createApp(
   // pin, rename or unpin a page with a plain name, one commit to docs/pages/registry.json (pagePins.ts).
   dayGoal.mount(api); // set, tick, close or carry today's goal from Home
   mountPagePins(api, { writer: spine, repo: () => resolveRepo(read.reposRoot, homeRepo())?.path, who: () => ownerName() });
+  // the autonomy dial: docs/blueprint/autonomy.json of the home repo, read by every wake and worker start;
+  // only the owner turns it from Settings, one commit (autonomy.ts).
+  configureAutonomy(() => resolveRepo(read.reposRoot, homeRepo())?.path);
+  mountAutonomy(api, { writer: spine, repo: () => resolveRepo(read.reposRoot, homeRepo())?.path, who: () => ownerName(), refuse: notJordi });
   // a pinned page's short address (the console/scorecard) opens the page; anything else falls through to the app.
   mountPinnedAddresses(app, (slug) => pagesList.pinned({ slug }), secureDeep);
   // the owner's voice notes in one place with the rows made from each (docs/voice-notes/index.json, voiceNotesIndex.ts).

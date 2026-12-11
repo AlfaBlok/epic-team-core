@@ -1,3 +1,4 @@
+import { autonomyLine } from "./autonomy.js";
 import { wakeRulePointer } from "./wakeRules.js";
 import { effectiveWrite, type Assignment, type Milestone, type Persona } from "./store.js";
 import { ASK_WHEN_UNSURE_RULE, FINISH_THE_JOB_RULE, NO_COPY_PASTE_RULE, VISUAL_FIRST_RULE, isDeliveryManager } from "./inbox/asks.js";
@@ -354,6 +355,7 @@ export function buildWakePrompt(
     writeRule,
     NO_SELF_GREEN,
     NO_SELF_READY,
+    autonomyLine(),
     VOICE_SPILL_RULE,
     LOGIN_RULE,
     NO_COPY_PASTE_RULE,

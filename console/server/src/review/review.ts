@@ -187,6 +187,8 @@ export interface ReviewItem {
    * quiet line of a row he asked for that the review gate holds (no face). review/kept.ts.
    */
   kept?: KeptMark;
+  /** reached him before its check passed (kept.ts landed), or while the checker was down (qc.ts PENDING_NOTE). */
+  landed?: { since: string; note: string };
   /** E948-S253: a TEST row's gate verdict (its `verdict` is `test` on production lists). */
   testVerdict?: ReviewVerdict;
   /** E948-S294: the row's ticket in the one ticket queue: THE urgency label, its lifecycle state, this step's deadline, tries used. */
@@ -642,6 +644,7 @@ export function createReview(db: DB, o: ReviewOptions) {
       ...(r.cardPath ? { cardPath: r.cardPath } : {}),
       ...(r.github ? { github: r.github } : {}),
       ...(r.noteMark ? { noteMark: r.noteMark } : {}),
+      ...(r.landed ? { landed: r.landed } : {}),
     };
   }
 

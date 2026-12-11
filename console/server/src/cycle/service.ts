@@ -1,3 +1,4 @@
+import { workerHold } from "../autonomy.js";
 import { refuseUnbuilt } from "./agentContext.js";
 import { pickArgsFor, pickWith, rememberThread, stampFromThread, stampHost, stampRun } from "../providers/pick.js";
 import { ensureProviders } from "../providers/schema.js";
@@ -2671,6 +2672,12 @@ export function createCycle(db: DB, store: Store, o: CycleOptions) {
     const host = workerLaunchHost();
     if (!host) throw new CycleError(409, "vps1_workers_off", workersOffText());
     refuseHeld(m);
+    // the autonomy dial: a row it holds is a suggestion for his yes, never a started worker. A pickup run
+    // carries an answer of his own, so the dial never holds it.
+    if (!isPickupRun(i)) {
+      const hold = workerHold(o.repoDir?.(m), i.ticket);
+      if (hold) throw new CycleError(409, "autonomy_hold", `${i.ticket}: ${hold}`);
+    }
     // one queue place per row: a row already queued or launched by an earlier wake answers that run, never a second worker
     const same = db.prepare("SELECT r.id FROM runs r JOIN cycle_worker_launch w ON w.run_id = r.id WHERE w.ticket = ? AND r.outcome IN ('deferred', 'running') AND r.milestone_id = ? LIMIT 1").get(i.ticket, m.id) as { id: string } | undefined;
     if (same) return { run: store.getRun(same.id)!, replayed: true };

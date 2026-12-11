@@ -49,6 +49,8 @@ export interface QcResult {
   /** the press-every-button walk of the evidence page; dead = the step where it dead-ends (null = none). */
   clicks?: { dead: string | null; shot?: string };
   shots: QcShot[];
+  /** the checker was down when it looked (why): never a pass, never a hold; the card lands marked check pending. */
+  pending?: string;
 }
 
 /** what the card face carries from the check: his words beside the result, and the live screens. */
@@ -90,6 +92,7 @@ export function readQc(repoDir: string, row: string): QcResult | undefined {
       ...(v.clicks && typeof v.clicks === "object"
         ? { clicks: { dead: v.clicks.dead ? String(v.clicks.dead) : null, ...(typeof v.clicks.shot === "string" && !v.clicks.shot.includes("/") ? { shot: v.clicks.shot } : {}) } }
         : {}),
+      ...(typeof v.pending === "string" && v.pending.trim() ? { pending: v.pending.trim().slice(0, 400) } : {}),
       shots: Array.isArray(v.shots) ? v.shots.filter((s) => s && typeof s.file === "string" && !s.file.includes("/") && !s.file.includes("..")).map((s) => ({ width: Number(s.width) || 0, file: s.file, ...(s.url ? { url: String(s.url) } : {}) })) : [],
     };
   } catch {
@@ -160,6 +163,48 @@ export function qcVerdict(o: { row: string; required: boolean; qc: QcResult | un
   if (qc.asksBack)
     return { kind: "fails-qc", reason: "asks what he already said", problems: [`its decision asks ${ownerName()} what his own words already settle ("${qc.asksBack}"): act on his words, show it done, and ask only what is still open: ${RUN(row)}`] };
   if (!qc.pass) return { kind: "fails-qc", reason: "failed the quality check", problems: qc.held?.length ? qc.held : ["the check did not pass"] };
+  return undefined;
+}
+
+/**
+ * (the owner, 11 Dec: "In the inbox I see nothing about them"): from ~20:00Z 10 Dec the judge's key was rejected
+ * and every finished card waited unseen, an urgent one among them. A checker outage never holds a card: it reaches him at
+ * once, marked by this line, and is checked once the checker works (the timer re-checks a pending result every run, urgent
+ * rows first). Two signs of the outage: the check's own result says `pending` (scripts/card_qc.py pending_result), or the
+ * console's judge route itself failed for want of its key, credit or network and has not answered since.
+ */
+export const PENDING_NOTE = "Check pending: the card checker is down, so this reached you unchecked. It is checked as soon as the checker works again.";
+
+let judgeDownAt: string | undefined;
+let judgeDownWhy = "";
+/** the judge route's failures that mean the checker is down (key, credit, rate, network, the model service), not a bad answer. */
+export function judgeOutage(e: unknown): boolean {
+  const status = Number((e as { status?: unknown })?.status);
+  if ([401, 403, 429].includes(status) || status >= 500) return true;
+  const m = String((e as Error)?.message ?? e);
+  return /no ANTHROPIC_API_KEY|x-api-key|authentication|credit balance|overloaded|connection|ECONNREFUSED|ETIMEDOUT|timed? ?out|fetch failed/i.test(m) || /APIConnection|Authentication|PermissionDenied|RateLimit|InternalServer/.test(String((e as Error)?.name ?? ""));
+}
+/** the judge route's last outcome: a failure that is an outage marks the checker down until its next answer. */
+export function noteJudge(ok: boolean, e?: unknown, at: Date = new Date()) {
+  if (ok) {
+    judgeDownAt = undefined;
+    judgeDownWhy = "";
+  } else if (judgeOutage(e)) {
+    judgeDownAt ??= at.toISOString();
+    judgeDownWhy = String((e as Error)?.message ?? e).slice(0, 200);
+  }
+}
+export const judgeDown = () => (judgeDownAt ? { since: judgeDownAt, why: judgeDownWhy } : undefined);
+
+/**
+ * the card lands marked check pending (since when, why) instead of being held: its own check said the checker was down,
+ * or it has no fresh check of this card while the console's judge is down. A real verdict (pass or hold) is never pending.
+ */
+export function qcPending(o: { required: boolean; qc: QcResult | undefined; cardText: Buffer | string | undefined }, down = judgeDown()): { since: string; why: string } | undefined {
+  const { qc } = o;
+  const seen = !!qc && (o.cardText === undefined || qcSeenCard(o.cardText).some((t) => cardSha(t) === qc.cardSha));
+  if (qc?.pending && seen) return { since: qc.checkedAt, why: qc.pending };
+  if (down && o.required && (!qc || !seen || qc.pending)) return down;
   return undefined;
 }
 
@@ -422,8 +467,10 @@ export function mountQcJudge(api: Hono, judge: QcJudge) {
       return c.json({ error: { code: "bad_images", message: `at most ${QC_IMAGES_MAX} images, each a base64 string under ${IMAGE_MAX} characters with a label` } }, 400);
     try {
       const r = await judge(prompt, images, schema as JudgeSchemaName);
+      noteJudge(true);
       return c.json({ answer: r.value, costUsd: r.costUsd, model: ANTHROPIC_TEXT_MODEL, schema });
     } catch (e) {
+      noteJudge(false, e);
       return c.json({ error: { code: "judge_failed", message: String((e as Error)?.message ?? e).slice(0, 300) } }, 502);
     }
   });

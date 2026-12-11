@@ -4,7 +4,7 @@ import path from "node:path";
 import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { agentLine } from "../src/review/agentWake.js";
-import { cardSha, DELIVERY_GROUPS_SCHEMA, DELIVERY_LIVE_SCHEMA, JUDGE_SCHEMAS, mountQcJudge, QC_JUDGE_SCHEMA, qcVerdict, readQc, type QcResult } from "../src/review/qc.js";
+import { cardSha, DELIVERY_GROUPS_SCHEMA, DELIVERY_LIVE_SCHEMA, JUDGE_SCHEMAS, mountQcJudge, noteJudge, PENDING_NOTE, QC_JUDGE_SCHEMA, qcPending, qcVerdict, readQc, type QcResult } from "../src/review/qc.js";
 import { computeReviewRows } from "../src/review/rows.js";
 import { createStore } from "../src/store.js";
 import { openDb, type DB } from "../src/db.js";
@@ -179,6 +179,57 @@ describe("E948-S62 the card quality check in the review gate", () => {
     const made = repo({ "E941-S1": "{not json", "E941-S2": qcFile("E941-S2", cardText("E941-S2")) });
     expect(readQc(made.dir, "E941-S1")).toBeUndefined();
     expect(byRef("E941-S1").verdict).toMatchObject({ kind: "fails-qc", reason: "not checked yet" });
+  });
+});
+
+describe("a checker outage never holds a card", () => {
+  // Sam, 11 Dec: "In the inbox I see nothing about them" (the judge's key was rejected and every finished card waited unseen)
+  afterEach(() => noteJudge(true));
+
+  it("a card whose own check says the checker was down reaches him at once, marked check pending", () => {
+    const pend = qcFile("E941-S1", cardText("E941-S1"), { pending: "the card checker is down: 401 invalid x-api-key", pass: false, words: [], visual: { pass: false, problems: [] }, shots: [] });
+    repo({ "E941-S1": pend, "E941-S2": qcFile("E941-S2", cardText("E941-S2")) });
+    const r = byRef("E941-S1");
+    expect(r.verdict.kind).toBe("card");
+    expect(r.verdict.reason).toContain(PENDING_NOTE);
+    expect(r.landed).toEqual({ since: "2026-11-12T20:00:00Z", note: PENDING_NOTE });
+    // a real pass carries no such mark
+    expect(byRef("E941-S2").landed).toBeUndefined();
+  });
+
+  it("while the console's judge is down, an unchecked or changed card lands marked; a real hold still holds", () => {
+    noteJudge(false, Object.assign(new Error("401 invalid x-api-key"), { status: 401 }), new Date("2026-12-10T20:05:00Z"));
+    const miss = qcFile("E941-S2", cardText("E941-S2"), { words: [{ said: "show the diagram first", status: "missed" }], pass: false });
+    repo({ "E941-S1": qcFile("E941-S1", "an older card text"), "E941-S2": miss });
+    expect(byRef("E941-S1")).toMatchObject({ verdict: { kind: "card" }, landed: { since: "2026-12-10T20:05:00.000Z", note: PENDING_NOTE } });
+    expect(byRef("E941-S2").verdict).toMatchObject({ kind: "fails-qc", reason: "not what he asked" });
+    // the judge answers again: the outage is over, an unchecked card waits for its check as before
+    noteJudge(true);
+    expect(byRef("E941-S1").verdict).toMatchObject({ kind: "fails-qc", reason: "changed since its check" });
+  });
+
+  it("only a key, credit, rate or network failure marks the judge down, never a bad answer", () => {
+    noteJudge(false, new Error("Unexpected end of JSON input"));
+    expect(qcPending({ required: true, qc: undefined, cardText: "x" })).toBeUndefined();
+    noteJudge(false, new Error("the console has no ANTHROPIC_API_KEY"));
+    expect(qcPending({ required: true, qc: undefined, cardText: "x" })?.why).toMatch(/ANTHROPIC_API_KEY/);
+    // a repo that does not run the check is not touched
+    expect(qcPending({ required: false, qc: undefined, cardText: "x" })).toBeUndefined();
+  });
+
+  it("the judge route marks the checker down on an auth failure and up on its next answer", async () => {
+    const api = new Hono();
+    let fail = true;
+    mountQcJudge(api, async () => {
+      if (fail) throw Object.assign(new Error("401 invalid x-api-key"), { status: 401 });
+      return { value: {}, costUsd: 0 };
+    });
+    const call = () => api.request("/review-qc/judge", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ prompt: "judge it", images: [] }) });
+    expect((await call()).status).toBe(502);
+    expect(qcPending({ required: true, qc: undefined, cardText: "x" })).toBeTruthy();
+    fail = false;
+    expect((await call()).status).toBe(200);
+    expect(qcPending({ required: true, qc: undefined, cardText: "x" })).toBeUndefined();
   });
 });
 

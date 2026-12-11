@@ -1,4 +1,5 @@
 import { REVIEW_RULE } from "./review/review.js";
+import { autonomyRule } from "./autonomy.js";
 import { askWritingRules, VISUAL_FIRST_RULE } from "./inbox/asks.js";
 
 /**
@@ -11,6 +12,7 @@ export const WAKE_RULE_PARTS = {
   review: { when: "before you set a row to review, write its card, record its followups or close a row he approved", rules: () => [REVIEW_RULE] },
   asks: { when: "before you write an ask", rules: () => askWritingRules() },
   pages: { when: "before you make a page, card evidence, report or proposal for him", rules: () => [VISUAL_FIRST_RULE] },
+  autonomy: { when: "before you file, ready or start a row his words did not ask for", rules: () => [autonomyRule()] },
 } as const;
 export type WakeRulePart = keyof typeof WAKE_RULE_PARTS;
 export const isWakeRulePart = (p: unknown): p is WakeRulePart => typeof p === "string" && Object.hasOwn(WAKE_RULE_PARTS, p);
