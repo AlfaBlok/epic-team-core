@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { openDb } from "../src/db.js";
+import { ownerName, setIdentity } from "../src/identity.js";
 import type { Ticket } from "../src/tickets/ticketIndex.js";
 import { createTicketQueue, type QueueTicket } from "../src/tickets/ticketQueue.js";
-import { createTicketWatch, type CardSeen } from "../src/tickets/ticketWatch.js";
+import { createTicketWatch, waitsOnHimOf, type CardSeen } from "../src/tickets/ticketWatch.js";
 
 /**
  * E948-S294 (the owner, 7 Dec: "there is some guy that is owning the ticket ... making sure it doesn't disappear"): the
@@ -145,6 +146,49 @@ describe("the ticket watcher (E948-S294)", () => {
     u.s.tickets = [tk({ state: "monitoring", status: wait })];
     await u.watch.tick();
     expect(u.queue.get(K)!.state).toBe("working");
+  });
+
+  it("a normal row waiting on his ask or his stop runs no clock and never reaches the stuck list; urgent keeps it", async () => {
+    // the 11 Dec health check: six rows waiting on his asks or his posting stop sat 54 to 65 h on the stuck list,
+    // "working" on a 200-minute clock no worker could meet
+    const r = rig();
+    const wait = "waiting (on his ask EPIC-925-A2: paid unblocker or a Mac-list sync)";
+    r.s.tickets = [tk({ title: "Sync a new site", his_words: ["What you are doing does not work (vn_28d7b08a)"], state: "waiting", status: wait })];
+    await r.watch.tick();
+    expect(r.queue.get(K)).toMatchObject({ state: "snoozed", attempts: 0 });
+    expect(r.queue.get(K)!.snoozedUntil).toBeUndefined();
+    r.at(3 * 24 * 60);
+    const rep = await r.watch.tick();
+    expect([rep.retried, rep.dead, r.s.queued.length, r.s.woke.length]).toEqual([0, 0, 0, 0]);
+    // its row moves (a worker starts): back to working on a fresh clock
+    r.s.tickets = [tk({ title: "Sync a new site", his_words: ["What you are doing does not work (vn_28d7b08a)"], state: "active", status: "active" })];
+    await r.watch.tick();
+    expect(r.queue.get(K)).toMatchObject({ state: "working", attempts: 0 });
+
+    const u = rig();
+    u.s.tickets = [tk({ state: "waiting", status: wait })];
+    await u.watch.tick();
+    expect(u.queue.get(K)!.state).toBe("working");
+  });
+
+  it("what a waiting row waits on, read from its status", () => {
+    const of = (status: string) => waitsOnHimOf({ state: status.split(" ")[0]!, status });
+    expect(of("waiting (waits on EPIC-904-A3: the walking call video he films)")).toBe("EPIC-904-A3");
+    expect(of("blocked (waits on home-repo/E908-A8: he connects his SIM)")).toBe("E908-A8");
+    expect(of("waiting (waits on him lifting his 7 Dec posting stop)")).toBe("his answer");
+    expect(of("monitoring (waits on his stop of all posting, next check 2026-12-09T08:00Z)")).toBe("his answer");
+    expect(of("waiting (on E905-S14, the team's own build)")).toBeUndefined();
+    expect(of("active (EPIC-925-A2 answered)")).toBeUndefined();
+    expect(of("monitoring (until 2026-12-10T12:00Z: he said he will label 10)")).toBeUndefined();
+    // a status that names the owner (the neutral "the owner" names no one, so "the" never counts)
+    expect(of("blocked (the release waits on the build)")).toBeUndefined();
+    const was = ownerName();
+    setIdentity({ owner: "Sam Rivera" });
+    try {
+      expect(of("blocked (waits on Sam lifting the stop)")).toBe("his answer");
+    } finally {
+      setIdentity({ owner: was });
+    }
   });
 
   it("answer_ready past 4 minutes refreshes its checkout; in_inbox stops the clock and stamps inbox_at once", async () => {

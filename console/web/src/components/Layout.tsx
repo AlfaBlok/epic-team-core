@@ -12,7 +12,7 @@ import { useSnoozes } from "@/lib/snooze";
 import { RECONNECTING_MESSAGE, isReconnecting, onReconnecting } from "@/api/real";
 import { useOnboardingLeads } from "@/lib/onboardingLeads";
 import { cn } from "@/lib/utils";
-import { GOAL_INBOX_TAB, GoalPills, SetWheel, topObjectives, useGoalSets } from "@/components/goalRing";
+import { GOAL_INBOX_TAB, GoalPills, SetWheel, topObjectives, useGoalSetsLite } from "@/components/goalRing";
 import { isVoiceNotesPin, useFold } from "@/lib/storedFlag";
 import { objectiveOf } from "@/lib/scorecards";
 import { INBOX_PATH } from "@/components/inboxLine";
@@ -238,7 +238,7 @@ export function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
   const campaignSkin = !!useSkin().campaigns;
   // the objectives, read once for their own list and to leave out every milestone an objective holds: that
   // milestone IS the objective, listed above with its wheel, so it never shows twice nor opens a second way.
-  const sets = useGoalSets();
+  const sets = useGoalSetsLite();
   // the Messages entry shows only once its chats are read: it is part of the one frame too (it arrived last on its own).
   const messagesList = useMessages();
   // a milestone he retired leaves the list too; its page still opens by its link.
@@ -572,7 +572,7 @@ export function SidebarWarm() {
   useSharedQuery("sb:pinned", () => api.listPinnedPages());
   useSharedQuery("sb:me", () => (api.getMe ? api.getMe() : Promise.resolve(undefined)));
   useSharedQuery("sb:world-counts", () => (api.getWorldCounts ? api.getWorldCounts() : Promise.resolve(undefined)), { tag: "counts" });
-  useGoalSets();
+  useGoalSetsLite();
   useStatusBatch();
   const { cards } = useReviewCards();
   useMessages();

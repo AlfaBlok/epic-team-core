@@ -2,7 +2,7 @@ import { useCallback, useMemo, useSyncExternalStore } from "react";
 import type { OwnerPriority } from "@/api/inbox-types";
 import type { ScorecardNode, ScorecardsBody } from "@/api/pursuit-types";
 import { useSharedQuery } from "@/lib/data";
-import { listGoalSets } from "@/lib/goalSetsRead";
+import { GOAL_SETS_LITE_KEY, listGoalSetsLite } from "@/lib/goalSetsRead";
 import { isUrgentReview, saysBroken } from "@/lib/cardKind";
 
 /**
@@ -139,9 +139,9 @@ export function inWindow(i: GoalInput, h: Window | null, now = Date.now()): bool
   return t === undefined || t >= now - h * 3_600_000;
 }
 
-/** the same goal sets fetch the menu reads. */
+/** the same lite goal sets fetch the menu reads. */
 export function useGoalIndex(): GoalIndex {
-  const { data } = useSharedQuery<ScorecardsBody>("sb:scorecards", listGoalSets, { tag: "inbox" });
+  const { data } = useSharedQuery<ScorecardsBody>(GOAL_SETS_LITE_KEY, listGoalSetsLite, { tag: "inbox" });
   const nodes = data?.nodes;
   return useMemo(() => goalIndex(nodes), [nodes]);
 }

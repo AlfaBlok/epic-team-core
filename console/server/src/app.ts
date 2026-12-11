@@ -112,7 +112,8 @@ import { chatSection, inForceWords, readHisWords } from "./desk/hisObjectives.js
 import { campaignObjective, readPlot, readPursuits, readWheel, yourPartSection } from "./yourPart.js";
 import { chaptersLine, keyResultLines, objectiveCards, objectivesBlock, objectivesOneLine, readChapters, readRedLines, stampedRule, type ObjectivesInput } from "./objectives.js";
 import { inboxWarmHealth } from "./warmInbox.js";
-import { keptJson, sendPrepared } from "./keptJson.js";
+import { keptJson, prepareJson, sendPrepared, type PreparedJson } from "./keptJson.js";
+import { liteScorecards } from "./scorecardsLite.js";
 import { ticketIndex } from "./tickets/ticketIndex.js";
 import { anthropicRoundNamer, nameRounds } from "./tickets/roundName.js";
 import { createTicketQueue, MAX_TRIES, requestIdsIn, STEP_MIN, ticketKey, TOTAL_MIN } from "./tickets/ticketQueue.js";
@@ -2626,15 +2627,26 @@ export function createApp(
     },
     log: (m) => console.warn(m),
   });
+  // ?view=lite is the Inbox's first-draw read (scorecardsLite.ts), made once per kept answer.
+  let keptLite: { etag: string; p: Promise<PreparedJson> } | undefined;
+  const liteOf = (full: PreparedJson): Promise<PreparedJson> => {
+    if (keptLite?.etag !== full.etag) {
+      const body = liteScorecards(JSON.parse(full.json.toString("utf8")) as ScorecardsBody);
+      keptLite = { etag: full.etag, p: prepareJson(body, full.at, full.tookMs) };
+    }
+    return keptLite.p;
+  };
   api.get("/scorecards", async (c) => {
+    const lite = c.req.query("view") === "lite";
+    const shape = <T extends ScorecardsBody>(b: T): T => (lite ? liteScorecards(b) : b);
     const w = connectedWorld();
-    if (w) return c.json(await worldScorecards(w));
+    if (w) return c.json(shape(await worldScorecards(w)));
     if (customerWorld(credentialWorld())) return c.json({ nodes: [], spineInfo: {}, retired: [] } satisfies ScorecardsBody);
     const product = ownProductOf(credentialWorld());
-    if (product === undefined) return sendPrepared(c, await keptScorecards.get());
+    if (product === undefined) return sendPrepared(c, lite ? await liteOf(await keptScorecards.get()) : await keptScorecards.get());
     const body = JSON.parse((await keptScorecards.get()).json.toString("utf8")) as ScorecardsBody;
     const cw = credentialWorld();
-    return c.json({ ...body, nodes: body.nodes.filter((n) => inOwnWorld(product, cw, n)), retired: [] });
+    return c.json(shape({ ...body, nodes: body.nodes.filter((n) => inOwnWorld(product, cw, n)), retired: [] }));
   });
   // the ticket index, read only (scripts/ticket_index.py builds it from every spine; the Board, Key results
   // and Inbox read their rows from it). ?repo= ?state= ?world= ?id= ?open=1; the home world's only (routeScope).

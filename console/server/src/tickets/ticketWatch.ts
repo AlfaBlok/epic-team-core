@@ -4,6 +4,7 @@ import { snoozedNow } from "../inbox/asks.js";
 import { rowLabelledUrgent } from "../review/ready.js";
 import { snoozeOfCell } from "../review/rows.js";
 import { stageOfTicket } from "../review/urgentInWork.js";
+import { ownerName } from "../identity.js";
 import type { Ticket } from "./ticketIndex.js";
 import { holdLimitMs, MAX_TRIES, requestIdsIn, roundWords, ticketKey, type QueueTicket, type TicketQueue, type TicketState } from "./ticketQueue.js";
 
@@ -224,6 +225,29 @@ export function timedWaitOf(t: Pick<Ticket, "state" | "status"> | undefined, now
   const d = m[1];
   const ms = Date.parse(d.length === 10 ? `${d}T00:00:00Z` : /Z$/.test(d) ? d : `${d}Z`);
   return Number.isFinite(ms) && ms > now ? d : undefined;
+}
+
+/**
+ * (the owner's yes 11 Dec, "the six stuck tickets moving again", after that day's health check): a row whose status says
+ * it waits on him (`waiting`, `blocked` or `monitoring` naming one of his ask codes, like EPIC-925-A2 or E908-A8, or
+ * his own answer, ask or stop, or his name) waits on his answer, not on the team. Six such rows ran the 200-minute
+ * working clock, missed it three times and sat on the stuck list for two to three days, each re-woken for nothing.
+ * Returns what it waits on (the ask code, else "his answer"), else undefined. The ask itself stays in his inbox.
+ */
+const WAITS_WORD = /^(?:waiting|blocked|monitoring|on hold|held)\b/i;
+const ASK_CODE = /\b(?:EPIC-\d+|E\d+)-A\d+\b/;
+const HIS = /\bhis\b[^.;)]{0,30}?\b(?:ask|answer|stop|choice|word|yes|press)\b/i;
+const namesOwner = (s: string): boolean => {
+  const name = (ownerName() || "").trim();
+  const first = /^the\b/i.test(name) ? "" : name.split(/\s+/)[0];
+  return !!first && first.length > 2 && new RegExp(`\\b${first.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(s);
+};
+export function waitsOnHimOf(t: Pick<Ticket, "state" | "status"> | undefined): string | undefined {
+  const s = (t?.status || t?.state || "").trim();
+  if (!WAITS_WORD.test(s)) return undefined;
+  const code = ASK_CODE.exec(s)?.[0];
+  if (code) return code;
+  return HIS.test(s) || namesOwner(s) ? "his answer" : undefined;
 }
 
 /** where the ticket stands now, read from its row, its card and its worker run. */
@@ -512,7 +536,9 @@ export function createTicketWatch(d: TicketWatchDeps) {
         const urgent = seen.some((x) => rowLabelledUrgent(x.t?.title ?? "", (x.t?.his_words ?? []).join(" \n ")) || !!x.card?.urgent);
         // a normal ticket whose row waits on a date of its own: no step clock before it (an urgent one keeps its clock)
         const waitUntil = state0 === "working" && !urgent && had.urgency !== "urgent" && !lead.run?.alive ? timedWaitOf(t, at.getTime()) : undefined;
-        const state: TicketState = waitUntil ? "snoozed" : state0;
+        // a normal ticket whose row waits on his ask or his stop: no step clock, off the stuck list, until its row moves
+        const onHim = !waitUntil && state0 === "working" && !urgent && had.urgency !== "urgent" && !lead.run?.alive ? waitsOnHimOf(t) : undefined;
+        const state: TicketState = waitUntil || onHim ? "snoozed" : state0;
         const cardAt = d.cardAtOf && own && d.queue.needsRecord(had.id) ? recordOf(had.id, own, at.getTime()) : undefined;
         // the sweep reads what the ticket was before this pass: a request new on a closed row, a card gone, a card held
         const heldBy = state === "answer_ready" && !card ? seen.find((x) => x.card?.held)?.card?.held : undefined;
@@ -530,10 +556,10 @@ export function createTicketWatch(d: TicketWatchDeps) {
           ...(own?.title ? { title: own.title } : {}),
           urgent,
           requestIds: requestIdsIn(own?.title ?? "", words),
-          why: imported ? "imported" : !t ? "row gone" : cardLeft ? CARD_LEFT : waitUntil ? `its row waits until ${waitUntil}` : state === "snoozed" ? `he snoozed its card until ${snoozeOf(t, at.getTime())}` : state === "in_inbox" ? "its card is in his inbox" : `row ${(t.state || t.status || "").slice(0, 60)}`,
+          why: imported ? "imported" : !t ? "row gone" : cardLeft ? CARD_LEFT : waitUntil ? `its row waits until ${waitUntil}` : onHim ? `its row waits on him: ${onHim}` : state === "snoozed" ? `he snoozed its card until ${snoozeOf(t, at.getTime())}` : state === "in_inbox" ? "its card is in his inbox" : `row ${(t.state || t.status || "").slice(0, 60)}`,
           imported,
           ...(cardAt ? { cardAt } : {}),
-          ...(waitUntil ? { snoozedUntil: waitUntil } : state === "snoozed" && lead.t ? { snoozedUntil: snoozeOf(lead.t, at.getTime()) } : {}),
+          ...(waitUntil ? { snoozedUntil: waitUntil } : onHim ? {} : state === "snoozed" && lead.t ? { snoozedUntil: snoozeOf(lead.t, at.getTime()) } : {}),
         });
         if (after && after.state !== had.state) r.moved++;
         // the ticket's own row in full (every column of its ledger line), written only when a cell changed

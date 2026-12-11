@@ -15,7 +15,8 @@ import { useSnoozes } from "@/lib/snooze";
 import { statusOf } from "@/lib/status";
 import { cn } from "@/lib/utils";
 import { brandOfRepo } from "@/lib/project";
-import { SidebarObjective, topObjectives, useGoalSets, useSetInbox } from "@/components/goalSets";
+import { SidebarObjective, topObjectives, useSetInbox } from "@/components/goalSets";
+import { useGoalSetsLite } from "@/components/goalRing";
 import { SCORECARDS_PATH, scorecardHref } from "@/lib/scorecards";
 import { SET_NAME } from "@/lib/scorecards";
 import { useSkin } from "@/lib/skin";
@@ -120,7 +121,7 @@ export function useCampaignHome() {
   });
   const loading = (ms.loading && !ms.data) || (camps.loading && !camps.data);
   // the config repo's objectives for this app come first: when it names any, they are the list (one entry type, one schema).
-  const sets = useGoalSets();
+  const sets = useGoalSetsLite();
   const setInbox = useSetInbox(sets.data);
   const configured = appObjectives(sets.data?.nodes, useSkin().id);
   if (configured.length > 0) {

@@ -6,11 +6,16 @@ import { useNavigate } from "react-router-dom";
 import { type ScorecardNode, type ScorecardRow, type ScorecardRowState, type ScorecardsBody } from "@/api/pursuit-types";
 import { CountPill, PILL_TITLES } from "@/components/homeSection";
 import { useSharedQuery } from "@/lib/data";
-import { listGoalSets } from "@/lib/goalSetsRead";
+import { GOAL_SETS_LITE_KEY, listGoalSets, listGoalSetsLite } from "@/lib/goalSetsRead";
 export { listGoalSets, noObjectivesHere } from "@/lib/goalSetsRead";
 
 export function useGoalSets() {
   return useSharedQuery<ScorecardsBody>("sb:scorecards", listGoalSets, { tag: "inbox" });
+}
+
+/** the sidebar's and the Inbox goal filter's objectives: the lite read, never a goal page's whole answer. */
+export function useGoalSetsLite() {
+  return useSharedQuery<ScorecardsBody>(GOAL_SETS_LITE_KEY, listGoalSetsLite, { tag: "inbox" });
 }
 
 export const STATE_FILL: Record<ScorecardRowState, string> = {

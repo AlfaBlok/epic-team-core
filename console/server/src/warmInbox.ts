@@ -26,7 +26,7 @@ export function inboxFirstDraw(world = homeWorld()): string[] {
     "/api/counts",
     "/api/counts/worlds",
     "/api/milestones",
-    "/api/scorecards",
+    "/api/scorecards?view=lite",
     "/api/presses/answered",
     "/api/pages/pinned",
     "/api/assignments",

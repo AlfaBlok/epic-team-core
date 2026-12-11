@@ -349,7 +349,7 @@ export function createRealClient(): ApiClient {
     getCompanyPromo: (id) => call("GET", `/companies/${encodeURIComponent(id)}/promo`),
     listBuilding: () => call("GET", "/building"),
     listPursuits: () => call("GET", "/pursuits"),
-    listScorecards: () => call("GET", "/scorecards"),
+    listScorecards: (opts) => call("GET", opts?.lite ? "/scorecards?view=lite" : "/scorecards"),
     whereWeAre: (id) => call("GET", `/scorecards/${encodeURIComponent(id)}/where-we-are`),
     personaGaps: () => call("GET", "/persona-gaps"),
     reorderPursuits: (ids) => call("POST", "/pursuits/order", { ids }),

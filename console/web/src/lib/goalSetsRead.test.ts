@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api } from "@/api";
-import { listGoalSets } from "@/lib/goalSetsRead";
+import { GOAL_SETS_LITE_KEY, listGoalSets, listGoalSetsLite } from "@/lib/goalSetsRead";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -26,5 +26,15 @@ describe("the one objectives read", () => {
     walk(root);
     const raw = files.filter((f) => /"sb:scorecards",(?!\s*listGoalSets\b)/.test(fs.readFileSync(f, "utf8")));
     expect(raw.map((f) => path.relative(root, f))).toEqual([]);
+  });
+  it("the sidebar and the Inbox goal filter read the lite objectives, one key, one fetcher", async () => {
+    const spy = vi.spyOn(api, "listScorecards").mockResolvedValueOnce({ nodes: [], spineInfo: {} } as never);
+    await listGoalSetsLite();
+    expect(spy).toHaveBeenCalledWith({ lite: true });
+    const root = path.resolve(__dirname, "..");
+    const read = (f: string) => fs.readFileSync(path.join(root, f), "utf8");
+    expect(read("components/Layout.tsx")).not.toMatch(/\buseGoalSets\(\)/);
+    expect(read("lib/goalFilter.ts")).toMatch(/GOAL_SETS_LITE_KEY, listGoalSetsLite/);
+    expect(GOAL_SETS_LITE_KEY).not.toBe("sb:scorecards");
   });
 });

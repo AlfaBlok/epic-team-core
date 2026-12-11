@@ -272,7 +272,8 @@ export interface ApiClient {
   /** the owner's pursuits: scorecard, totems, moving or stalled (docs/pursuits.json). */
   listPursuits(): Promise<PursuitsBody>;
   /** the goal sets: the scorecard tree (pursuits, their epics inside), each spine's queue and codes. */
-  listScorecards(): Promise<ScorecardsBody>;
+  /** `lite`: only what the sidebar and the Inbox goal filter read, a quarter of the bytes. */
+  listScorecards(opts?: { lite?: boolean }): Promise<ScorecardsBody>;
   /** an objective's one where-we-are: docs/scorecards/<id>.md, the top of its Context tab. */
   whereWeAre(id: string): Promise<WhereWeAre>;
   /** every milestone and objective with no Delivery Manager turning it. */
