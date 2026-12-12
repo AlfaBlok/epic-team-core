@@ -155,7 +155,7 @@ afterEach(() => {
 });
 
 describe("the ticket table saved as a SQLite file in the home repo", () => {
-  it("writes a valid rollback-journal file with the three tables, non-test rows only, and no journal left", () => {
+  it("writes a valid rollback-journal file with the three tables and the work log, non-test rows only, and no journal left", () => {
     const { db } = seeded();
     const dir = tmp("console-ticket-file-");
     const abs = path.join(dir, TICKET_FILE_REL);
@@ -166,7 +166,7 @@ describe("the ticket table saved as a SQLite file in the home repo", () => {
     try {
       expect(f.pragma("journal_mode", { simple: true })).toBe("delete");
       const tables = (f.prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name").all() as { name: string }[]).map((t) => t.name);
-      expect(tables).toEqual(["meta", "ticket_queue", "ticket_queue_events"]);
+      expect(tables).toEqual(["meta", "ticket_queue", "ticket_queue_events", "work_continuation", "work_log"]);
       expect((f.prepare("SELECT key FROM ticket_queue").all() as { key: string }[]).map((r) => r.key)).toEqual(["one-offs/OX-S1", "one-offs/OX-S2"]);
       expect(f.prepare("SELECT COUNT(*) n FROM ticket_queue_events WHERE key LIKE '%T901%'").get()).toEqual({ n: 0 });
       // every column of the console's table, the detail among them

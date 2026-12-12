@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { api } from "@/api";
-import { PURSUIT_KIT_PATH, PURSUIT_PATH, PURSUIT_TAB_PATH, PURSUITS_PATH, OldPursuitRoute, PursuitKitRedirect, PursuitPage, PursuitsPage, SidebarPursuits } from "@/components/pursuits";
+import { PURSUIT_KIT_PATH, PURSUIT_PATH, PURSUIT_TAB_PATH, PURSUITS_PATH, OldPursuitRoute, PursuitKitRedirect, PursuitsPage, SidebarPursuits } from "@/components/pursuits";
 import type { PursuitKitBody, PursuitsBody } from "@/api/pursuit-types";
 import { SocialKitView } from "@/components/socialKit";
 import { SKINS, SkinProvider } from "@/lib/skin";
@@ -116,23 +116,18 @@ describe("pursuits", () => {
       <MemoryRouter initialEntries={[url]}>
         <Routes>
           <Route path={PURSUITS_PATH} element={<PursuitsPage />} />
-          <Route path={PURSUIT_PATH} element={<PursuitPage />} />
-          <Route path={PURSUIT_TAB_PATH} element={<PursuitPage />} />
+          <Route path={PURSUIT_PATH} element={<OldPursuitRoute />} />
+          <Route path={PURSUIT_TAB_PATH} element={<OldPursuitRoute />} />
+          <Route path="/sets/:id" element={<Where />} />
         </Routes>
       </MemoryRouter>,
     );
 
-  it("a pursuit's own page: a way back to Pursuits, its scorecard, and a Social kit tab when it has a kit", async () => {
+  it("the old objective page is retired: one pursuit opens its objective", async () => {
     vi.spyOn(api, "listPursuits").mockResolvedValue(BODY);
     at("/pursuits/live");
-    await screen.findByTestId("pursuit");
-    expect(screen.getByTestId("pursuit-back").getAttribute("href")).toBe("/pursuits");
-    expect(screen.getByTestId("pursuit-tab-scorecard").getAttribute("href")).toBe("/pursuits/live");
-    expect(screen.getByTestId("pursuit-tab-kit").getAttribute("href")).toBe("/sets/live?tab=kit");
-    cleanup();
-    at("/pursuits/vault");
-    await screen.findByTestId("pursuit");
-    expect(screen.queryByTestId("pursuit-tab-kit")).toBeNull();
+    expect((await screen.findByTestId("where")).textContent).toBe("/sets/live");
+    expect(screen.queryByTestId("pursuit-page")).toBeNull();
   });
 
   it("the Social kit tab shows the kit inside the console, its previews from the console and downloads from the file store", async () => {
@@ -152,7 +147,7 @@ describe("pursuits", () => {
     render(
       <MemoryRouter initialEntries={["/pursuits/live/social-kit"]}>
         <Routes>
-          <Route path={PURSUIT_TAB_PATH} element={<PursuitPage />} />
+          <Route path={PURSUIT_TAB_PATH} element={<OldPursuitRoute />} />
           <Route path="/sets/:id" element={<Where />} />
         </Routes>
       </MemoryRouter>,
@@ -179,8 +174,8 @@ describe("pursuits", () => {
           <MemoryRouter initialEntries={[url]}>
             <Routes>
               <Route path={PURSUITS_PATH} element={<OldPursuitRoute page={<PursuitsPage />} />} />
-              <Route path={PURSUIT_PATH} element={<OldPursuitRoute page={<PursuitPage />} />} />
-              <Route path={PURSUIT_TAB_PATH} element={<OldPursuitRoute page={<PursuitPage />} />} />
+              <Route path={PURSUIT_PATH} element={<OldPursuitRoute />} />
+              <Route path={PURSUIT_TAB_PATH} element={<OldPursuitRoute />} />
               <Route path="/sets" element={<Where />} />
               <Route path="/sets/:id" element={<Where />} />
             </Routes>

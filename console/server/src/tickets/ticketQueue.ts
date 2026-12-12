@@ -724,6 +724,8 @@ export function createTicketQueue(db: DB, o: { now?: () => Date; topicOf?: Topic
       const back = ob.state;
       const d = back === "in_inbox" ? null : iso(t + STEP_MIN[u][back as (typeof STEPS)[number]] * 60_000);
       Object.assign(f, { state: back, state_since: at, deadline_at: d, attempts: 0, stale_since: null, dead_at: null, woke_at: null, stuck_why: null, closed_at: null });
+      // R2b: a card seen in his inbox after the ticket read as closed (the queue's first look) is its inbox minute too
+      if (back === "in_inbox" && (!r.inbox_at || r.inbox_at < roundOf(r))) f.inbox_at = at;
       // E948-S148: back into work from his inbox (or from closed) is a new round, asked by his newest word on it: asked, due
       // and the step clocks run from it (a card the gate sent back before it reached him stays in its round)
       // E948-S315: a card that only left his inbox for its check (answer_ready) with no word of his since is not a new round:

@@ -27,14 +27,15 @@ export function PursuitKitRedirect() {
 }
 
 /**
- * An old /pursuits address. The console skin keeps its pursuit pages; a skin without them (the social one) opens the
- * objective instead: /pursuits -> All objectives, /pursuits/<id> -> /sets/<id>, its social kit -> the Social kit tab.
+ * An old /pursuits address. The console skin keeps the list page (`page`); one pursuit always opens its objective
+ * (the old objective page is retired): /pursuits -> All objectives in a skin without the list,
+ * /pursuits/<id> -> /sets/<id>, its social kit -> the Social kit tab.
  */
-export function OldPursuitRoute({ page }: { page: JSX.Element }) {
+export function OldPursuitRoute({ page }: { page?: JSX.Element }) {
   const routes = useRoutes();
   const { id, tab } = useParams();
   // one pursuit opens as its wheel, with its tabs, the key results first, in both skins.
-  if (!id && routes("book")) return page;
+  if (!id && page && routes("book")) return page;
   if (!id) return <Navigate to={scorecardHref()} replace />;
   return <Navigate to={tab === SOCIAL_KIT_TAB ? setKitHref(id) : scorecardHref(id)} replace />;
 }

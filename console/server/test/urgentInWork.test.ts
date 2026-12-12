@@ -65,6 +65,8 @@ describe("an urgent request not in his inbox within 20 minutes says why (E948-S2
     const late = urgentInWork([t({ made: "2026-12-07T18:50Z" })], { now: NOW, lastStep: () => ({ text: "prices read", at: "2026-12-07T19:10:00Z" }) })[0];
     expect(late.late?.why).toBe("The worker is still on it and needs more time. Last step: prices read.");
     expect(late.spine).toBe("docs/spines/root.md");
+    const said = urgentInWork([t({ made: "2026-12-07T18:50Z", next: "late: the shop pages answer slowly, the first three phones are checked." })], { now: NOW })[0];
+    expect(said.late?.why).toBe("The worker is still on it and needs more time: the shop pages answer slowly, the first three phones are checked.");
     const checking = urgentInWork([t({ made: "2026-12-07T18:50Z", state: "review", status: "review" })], { now: NOW })[0];
     expect(checking.late?.why).toMatch(/quality check/);
     const waiting = urgentInWork([t({ made: "2026-12-07T18:50Z", state: "ready", status: "ready", owner: "Ticket worker" })], { now: NOW })[0];

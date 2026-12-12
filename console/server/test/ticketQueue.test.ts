@@ -88,6 +88,13 @@ describe("the ticket queue table (E948-S294)", () => {
     expect(q.events(k).map((e) => e.to)).toEqual(["received", "received", "working", "in_inbox", "working", "in_inbox", "closed"]);
   });
 
+  it("R2b: a ticket first read as closed whose card is then seen in his inbox gets that inbox minute", () => {
+    const { q, at } = q0();
+    const k = q.file({ repo: "r", code: "E908-S9", title: "x", urgent: true }).id;
+    q.observe(k, { state: "closed", why: "imported" });
+    at(14);
+    expect(min(q.observe(k, { state: "in_inbox" })!.inboxAt)).toBe(14);
+  });
   it("updated_at changes on every write", () => {
     const { q, at } = q0();
     const k = q.file({ repo: "r", code: "E908-S1", title: "x", urgent: true }).id;

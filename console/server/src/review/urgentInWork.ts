@@ -83,6 +83,9 @@ export function lateWhy(stage: UrgentStage, t: Pick<Ticket, "next" | "status">, 
     return `The result is made, but its card was held back before it reached you: ${what}. It went back to the team to fix.`;
   }
   if (stage === "checking") return "The result is made. Its card is still in its quality check before it reaches you.";
+  // R2b: the worker's own reason (its brief asks for a `late: <why>` Next Action when even a first answer misses the due time)
+  const own = /^late:\s*(.+)$/i.exec(next)?.[1]?.trim();
+  if (own) return `The worker is still on it and needs more time: ${own.length > 160 ? `${own.slice(0, 157).trimEnd()}…` : own.replace(/[.\s]+$/, "")}.`;
   return `The worker is still on it and needs more time.${lastStep ? ` Last step: ${lastStep.text}.` : ""}`;
 }
 

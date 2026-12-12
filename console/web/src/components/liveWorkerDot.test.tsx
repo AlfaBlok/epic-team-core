@@ -85,7 +85,7 @@ describe("T6-S51 live-worker dot", () => {
       </MemoryRouter>,
     );
     const row = async (t: string) => (await screen.findByText(t)).closest("a")!;
-    await vi.waitFor(async () => expect((await row("Live epic")).querySelector('[data-testid="sidebar-goal-wheel"]')).toBeTruthy());
+    await vi.waitFor(async () => expect((await row("Live epic")).querySelector('[data-testid="sidebar-set-wheel"]')).toBeTruthy());
     expect((await row("Live epic")).querySelector('[data-testid="sidebar-state"]')).toBeNull();
     expect((await row("Guess epic")).querySelector('[data-testid="sidebar-state"]')).toBeNull();
   });

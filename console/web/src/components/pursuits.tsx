@@ -1,12 +1,11 @@
 import { useEffect } from "react";
 import { ObjectiveName } from "@/components/objectiveName";
-import { ChevronRight } from "lucide-react";
-import { Link, NavLink, Navigate, useLocation, useParams } from "react-router-dom";
+import { Link, NavLink, useLocation } from "react-router-dom";
 import { api } from "@/api";
 import type { Pursuit, PursuitLine, PursuitLineState, PursuitsBody, PursuitTotem } from "@/api/pursuit-types";
 import { pursuitTitle } from "@/api/pursuit-types";
 import { PageHeader } from "@/components/common";
-import { OldPursuitRoute, PURSUIT_KIT_PATH, PURSUIT_PATH, PURSUIT_TAB_PATH, PURSUITS_PATH, PursuitKitRedirect, SOCIAL_KIT_TAB, pursuitHref, setKitHref } from "@/lib/pursuitRoutes";
+import { OldPursuitRoute, PURSUIT_KIT_PATH, PURSUIT_PATH, PURSUIT_TAB_PATH, PURSUITS_PATH, PursuitKitRedirect, pursuitHref } from "@/lib/pursuitRoutes";
 export { OldPursuitRoute, PURSUIT_KIT_PATH, PURSUIT_PATH, PURSUIT_TAB_PATH, PURSUITS_PATH, PursuitKitRedirect, pursuitHref };
 import { PursuitsMap, RankBadge, epicDeckHref } from "@/components/pursuitsMap";
 import { useQuery } from "@/lib/data";
@@ -236,76 +235,6 @@ export function PursuitsPage() {
         <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]" data-testid="pursuits-said">
           Your words: “{data.said.words}”
         </p>
-      )}
-    </div>
-  );
-}
-
-/** The way back and where he is: Pursuits › the pursuit › the tab, each part a link up. */
-function Crumbs({ p, tab }: { p?: Pursuit; tab?: string }) {
-  const link = "text-muted-foreground underline decoration-border underline-offset-4 hover:text-foreground hover:decoration-foreground";
-  return (
-    <nav className="flex min-w-0 flex-wrap items-center gap-1 text-sm" aria-label="Where you are" data-testid="pursuit-crumbs">
-      <Link to={`/${PURSUITS_PATH}`} className={link} data-testid="pursuit-back">
-        Pursuits
-      </Link>
-      {p && (
-        <>
-          <ChevronRight className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
-          {tab ? (
-            <Link to={pursuitHref(p.id)} className={link}>
-              <ObjectiveName name={pursuitTitle(p)} layout="inline" />
-            </Link>
-          ) : (
-            <ObjectiveName name={pursuitTitle(p)} layout="inline" className="text-foreground" />
-          )}
-        </>
-      )}
-      {p && tab && (
-        <>
-          <ChevronRight className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
-          <span className="text-foreground">{tab}</span>
-        </>
-      )}
-    </nav>
-  );
-}
-
-const tabClass = ({ isActive }: { isActive: boolean }) =>
-  cn("-mb-px border-b-2 px-1 pb-2 text-sm transition-colors", isActive ? "border-foreground font-medium text-foreground" : "border-transparent text-muted-foreground hover:text-foreground");
-
-/** One pursuit's own page: its scorecard, and its social kit inside the console, never a page of its own. */
-export function PursuitPage() {
-  const { id = "", tab } = useParams();
-  const { data, error, loading } = usePursuits();
-  const p = data?.pursuits.find((x) => x.id === id);
-  // the kit is a tab of the goal set's page now (pursuits live in the sidebar as sets).
-  if (tab === SOCIAL_KIT_TAB) return <Navigate to={setKitHref(id)} replace />;
-  return (
-    <div className="mx-auto grid w-full min-w-0 max-w-3xl gap-3" data-testid="pursuit-page" data-pursuit={id}>
-      <Crumbs p={p} />
-      {loading && !data && <div className="text-sm text-muted-foreground">Reading the scorecard…</div>}
-      {error && <div className="text-sm text-destructive">Could not read the pursuits: {error.message}</div>}
-      {data && !p && (
-        <div className="text-sm text-muted-foreground" data-testid="pursuit-unknown">
-          No pursuit called “{id}”. <Link to={`/${PURSUITS_PATH}`} className="underline underline-offset-4">See every pursuit</Link>
-        </div>
-      )}
-      {p && (
-        <>
-          <h1 className="text-xl font-semibold tracking-tight [overflow-wrap:anywhere] sm:text-2xl"><ObjectiveName name={pursuitTitle(p)} /></h1>
-          <nav className="flex gap-5 border-b" aria-label="Pursuit pages" data-testid="pursuit-tabs">
-            <NavLink to={pursuitHref(p.id)} end className={tabClass} data-testid="pursuit-tab-scorecard">
-              Scorecard
-            </NavLink>
-            {p.kit && (
-              <NavLink to={setKitHref(p.id)} className={tabClass} data-testid="pursuit-tab-kit">
-                Social kit
-              </NavLink>
-            )}
-          </nav>
-          <PursuitPanel p={p} />
-        </>
       )}
     </div>
   );

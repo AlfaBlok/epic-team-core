@@ -13,7 +13,7 @@ beforeEach(() => void vi.spyOn(api, "listScorecards").mockResolvedValue({ nodes:
 const LONG = "M4 — Browser auth sync (Mac cookies → host1 for authed agent browsing)";
 
 describe("Sidebar (M2-7: long titles stay inside the sidebar)", () => {
-  it("clips the sidebar and clamps milestone titles to 2 lines with the full title as tooltip", async () => {
+  it("clips the sidebar and wraps a long goal title inside it, drawn as the one objective entry", async () => {
     await api.createMilestone({ title: LONG, repo: "Acme/home_repo", path: "docs/spines/m4-browser-auth-sync.md", owner: "Sam" });
     const { container } = render(
       <MemoryRouter>
@@ -21,13 +21,12 @@ describe("Sidebar (M2-7: long titles stay inside the sidebar)", () => {
       </MemoryRouter>,
     );
     const text = await screen.findByText(LONG);
-    expect(text.className).toMatch(/\bline-clamp-2\b/);
-    expect(text.className).toMatch(/\bmin-w-0\b/);
-    expect(text.className).toMatch(/\bbreak-words\b/);
+    expect(text.getAttribute("data-testid")).toBe("objective-goal");
+    expect(text.className).toMatch(/overflow-wrap:anywhere/);
     expect(text.className).not.toMatch(/\btruncate\b/);
 
     const link = text.closest("a")!;
-    expect(link.getAttribute("title")).toBe(LONG);
+    expect(link.getAttribute("title")).toBe(`${LONG}: 0 of 0 key results green`);
     expect(link.className).toMatch(/\bmin-w-0\b/);
 
     // Every grid/flex ancestor up to the sidebar root shrinks instead of growing with its content.
@@ -157,9 +156,9 @@ describe("Sidebar inbox count (T13-S13: replaces the M2-10 non-green count)", ()
         </MemoryRouter>,
       );
       const waits = (await screen.findByText("Waits")).closest("a")!;
-      await waitFor(() => expect(waits.querySelector('[data-testid="sidebar-needs-you"]')?.textContent).toBe("1"));
+      await waitFor(() => expect(waits.querySelector('[data-testid="sidebar-set-asks"]')?.textContent).toBe("1"));
       const quiet = screen.getByText("Quiet").closest("a")!;
-      expect(quiet.querySelector('[data-testid="sidebar-needs-you"]')).toBeNull();
+      expect(quiet.querySelector('[data-testid="sidebar-set-asks"]')).toBeNull();
       expect(document.querySelector('[data-testid="non-green"]')).toBeNull();
     } finally {
       spy.mockRestore();
@@ -168,7 +167,7 @@ describe("Sidebar inbox count (T13-S13: replaces the M2-10 non-green count)", ()
 });
 
 describe("Sidebar count while the console's spines are not read yet (T13-S16)", () => {
-  it("a loading status draws a loading mark, never a number (no 0, no low count), and the Team badge waits too", async () => {
+  it("a loading status draws no number (no 0, no low count), and the Team badge waits too", async () => {
     const a = await api.createMilestone({ title: "Cold", repo: "Acme/home_repo", path: "docs/spines/m2-team-console.md", owner: "Sam" });
     const real = api.listStatus.bind(api);
     const spy = vi.spyOn(api, "listStatus").mockImplementation(async () => {
@@ -183,8 +182,8 @@ describe("Sidebar count while the console's spines are not read yet (T13-S16)", 
         </MemoryRouter>,
       );
       const cold = (await screen.findByText("Cold")).closest("a")!;
-      await waitFor(() => expect(cold.querySelector('[data-testid="needs-you-loading"]')).not.toBeNull());
-      expect(cold.querySelector('[data-testid="sidebar-needs-you"]')).toBeNull();
+      await waitFor(() => expect(cold.querySelector('[data-testid="sidebar-set-asks"]')).toBeNull());
+      expect(cold.querySelector('[data-testid="goal-pills"]')?.textContent ?? "").toBe("");
       expect(document.querySelector('[data-testid="waiting-count"]')).toBeNull();
     } finally {
       spy.mockRestore();
@@ -193,7 +192,7 @@ describe("Sidebar count while the console's spines are not read yet (T13-S16)", 
 });
 
 describe("Sidebar docTitle (Doctrine-2 spine title)", () => {
-  it("shows the spine's title when the server derives one, the stored title in the tooltip", async () => {
+  it("shows the spine's title when the server derives one, split like an objective's name", async () => {
     const stored = "poly-maker · EPIC: E904 ONE LOGGER — the market is observed once";
     const m = await api.createMilestone({ title: stored, repo: "Acme/home_repo", path: "docs/spines/m2-team-console.md", owner: "Sam" });
     const list = api.listMilestones.bind(api);
@@ -204,8 +203,8 @@ describe("Sidebar docTitle (Doctrine-2 spine title)", () => {
           <SidebarNav />
         </MemoryRouter>,
       );
-      const link = (await screen.findByText("PLAN-4: ONE LOGGER")).closest("a")!;
-      expect(link.getAttribute("title")).toBe(`PLAN-4: ONE LOGGER (console title: ${stored})`);
+      const link = (await screen.findByText("ONE LOGGER")).closest("a")!;
+      expect(link.getAttribute("title")).toBe("PLAN-4: ONE LOGGER: 0 of 0 key results green");
       expect(screen.queryByText(stored)).toBeNull();
     } finally {
       spy.mockRestore();
@@ -214,7 +213,7 @@ describe("Sidebar docTitle (Doctrine-2 spine title)", () => {
 });
 
 describe("Sidebar explicit title (T6-S26)", () => {
-  it("a title saved in Settings wins over the spine's title; the spine's title moves to the tooltip", async () => {
+  it("a title saved in Settings wins over the spine's title", async () => {
     const m = await api.createMilestone({ title: "Memo", repo: "Acme/home_repo", path: "docs/spines/m2-team-console.md", owner: "Sam" });
     const list = api.listMilestones.bind(api);
     const spy = vi
@@ -227,7 +226,7 @@ describe("Sidebar explicit title (T6-S26)", () => {
         </MemoryRouter>,
       );
       const link = (await screen.findByText("Memo")).closest("a")!;
-      expect(link.getAttribute("title")).toBe("Memo (spine title: EPIC 0 · Foundation Spine)");
+      expect(link.getAttribute("title")).toBe("Memo: 0 of 0 key results green");
       expect(screen.queryByText("EPIC 0 · Foundation Spine")).toBeNull();
     } finally {
       spy.mockRestore();

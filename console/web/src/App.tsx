@@ -80,7 +80,6 @@ const BigRocksPage = lazyPage(() => import("@/pages/BigRocks"), "BigRocksPage");
 const GoalGraphPage = lazyPage(() => import("@/pages/GoalGraph"), "GoalGraphPage");
 const GapFinderPage = lazyPage(() => import("@/pages/GapFinder"), "GapFinderPage");
 const LaunchBoardPage = lazyPage(() => import("@/components/launchBoard"), "LaunchBoardPage");
-const PursuitPage = lazyPage(() => import("@/components/pursuits"), "PursuitPage");
 const PagesIndexPage = lazyPage(() => import("@/components/pagesIndex"), "PagesIndexPage");
 const GoalSetPage = lazyPage(() => import("@/components/goalSets"), "GoalSetPage");
 const GoalSetsPage = lazyPage(() => import("@/components/goalSets"), "GoalSetsPage");
@@ -179,10 +178,10 @@ const CORE_ROUTES: ScreenRoute[] = [
   { screen: "book", path: VOICE_NOTES_PATH, element: <VoiceNotesPage /> },
   // the team's X accounts: likes, replies, reposts and views per post, one file a day (data/x-stats).
   { screen: "postStats", path: X_STATS_PATH, element: <XStatsPage /> },
-  // each pursuit's own page: its scorecard and its social kit, under the same top bar.
-  // in a skin without them (the social one) an old pursuit link opens its objective, /sets/<id>.
-  { screen: "goalSets", path: PURSUIT_PATH, element: <OldPursuitRoute page={<PursuitPage />} /> },
-  { screen: "goalSets", path: PURSUIT_TAB_PATH, element: <OldPursuitRoute page={<PursuitPage />} /> },
+  // the old objective page is retired (one entry page screen): an old pursuit link opens its objective,
+  // /sets/<id>, its social kit the Social kit tab.
+  { screen: "goalSets", path: PURSUIT_PATH, element: <OldPursuitRoute /> },
+  { screen: "goalSets", path: PURSUIT_TAB_PATH, element: <OldPursuitRoute /> },
   { screen: "book", path: `${GAP_FINDER_PATH}/:date`, element: <GapFinderPage /> },
   // the goal sets: every set in one place with the combined inbox and the team desk, and each set's own page.
   { screen: "goalSets", path: SCORECARDS_PATH, element: <GoalSetsPage /> },

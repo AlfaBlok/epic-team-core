@@ -108,7 +108,7 @@ describe("every sidebar entry is a goal, opened one way, its pills the ones its 
     // no Other goals fold, no goal row: the sidebar is his objectives, tools and settings
     expect(screen.queryByTestId("nav-other-goals-toggle")).toBeNull();
     expect(screen.queryByTestId("sidebar-milestones")).toBeNull();
-    expect(screen.queryAllByTestId("big-root")).toHaveLength(0);
+    expect(screen.queryByTestId("sidebar-goals")).toBeNull();
     expect(screen.queryByText("House decision", { selector: "nav *, [data-testid=sidebar-milestones] *" })).toBeNull();
   });
 

@@ -3,6 +3,8 @@ import type { WorkerLaunchInput } from "../cycle/workerLaunch.js";
 import { isDm } from "../inbox/waiting.js";
 import { homeRepo, ownerName } from "../identity.js";
 import { TEST_REPO, TEST_ROW } from "./rows.js";
+import { rowLabelledUrgent } from "./ready.js";
+import { TOTAL_MIN } from "../tickets/ticketQueue.js";
 
 /**
  * (the owner, 6 Dec, on the card that asked whether 30 minutes was right): "If I ask for something, it should
@@ -33,6 +35,10 @@ export interface QueueRow {
   /** the commit that wrote the row (keys the run: a repeat of the same write answers the same run). */
   sha?: string;
   iteration?: number;
+  /** his urgent request (the ticket queue's urgency); read from the title and his words when absent. */
+  urgent?: boolean;
+  /** when its card is due in his inbox (the ticket queue's due time); his request's minute plus the urgent total when absent. */
+  dueBy?: string;
 }
 
 export type Queued = { runId: string; replayed: boolean; assignmentId: string } | { error: string };
@@ -73,7 +79,27 @@ export function queueAssignment(store: QueueDeps["store"], m: Pick<Milestone, "i
 }
 
 /** the worker's brief (the console adds the ticket context, his newest words, the worker rules and the report protocol). */
-export function queueBrief(r: QueueRow, owner: string = ownerName()): string {
+/**
+ * R2b (the owner's key result, 7 Dec: "show in inbox completed within 30min AT MOST. It not done by then, add
+ * enyty on inbox explaining why the delay"): of his urgent requests in the queue's days, every late one had its worker
+ * start within 3 minutes and then build for 37 to 113 minutes, because its brief never said it was urgent or when its card
+ * was due. An urgent row's brief now says both, and to put the first finished answer he can open in his inbox by then.
+ */
+export function urgentLine(r: QueueRow, owner: string = ownerName(), now: Date = new Date()): string {
+  if (!(r.urgent ?? rowLabelledUrgent(r.title, r.words ?? ""))) return "";
+  const due = r.dueBy && Number.isFinite(Date.parse(r.dueBy)) ? new Date(r.dueBy) : new Date(now.getTime() + TOTAL_MIN.urgent * 60_000);
+  const at = due.toISOString().slice(11, 16);
+  const late = due.getTime() <= now.getTime();
+  return (
+    (late
+      ? `URGENT: ${owner} asked for this as urgent. Its card was due in his inbox at ${at}Z and is late now. `
+      : `URGENT: ${owner} asked for this as urgent. Its card is due in his inbox by ${at}Z, at most 30 minutes after he asked. `) +
+    `Put the first finished answer he can open (what you found or fixed so far, live) on its card ${late ? "first, before anything else" : "by then"}, and carry what is left as its follow-up on that card; never hold it back for the whole build. ` +
+    `If even a first answer cannot reach him ${late ? "within 10 minutes" : `by ${at}Z`}, write the row's Next Action as \`late: <why, in one plain line>\` now: his Urgent card shows that reason.`
+  );
+}
+
+export function queueBrief(r: QueueRow, owner: string = ownerName(), now: Date = new Date()): string {
   const repo = r.repo.split("/").pop()!;
   // (the owner, 7 Dec: "HOW WE FIX FOR EVER?"): the hourly urgent canary's TEST row walks the whole path, so its
   // worker does a worker's part for real (page, save, card, review) through one command, and nothing else
@@ -101,6 +127,7 @@ export function queueBrief(r: QueueRow, owner: string = ownerName()): string {
   return [
     `You are a Ticket worker on row ${r.ref} in ${r.repo}, spine ${r.path}. Bound epic: ${r.path}. Your console run id is <child run id>.`,
     how[r.why],
+    urgentLine(r, owner, now),
     r.words ? `His words: "${r.words.replace(/\s+/g, " ").trim().slice(0, 1500)}"` : "",
     `Before you plan, read the row, every note he left on it (\`python3 ~/github/${homeRepo()}/scripts/card_notes.py words ${r.ref} --repo ${repo}=<your checkout>\`) and its card docs/cards/${r.ref}.md when there is one. His newest word wins.`,
     "Claim the row first; if someone else holds it, stop and say who in your run summary.",

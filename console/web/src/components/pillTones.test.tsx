@@ -100,7 +100,7 @@ describe("T48-S19 sidebar pills", () => {
     expect(pills(line(b.id))).toEqual(["review:2"]);
     expect(pills(line(c.id))).toEqual(["needs-you:1"]);
     for (const m of ms.filter((x) => ![a.id, b.id, c.id].includes(x.id))) expect(pills(line(m.id))).toEqual([]);
-    expect(line(a.id).querySelector('[data-testid="sidebar-review"]')!.getAttribute("data-milestone-id")).toBe(a.id);
+    expect(line(a.id).querySelector('[data-testid="sidebar-set-review"]')!.getAttribute("data-milestone-id")).toBe(a.id);
     // no blue pill anywhere in the milestones (focus roots, each line, the folded Other milestones line).
     expect(document.querySelectorAll('[data-testid="sidebar-milestones"] [data-tone="unread"]')).toHaveLength(0);
     if (open) {

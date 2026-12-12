@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { DB } from "../db.js";
 import { backfillRounds, ensureTicketQueue } from "./ticketQueue.js";
+import { ensureWorkLog } from "./workLog.js";
 
 /**
  * E948-S294 iteration 4: the ticket table saved as a SQLite file inside the home repo (the owner, vn_7ece2820, 7 Dec
@@ -13,7 +14,8 @@ import { backfillRounds, ensureTicketQueue } from "./ticketQueue.js";
  * (one file is the whole database; Python opens it read-only) holding
  *   - ticket_queue: every column of the console's table, every row but the TEST canary's, ORDER BY key;
  *   - ticket_queue_events: those rows' events, ORDER BY key, at;
- *   - meta(key, value): schema 1, saved_at, records, open, source console.
+ *   - meta(key, value): schema 1, saved_at, records, open, source console;
+ *   - work_log and work_continuation (the blueprint's build step 4): every run's work log row and its continuations.
  * Built in a temp file beside it and renamed over it. Iteration 5 (vn_1e93629b, 8 Dec: "I think we should commit the
  * database as soon as ... the worker is done"): saved at the next watcher tick (within a minute) after any ticket changed
  * state (a worker started or finished, a card reached his inbox, a ticket closed); a move with no state change (a deadline,
@@ -45,7 +47,16 @@ const columnsOf = (db: DB, table: string) => (db.prepare(`PRAGMA table_info(${ta
 export function movedMark(db: DB): string {
   const q = db.prepare("SELECT COUNT(*) n, IFNULL(MAX(updated_at), '') u, IFNULL(MAX(detail_at), '') d FROM ticket_queue WHERE test = 0").get() as { n: number; u: string; d: string };
   const e = db.prepare("SELECT COUNT(*) n, IFNULL(MAX(e.at), '') a FROM ticket_queue_events e JOIN ticket_queue q ON q.key = e.key WHERE q.test = 0").get() as { n: number; a: string };
-  return `${q.n}|${q.u}|${q.d}|${e.n}|${e.a}`;
+  // the work log (blueprint step 4) moves the mark too, so its rows reach the repo file; a file saved before it has none
+  let w = "";
+  try {
+    const l = db.prepare("SELECT COUNT(*) n, IFNULL(MAX(id), 0) m FROM work_log").get() as { n: number; m: number };
+    const c = db.prepare("SELECT COUNT(*) n, SUM(state = 'open') o, IFNULL(SUM(escalated), 0) x FROM work_continuation").get() as { n: number; o: number | null; x: number };
+    if (l.n || c.n) w = `|${l.n}.${l.m}.${c.n}.${c.o ?? 0}.${c.x}`;
+  } catch {
+    // no work log tables (a file saved before them, or a console that never made them)
+  }
+  return `${q.n}|${q.u}|${q.d}|${e.n}|${e.a}${w}`;
 }
 
 /** how many state changes (events) of non-test rows were logged after `since` (all of them with no earlier save). */
@@ -90,6 +101,8 @@ export function writeTicketFile(db: DB, abs: string, at: Date = new Date()): Sav
   const eCols = columnsOf(db, "ticket_queue_events");
   const rows = db.prepare("SELECT * FROM ticket_queue WHERE test = 0 ORDER BY key").all() as Record<string, unknown>[];
   const events = db.prepare("SELECT e.* FROM ticket_queue_events e JOIN ticket_queue q ON q.key = e.key WHERE q.test = 0 ORDER BY e.key, e.at, e.rowid").all() as Record<string, unknown>[];
+  ensureWorkLog(db);
+  const logTables = ["work_log", "work_continuation"].map((name) => ({ name, cols: columnsOf(db, name), rows: db.prepare(`SELECT * FROM ${name} ORDER BY id`).all() as Record<string, unknown>[] }));
   const savedAt = at.toISOString();
   const open = rows.filter((r) => r.state !== "closed").length;
   const out = new Database(tmp);
@@ -101,12 +114,17 @@ export function writeTicketFile(db: DB, abs: string, at: Date = new Date()): Sav
     out.exec(`CREATE TABLE ticket_queue_events (${def(eCols)})`);
     out.exec("CREATE INDEX ticket_queue_events_key ON ticket_queue_events (key, at)");
     out.exec("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT)");
+    for (const lt of logTables) out.exec(`CREATE TABLE ${lt.name} (${def(lt.cols)})`);
     const insQ = out.prepare(`INSERT INTO ticket_queue (${qCols.map((c) => c.name).join(", ")}) VALUES (${qCols.map((c) => `@${c.name}`).join(", ")})`);
     const insE = out.prepare(`INSERT INTO ticket_queue_events (${eCols.map((c) => c.name).join(", ")}) VALUES (${eCols.map((c) => `@${c.name}`).join(", ")})`);
     const insM = out.prepare("INSERT INTO meta (key, value) VALUES (?, ?)");
     out.transaction(() => {
       for (const r of rows) insQ.run(r);
       for (const e of events) insE.run(e);
+      for (const lt of logTables) {
+        const ins = out.prepare(`INSERT INTO ${lt.name} (${lt.cols.map((c) => c.name).join(", ")}) VALUES (${lt.cols.map((c) => `@${c.name}`).join(", ")})`);
+        for (const r of lt.rows) ins.run(r);
+      }
       insM.run("schema", TICKET_FILE_SCHEMA);
       insM.run("saved_at", savedAt);
       insM.run("records", String(rows.length));

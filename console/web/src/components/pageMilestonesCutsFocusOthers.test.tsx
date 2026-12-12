@@ -42,9 +42,9 @@ describe("T40-S5 sidebar: about 20, then Load more", () => {
       </MemoryRouter>,
     );
     // a workspace with no objectives yet lists its goals straight (with objectives the sidebar lists none).
-    await waitFor(() => expect(screen.getAllByTestId("big-root").length).toBeGreaterThan(2));
+    await waitFor(() => expect(screen.getAllByTestId("sidebar-set").length).toBeGreaterThan(2));
     // focus first, in priority order, then the others: about 20 in all
-    expect(screen.getAllByTestId("big-root").slice(0, 3).map((r) => r.querySelector(".line-clamp-2")?.textContent?.trim())).toEqual(["Focus one", "Focus two", "Focus three"]);
+    expect(screen.getAllByTestId("sidebar-set").slice(0, 3).map((r) => r.querySelector('[data-testid="objective-goal"]')?.textContent?.trim())).toEqual(["Focus one", "Focus two", "Focus three"]);
     const box = screen.getByTestId("sidebar-milestones");
     const links = () => within(box).getAllByRole("link").filter((a) => a.getAttribute("href")?.startsWith("/milestones/"));
     expect(links()).toHaveLength(20);

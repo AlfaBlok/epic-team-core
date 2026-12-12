@@ -118,6 +118,7 @@ import { ticketIndex } from "./tickets/ticketIndex.js";
 import { anthropicRoundNamer, nameRounds } from "./tickets/roundName.js";
 import { createTicketQueue, MAX_TRIES, requestIdsIn, STEP_MIN, ticketKey, TOTAL_MIN } from "./tickets/ticketQueue.js";
 import { createTicketWatch, heldCards, workerRunOf, type TicketWatchReport } from "./tickets/ticketWatch.js";
+import { continuationsIn, createWorkLog, linksIn, WORKER_ROLE, workLogPatch } from "./tickets/workLog.js";
 import { bootstrapFromFile, createTicketFileSaver, TICKET_FILE_REL, type TicketFileCommitter } from "./tickets/ticketFile.js";
 import { firstReviewStay } from "./review/inboxSince.js";
 import { rowLabelledUrgent } from "./review/ready.js";
@@ -2060,6 +2061,8 @@ export function createApp(
   // moment it is written (his Add, the desk's placing, his card press), through the one work queue, in any world.
   // E948-S294: the one ticket queue (tickets/ticketQueue.ts): the ticket exists the second his request is queued
   const ticketQueue = createTicketQueue(db);
+  // the blueprint's build step 4: every worker run ends with one work log row; its continuations are followed (tickets/workLog.ts)
+  const workLog = createWorkLog(db);
   const fileTicket = (r: { repo: string; ref: string; title: string; path?: string; words?: string }) => {
     try {
       ticketQueue.file({ repo: r.repo, code: r.ref, spine: r.path, title: r.title, urgent: rowLabelledUrgent(r.title, r.words ?? ""), ...(r.words ? { words: r.words } : {}), requestIds: requestIdsIn(r.title, r.words), test: isTestRow({ repo: r.repo, ref: r.ref, title: r.title }) });
@@ -2243,7 +2246,7 @@ export function createApp(
       if (!queueHis) return;
       const all = createStore(db);
       const m = goalOf(all, t.repo, t.spine ?? "") ?? { id: "" };
-      return queueNow({ store: all, launch: (aid, i) => cycle.launchPickup(aid, i) }, m, { ref: t.code, title: t.title, path: t.spine ?? "", repo: t.repo, why: "retry", ...(t.hisWords ? { words: t.hisWords } : {}) });
+      return queueNow({ store: all, launch: (aid, i) => cycle.launchPickup(aid, i) }, m, { ref: t.code, title: t.title, path: t.spine ?? "", repo: t.repo, why: "retry", urgent: t.urgency === "urgent", dueBy: t.dueAt, ...(t.hisWords ? { words: t.hisWords } : {}) });
     },
     refresh: async (t) => {
       const dir = resolveRepo(read.reposRoot, t.repo)?.path;
@@ -2259,6 +2262,7 @@ export function createApp(
     },
     // a new request of his on a closed row reopens it (the console's spine writer; a row handed on is chased instead)
     reopen: (t, why) => reopenForRequest({ reposRoot: read.reposRoot, writer: spine, wrote: dropSpines }, { repo: t.repo, ...(t.spine ? { spine: t.spine } : {}), code: t.code, title: t.title }, why),
+    workLog,
   });
   const ticketWatchMs = opts.ticketWatchMs ?? (opts.passive || process.env.VITEST || process.env.CONSOLE_STAGING === "1" ? 0 : 60_000);
   // E948-S294 iteration 4 (his vn_7ece2820: "so long as the database itself lives in the repo as a SQLite ... we can
@@ -6289,7 +6293,10 @@ export function createApp(
   api.patch("/runs/:id", async (c) => {
     const id = c.req.param("id");
     // `review: {url, title?, ref?, commit?}` from older briefs is only a hint now (the card is the spine row).
-    const { review: liveResult, outcomes: reportedOutcomes, ...reported } = await body(c, s.runPatch.extend({ review: runReview.optional(), outcomes: outcomesIn.optional() }));
+    const { review: liveResult, outcomes: reportedOutcomes, workLog: reportedLog, ...reported } = await body(
+      c,
+      s.runPatch.extend({ review: runReview.optional(), outcomes: outcomesIn.optional(), workLog: workLogPatch.optional() }),
+    );
     const run = store.getRun(id);
     const foreign = run && threadRefusal(db, worldOfRun(db, id), reported.threadId); // (audit N3)
     if (foreign) throw new ApiError(403, "foreign_thread", foreign);
@@ -6470,6 +6477,34 @@ export function createApp(
         id,
       );
     const updated = found(store.updateRun(id, { ...ending.patch, ...noteAckPatch, ...repeatPatch, ...stalledPatch }), "run", id);
+    // the work log (blueprint step 4): a worker run's finishing report is its one row; its continuations open, the ones of its role close
+    let workLogged: ReturnType<typeof workLog.write> | undefined;
+    if (run && finishing && !run.endedAt) {
+      try {
+        const launch = getWorkerLaunch(db, id);
+        if (launch?.ticket) {
+          const code = launch.ticket;
+          const key = (db.prepare("SELECT key FROM ticket_queue WHERE code = ? ORDER BY updated_at DESC LIMIT 1").get(code) as { key: string } | undefined)?.key;
+          const said = updated.summary ?? "";
+          workLogged = workLog.write({
+            runId: id,
+            code,
+            ...(key ? { key } : {}),
+            role: WORKER_ROLE,
+            outcome: updated.outcome,
+            done: reportedLog?.done ?? said,
+            made: reportedLog?.made ?? linksIn(said, ...(reportedOutcomes ?? []).map((o) => o.link)),
+            ...(reportedLog?.needsHim ? { needsHim: reportedLog.needsHim } : /\bask-tier:/i.test(said) ? { needsHim: said.slice(said.search(/\bask-tier:/i), said.search(/\bask-tier:/i) + 500) } : {}),
+            ...(reportedLog?.chapters ? { chapters: reportedLog.chapters } : {}),
+            continuations: reportedLog?.continuations ?? continuationsIn(said),
+            ...(reportedLog?.answers ? { answers: reportedLog.answers } : {}),
+            failed: updated.outcome === "failed",
+          });
+        }
+      } catch (e) {
+        console.error("work log:", e instanceof Error ? e.message : e); // never fails the report; the sweeper writes a failed row
+      }
+    }
     if (unblockerFinish && milestoneId) rememberChecks(db, updated, milestoneId); // the per-ask memory
     // a report naming a live result is a hint that its row changed: the spines are re-read; nothing is stored.
     if (liveResult) review.hint(updated.milestoneId ?? milestoneId);
@@ -6479,9 +6514,9 @@ export function createApp(
         .record(updated, reportedOutcomes)
         .then((r) => (outcomes.clear(), r))
         .catch((e) => ({ error: e instanceof OutcomeError ? `${e.code}: ${e.message}` : (e as Error).message }));
-      return c.json({ ...updated, outcomesLogged: logged });
+      return c.json({ ...updated, outcomesLogged: logged, ...(workLogged ? { workLog: { row: workLogged.entry.id, opened: workLogged.opened.map((x) => x.id), closed: workLogged.closed } } : {}) });
     }
-    return c.json(updated);
+    return c.json(workLogged ? { ...updated, workLog: { row: workLogged.entry.id, opened: workLogged.opened.map((x) => x.id), closed: workLogged.closed } } : updated);
   });
 
   // the Team Browser says an egress is back (offline → online); wake the personas held on it (switched-off ones stay off).

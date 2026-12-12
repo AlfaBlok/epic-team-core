@@ -164,6 +164,16 @@ describe("a ready Add of his: queued at once, no manager wake in between", () =>
     expect(r.notice).toContain("will not be delivered");
     expect(t.wakes[0]).toContain("could not queue its worker itself (the worker server is starting): dispatch it now");
   });
+  it("R2b: an urgent row's brief says it is urgent, when its card is due, and how to say why it is late", () => {
+    const now = new Date("2026-12-12T10:00:00Z");
+    const b = queueBrief({ ref: "E907-S4", title: "URGENT: the desk chat is down", path: "p.md", repo: "r", why: "added" }, "Sam", now);
+    expect(b).toMatch(/URGENT: Sam asked for this as urgent\. Its card is due in his inbox by 10:20Z/);
+    expect(b).toMatch(/first finished answer he can open/);
+    expect(b).toMatch(/`late: <why, in one plain line>`/);
+    const late = queueBrief({ ref: "E907-S4", title: "x", path: "p.md", repo: "r", why: "retry", urgent: true, dueBy: "2026-12-12T09:40:00Z" }, "Sam", now);
+    expect(late).toMatch(/was due in his inbox at 09:40Z and is late now/);
+    expect(queueBrief({ ref: "E907-S5", title: "a calm row", path: "p.md", repo: "r", why: "added" }, "Sam", now)).not.toMatch(/URGENT/);
+  });
   it("a ticket-queue retry never tells the worker he just pressed", () => {
     const b = queueBrief({ ref: "E907-S3", title: "x", path: "p.md", repo: "r", why: "retry", words: "vn_28d7b08a" });
     expect(b).toMatch(/missed its step deadline/);

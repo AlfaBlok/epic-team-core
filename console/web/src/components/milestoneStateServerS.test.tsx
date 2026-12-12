@@ -208,7 +208,7 @@ describe("sidebar word and Team badge", () => {
       </MemoryRouter>,
     );
     const link = (await screen.findByText("Held epic")).closest("a")!;
-    await vi.waitFor(() => expect(link.querySelector('[data-testid="sidebar-goal-wheel"]')).toBeTruthy());
+    await vi.waitFor(() => expect(link.querySelector('[data-testid="sidebar-set-wheel"]')).toBeTruthy());
     expect(link.querySelector('[data-testid="sidebar-state"]')).toBeNull();
     expect((await screen.findByTestId("waiting-count")).textContent).toBe("2");
   });

@@ -61,17 +61,17 @@ describe("T40-S3 sidebar: big roots", () => {
       );
       // no Other goals fold; with no objectives yet the goals are listed straight.
       expect(screen.queryByTestId("nav-other-goals-toggle")).toBeNull();
-      await waitFor(() => expect(screen.getAllByTestId("big-root")).toHaveLength(7));
-      const roots = screen.getAllByTestId("big-root").slice(0, 4);
+      await waitFor(() => expect(screen.getAllByTestId("sidebar-set")).toHaveLength(7));
+      const roots = screen.getAllByTestId("sidebar-set").slice(0, 4);
       // the state word now shares the line under the bar with the percent, so read the name's own line
-      expect(roots.map((r) => r.querySelector(".line-clamp-2")?.textContent?.trim())).toEqual(["SocialApp launch", "Memo launch", "Hair transplant", "House decision"]);
+      expect(roots.map((r) => r.querySelector('[data-testid="objective-goal"]')?.textContent?.trim())).toEqual(["SocialApp launch", "Memo launch", "Hair transplant", "House decision"]);
       // drawn like an objective: its circle, its name and its pills, no state word under it.
-      await waitFor(() => expect(within(roots[0]).getByTestId("sidebar-needs-you").textContent).toBe("2"));
+      await waitFor(() => expect(within(roots[0]).getByTestId("sidebar-set-asks").textContent).toBe("2"));
       expect(within(roots[0]).queryByTestId("sidebar-state")).toBeNull();
-      expect(within(roots[0]).getByTestId("sidebar-goal-wheel")).toBeTruthy();
+      expect(within(roots[0]).getByTestId("sidebar-set-wheel")).toBeTruthy();
       expect(within(roots[0]).queryByTestId("big-root-pct")).toBeNull();
       expect(within(roots[0]).queryByTestId("tree-dot")).toBeNull();
-      expect(within(roots[1]).queryByTestId("sidebar-needs-you")).toBeNull();
+      expect(within(roots[1]).queryByTestId("sidebar-set-asks")).toBeNull();
 
       // the per-repo milestone follows his focus ones
       expect(screen.getByText("ops · PLAN-2")).toBeTruthy();

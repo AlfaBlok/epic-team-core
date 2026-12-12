@@ -7,6 +7,7 @@ import { stageOfTicket } from "../review/urgentInWork.js";
 import { ownerName } from "../identity.js";
 import type { Ticket } from "./ticketIndex.js";
 import { holdLimitMs, MAX_TRIES, requestIdsIn, roundWords, ticketKey, type QueueTicket, type TicketQueue, type TicketState } from "./ticketQueue.js";
+import { WORKER_ROLE, type Continuation, type WorkLog } from "./workLog.js";
 
 const ORDER: TicketState[] = ["received", "working", "answer_ready", "snoozed", "in_inbox", "closed"];
 
@@ -53,6 +54,12 @@ export interface SweepCount {
   lateStarts: number;
   /** rows carrying his request closed with no card and no press of his. */
   unreported: number;
+  /** blueprint step 4: runs that ended without their work log row (a failed row written for each). */
+  noLog?: number;
+  /** closes held: the row closed while a continuation was open (sent to be reopened). */
+  heldClose?: number;
+  /** late continuations moved one step on (restarted, the objective manager, him). */
+  lateContinuations?: number;
 }
 
 export interface TicketWatchDeps {
@@ -61,8 +68,8 @@ export interface TicketWatchDeps {
   tickets: () => Ticket[];
   /** the cards his inbox (and the TEST list) shows now, by ticketKey. */
   cards: () => Promise<Map<string, CardSeen>>;
-  /** the newest worker run for the row: alive while it has not ended; when it started. */
-  runOf: (repo: string, code: string) => { id: string; alive: boolean; started?: string } | undefined;
+  /** the newest worker run for the row: alive while it has not ended; when it started and ended. */
+  runOf: (repo: string, code: string) => { id: string; alive: boolean; started?: string; ended?: string } | undefined;
   /** queue one worker for the ticket (queueNow, why "relaunched"; it answers a run already queued). */
   queueRow: (t: QueueTicket) => Promise<unknown>;
   /** pull the ticket's checkout and refresh the ticket index for it, so a card behind a stale checkout appears. */
@@ -105,6 +112,12 @@ export interface TicketWatchDeps {
    * each answer kept in the console's database (`queue.saveRecordAnswer`), so a restart asks nothing it already knows.
    */
   cardAtOf?: (t: Ticket) => Promise<string | undefined>;
+  /**
+   * the blueprint's build step 4, the work log and its continuations (tickets/workLog.ts): a run that ended without its
+   * row gets a failed row and a redo; a row that closes with a continuation open is reopened; a late continuation is
+   * restarted once, then goes to the objective manager, then to him. Absent: none of this.
+   */
+  workLog?: WorkLog;
 }
 
 /** a ticket whose record had no card time is asked again after this long. */
@@ -194,6 +207,10 @@ export const CARD_LEFT_GRACE_MS = 2 * 60_000;
 const CARD_LEFT = "its card left his inbox without his press";
 const HELD = "held by the card check:";
 const LATE = "late start:";
+const NO_LOG = "no work log:";
+const CONT_LATE = "late continuation:";
+/** a continuation for a managing role is restarted by waking the goal's manager, not by a new worker. */
+const MANAGER_ROLE = /\b(?:manager|desk|librarian|packager)\b/i;
 /** a close that is his own press (approved, denied, his send-back), or a hand-on to another row: never chased. */
 const HIS_PRESS = /\b(?:approved|denied|declined|relaunched|snoozed) by\b/i;
 const HANDED_ON = /^(?:moved|folded|superseded|merged)\b|\b(?:folded|merged|moved)\s+(?:in)?to\b|\bsuperseded by\b|^done \(fed\b/i;
@@ -295,6 +312,11 @@ export function createTicketWatch(d: TicketWatchDeps) {
     if (runs !== lastSeen.runs) return { why: "a worker run started or ended", ...sig };
     if (lookups.found !== (lastSeen.found ?? 0)) return { why: "a card time was found in the record", ...sig };
     if (actErrors.length || lastReport.errors.length || lastReport.moved || lastReport.retried || lastReport.dead) return { why: "the last pass moved, retried or failed", ...sig };
+    try {
+      if (d.workLog?.late(at).length) return { why: "a continuation is late", ...sig };
+    } catch {
+      return { why: "work log unreadable", ...sig };
+    }
     if (at.getTime() - Date.parse(lastSeen.at) >= (q.fullEveryMs ?? FULL_EVERY_MS)) return { why: "five minutes since the last full pass", ...sig };
     try {
       const c = (q.clocks ?? d.queue.quiet)(lastSeen.at, at.toISOString());
@@ -363,6 +385,31 @@ export function createTicketWatch(d: TicketWatchDeps) {
     }
   }
 
+  /** one step on for a late continuation; each step gives it a new due time (tickets/workLog.ts escalate). */
+  function lateContinuation(c: Continuation, at: Date, swept: SweepCount): void {
+    const wl = d.workLog!;
+    const q = (c.key ? d.queue.get(c.key) : undefined) ?? [...d.queue.byKey().values()].find((x) => x.code === c.code);
+    const step = (c.escalated + 1) as 1 | 2 | 3;
+    wl.escalate(c.id, step);
+    swept.lateContinuations = (swept.lateContinuations ?? 0) + 1;
+    if (!q) return;
+    const late = `${CONT_LATE} ${c.role} was to "${c.what.slice(0, 160)}" by ${c.dueAt.slice(0, 16)}Z (from run ${c.fromRun})`;
+    const where = `Ticket ${q.code} in ${q.repo} ("${q.title.slice(0, 160)}")${q.spine ? `, spine ${q.spine}` : ""}`;
+    if (step === 1) {
+      d.queue.comment(q.id, { by: "queue", text: `${late}: restarted once` });
+      if (MANAGER_ROLE.test(c.role)) later(`${q.id}#cont-${c.id}`, () => d.wake(q, `${where}: ${late}. Do it now, then end with your work log row naming continuation ${c.id}.`, `work-log:${c.id}:restart`));
+      else later(`${q.id}#cont-${c.id}`, () => d.queueRow(q));
+    } else if (step === 2) {
+      d.queue.comment(q.id, { by: "queue", text: `${late}: restarted once and still open, sent to the objective manager` });
+      later(`${q.id}#cont-${c.id}`, () =>
+        d.wake(q, `${where}: ${late}. It was restarted once and is still open. As its objective manager, see it done or write on the row what holds it.`, `work-log:${c.id}:manager`),
+      );
+    } else {
+      d.queue.comment(q.id, { by: "queue", text: `${late}: restarted and sent to the objective manager, still open, now on his list` });
+      d.queue.chase(q.id, "continuation-late", `${late}; restarted once, then the objective manager, still open`, at);
+    }
+  }
+
   /** one pass at a time: a tick that comes while a pass runs joins it. */
   let running: Promise<TicketWatchReport> | undefined;
   let overlapped = 0;
@@ -388,7 +435,7 @@ export function createTicketWatch(d: TicketWatchDeps) {
       if (took.length > COST_TICKS) took.shift();
       return { ...lastReport!, skippedSince };
     }
-    const swept: SweepCount = { cardsLeft: 0, reopened: 0, held: 0, lateStarts: 0, unreported: 0 };
+    const swept: SweepCount = { cardsLeft: 0, reopened: 0, held: 0, lateStarts: 0, unreported: 0, ...(d.workLog ? { noLog: 0, heldClose: 0, lateContinuations: 0 } : {}) };
     const r: TicketWatchReport = { at: at.toISOString(), checked: 0, moved: 0, retried: 0, dead: 0, detailed: 0, why: go.why, swept, errors: [] };
     /** the tickets whose card the card check holds this pass: past their due time their worker is started again. */
     const heldNow = new Set<string>();
@@ -440,9 +487,30 @@ export function createTicketWatch(d: TicketWatchDeps) {
       err("requests", e);
     }
     /** c. the sweep of one ticket, after its reconcile: `had` is the ticket before this pass, `after` now. */
-    const sweep = (had: QueueTicket, after: QueueTicket, x: { t?: Ticket; own?: Ticket; card?: CardSeen; heldBy?: string; newIds: string[]; cardLeft: boolean; imported: boolean; run?: { id: string; alive: boolean; started?: string } }) => {
+    const sweep = (had: QueueTicket, after: QueueTicket, x: { t?: Ticket; own?: Ticket; card?: CardSeen; heldBy?: string; newIds: string[]; cardLeft: boolean; imported: boolean; run?: { id: string; alive: boolean; started?: string; ended?: string } }) => {
       const id = had.id;
       const t = at.getTime();
+      // the work log (blueprint step 4): a run that ended without its row cannot pass as done, and no row closes with a continuation open
+      if (d.workLog) {
+        const run = x.run;
+        if (run && !run.alive && run.ended && run.ended >= d.workLog.since() && !d.workLog.entryOf(run.id)) {
+          const c = d.workLog.writeFailed({ runId: run.id, code: had.code, key: id, role: WORKER_ROLE, endedAt: run.ended });
+          if (c) {
+            swept.noLog = (swept.noLog ?? 0) + 1;
+            d.queue.comment(id, { by: "queue", text: `${NO_LOG} run ${run.id} ended without its work log row: a failed row written, its redo due ${c.dueAt.slice(11, 16)}Z` });
+          }
+        }
+        if (had.state !== "closed" && after.state === "closed" && !x.imported) {
+          const open = d.workLog.open(had.code);
+          if (open.length) {
+            swept.heldClose = (swept.heldClose ?? 0) + 1;
+            const why = `a continuation is still open on ${had.code} (${open[0].role}: ${open[0].what.slice(0, 100)}${open.length > 1 ? `, and ${open.length - 1} more` : ""}): a ticket cannot close while one is open`;
+            d.queue.comment(id, { by: "queue", text: why });
+            if (d.reopen) later(`${id}#continuation`, async () => void ((await d.reopen!(after, why)) === false && d.queue.chase(id, "continuation-open", why, now())));
+            else d.queue.chase(id, "continuation-open", why, at);
+          }
+        }
+      }
       // a card waiting on him that left his inbox without his press: its checkout refreshed at once, then its manager
       if (x.cardLeft) {
         swept.cardsLeft++;
@@ -578,6 +646,14 @@ export function createTicketWatch(d: TicketWatchDeps) {
       }
     }
     lap("reconcileMs");
+    // the late continuations (blueprint step 4): restarted once, then the objective manager, then him
+    if (d.workLog) {
+      try {
+        for (const c of d.workLog.late(at)) lateContinuation(c, at, swept);
+      } catch (e) {
+        err("work log", e);
+      }
+    }
     // b. the deadlines: urgent first. The pass only decides; the action itself (a worker launch, a git pull, a wake)
     // runs behind it, one at a time (after a restart these waited inside the pass, 7 s on average)
     for (const q of d.queue.due(at)) {
@@ -701,7 +777,7 @@ export function workerRunOf(db: DB, code: string, now: number = Date.now()): { i
       .get(code) as { id: string; ended: string | null; started: string | null } | undefined;
     if (!r) return undefined;
     const fresh = !r.started || now - Date.parse(r.started) < 6 * 60 * 60_000;
-    return { id: r.id, alive: !r.ended && fresh, ...(r.started ? { started: r.started } : {}) };
+    return { id: r.id, alive: !r.ended && fresh, ...(r.started ? { started: r.started } : {}), ...(r.ended ? { ended: r.ended } : {}) };
   } catch {
     return undefined;
   }

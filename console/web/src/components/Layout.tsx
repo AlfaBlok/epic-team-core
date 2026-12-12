@@ -4,7 +4,7 @@ import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-do
 import { Activity, BarChart3, BookUser, Building2, Newspaper, Presentation, Bot, Home, Inbox as InboxIcon, LogOut, Mail, Menu, MessageCircle, Moon, Plug, Plus, Radar, Files, Mic, Settings, Sun, ListChecks, Crosshair, Pin, Armchair, Server, KeyRound, Sparkles, Coins, Globe, Search as SearchIcon, Cpu, Users } from "lucide-react";
 import { PRIORITY_PATH, PriorityLongPress, PriorityModeChip } from "@/components/priorityShortcut";
 import { OtherWorldsPill } from "@/components/otherWorlds";
-import { api, apiMode, type CountsView, type Milestone, type MilestoneStatusView, type PendingItem, type ReviewItem, type WorldCounts } from "@/api";
+import { api, apiMode, type CountsView, type Milestone, type PendingItem, type ReviewItem, type WorldCounts } from "@/api";
 import { invalidate, useQuery, useSharedQuery } from "@/lib/data";
 import { blockedItems, milestoneInbox, reviewCards, useBlocked, useReviewCards, useStatusBatch } from "@/lib/inbox";
 import { useGoalShown } from "@/lib/goalFilter";
@@ -12,7 +12,7 @@ import { useSnoozes } from "@/lib/snooze";
 import { RECONNECTING_MESSAGE, isReconnecting, onReconnecting } from "@/api/real";
 import { useOnboardingLeads } from "@/lib/onboardingLeads";
 import { cn } from "@/lib/utils";
-import { GOAL_INBOX_TAB, GoalPills, SetWheel, topObjectives, useGoalSetsLite } from "@/components/goalRing";
+import { GOAL_INBOX_TAB, topObjectives, useGoalSetsLite } from "@/components/goalRing";
 import { isVoiceNotesPin, useFold } from "@/lib/storedFlag";
 import { objectiveOf } from "@/lib/scorecards";
 import { INBOX_PATH } from "@/components/inboxLine";
@@ -21,7 +21,7 @@ import { Button } from "@/components/ui/button";
 import { BackArrow } from "@/components/backArrow";
 import { goToSite } from "@/lib/inPlaceLinks";
 import { MovedAppLine } from "@/components/MovedAppLine";
-import { MILESTONE_PAGE, milestoneWheelRows, pageMilestones, progressLabel, splitBigRoots } from "@/lib/bigRoots";
+import { MILESTONE_PAGE, milestoneWheelRows, pageMilestones, splitBigRoots } from "@/lib/bigRoots";
 import { LoadMore } from "@/components/loadMore";
 import { statusOf } from "@/lib/status";
 import { lazyPage } from "@/lib/lazyPage";
@@ -55,6 +55,8 @@ const MilestoneDialog = lazyPage(() => import("@/components/dialogs"), "Mileston
 // the objectives list and the social campaigns list are their own scripts (lib/sidebarScripts.ts).
 const SidebarGoalSetsOf = keptPart(loadGoalSets, "SidebarGoalSetsOf");
 const SidebarCampaigns = keptPart(loadCampaignHome, "SidebarCampaigns");
+// a goal no objective holds yet: the same entry an objective has (one kind of sidebar entry).
+const SidebarGoal = keptPart(loadGoalSets, "SidebarGoal");
 
 /**
  * the pills' numbers (GET /api/counts, one small answer, polled with the other queries). The Layout reads it once for
@@ -176,32 +178,6 @@ export function SidebarState({ live, needs, loading, title }: { live: number; ne
 
 export const MILESTONE_INBOX_TAB = GOAL_INBOX_TAB;
 
-/**
- * one goal that no objective holds (the house, a server, another repo's milestone): drawn like an objective's entry
- * (its circle, its name, its inbox pills, the owner: "Why sidebar element selection work so different
- * when selecting a goal or a 'project'?"), opening the same goal screen; a tap on a pill opens its Inbox tab.
- */
-function MilestoneGoalLink({ m, status, counts, onNavigate }: { m: Milestone; status: MilestoneStatusView | undefined; counts: { ask: number; review: number }; onNavigate?: () => void }) {
-  const pr = progressLabel(status);
-  return (
-    <NavLink
-      to={`/milestones/${m.id}`}
-      className={({ isActive }) => cn("grid min-w-0 gap-1.5 rounded-md border-l-[3px] px-2.5 py-2", isActive ? "border-l-foreground bg-card shadow-sm ring-1 ring-border" : "border-l-transparent hover:bg-accent/60")}
-      onClick={onNavigate}
-      title={!m.docTitle ? milestoneName(m) : m.titleOverride ? `${m.title} (spine title: ${m.docTitle})` : `${m.docTitle} (console title: ${m.title})`}
-      data-testid="big-root"
-      data-milestone-id={m.id}
-    >
-      <span className="flex min-w-0 items-start gap-2">
-        <SetWheel rows={milestoneWheelRows(status)} size={20} testId="sidebar-goal-wheel" />
-        <span className="line-clamp-2 min-w-0 flex-1 break-words text-[14px] font-medium leading-snug text-foreground" title={pr?.title}>{milestoneName(m)}</span>
-        {status?.loading ? <CountLoading className="mt-0.5" /> : <GoalPills c={counts} to={`/milestones/${encodeURIComponent(m.id)}?tab=${MILESTONE_INBOX_TAB}`} onNavigate={onNavigate} milestoneId={m.id} ids={SIDEBAR_PILL_IDS} />}
-      </span>
-    </NavLink>
-  );
-}
-
-const SIDEBAR_PILL_IDS = { ask: "sidebar-needs-you", review: "sidebar-review" };
 /** green per milestone: the review cards (lib/inbox reviewCards, the list the section shows) on that milestone. */
 /** the console's words for the goals no objective holds: goals like the objectives, never "projects". */
 export const OTHER_GOALS = "Other goals";
@@ -301,14 +277,16 @@ export function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
   // read-only pages (Seats, Hosts, Applications, Voice feedback, Dashboard) sit with the console's pages, never under Settings (settings are only what he changes).
   const toolPages = useToolPages();
   const pinnedPages = useSharedQuery("sb:pinned", () => api.listPinnedPages());
+  const { pathname } = useLocation();
   // one row for every goal no objective holds, pinned or not: its circle, name and the pills its Inbox tab shows.
-  const rootLink = (m: Milestone) => <MilestoneGoalLink key={m.id} m={m} status={statusOf(statuses, m.id)} counts={milestoneInbox(statuses, allCards, m.id, snoozing)} onNavigate={onNavigate} />;
+  const rootLink = (m: Milestone) => (
+    <SidebarGoal key={m.id} id={m.id} name={milestoneName(m)} rows={milestoneWheelRows(statusOf(statuses, m.id))} counts={milestoneInbox(statuses, allCards, m.id, snoozing)} onNavigate={onNavigate} active={pathname === `/milestones/${m.id}`} />
+  );
 
   // ---- the sidebar as the owner approved it ("Yes: build it" on the mock-up), one menu for both skins:
   // Inbox and Chat, the world's own objectives (one list in his order, no Other goals; in the social skin its campaigns,
   // which are its objectives), Tools folded, Settings folded, Worlds last. Nothing is removed: every page keeps its entry,
   // inside a fold. The social skin never lists the home world's objectives (the owner, 28 Nov: they showed there).
-  const { pathname } = useLocation();
   const hasObjectives = !campaigns && shows("goalSets") && topObjectives(sets.data?.nodes).length > 0;
   // his objectives not read yet (slow or failed): never the old milestones in their place (the owner, 1 Dec, call_8d4702cf
   // and his "huge regression" screenshot: old milestones under Other goals, none of his objectives). The goal links
@@ -329,7 +307,7 @@ export function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
   const goalLinks = [
     ...page.roots.map(rootLink),
     ...page.rest.map(rootLink),
-    ...(page.hidden > 0 ? [<LoadMore key="load-more" hidden={page.hidden} onMore={() => setLimit(limit + MILESTONE_PAGE)} testId="sidebar-load-more" />] : []),
+    ...(page.hidden > 0 ? [<li key="load-more" className="list-none"><LoadMore hidden={page.hidden} onMore={() => setLimit(limit + MILESTONE_PAGE)} testId="sidebar-load-more" /></li>] : []),
   ];
   // Tools: every page you read, nothing to change there (settings are only what he changes), in his order of 22 Nov
   // (his tool-by-tool note): Runs left for the top, Spines, Threads, Tickets, Voice feedback, Dashboard and Applications
@@ -381,7 +359,9 @@ export function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
           <div className="px-2.5 pb-1 pt-2 text-xs font-medium text-muted-foreground" data-testid="sidebar-focus-heading">
             {OTHER_GOALS}
           </div>
-          {goalLinks}
+          <ul className="grid min-w-0 gap-1" data-testid="sidebar-goals">
+            {goalLinks}
+          </ul>
           {addGoal}
         </div>
       )}

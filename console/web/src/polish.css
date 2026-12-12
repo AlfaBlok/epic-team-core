@@ -41,7 +41,6 @@ main .grid:has(> [data-testid="milestone-card"]), main .grid:has(> .rounded-xl),
 /* R1-3. Sidebar: a quieter ground, 14 px items, 12 px headings, thin progress bars. */
 aside.border-r { background: hsl(var(--muted) / 0.35) !important; }
 aside nav a, aside nav button { font-size: 14px !important; min-height: 34px; }
-[data-testid="big-root"] { font-size: 13px !important; } /* project names one step under the nav, so the sidebar reads compact */
 [data-testid="sidebar-focus-heading"] { font-size: 12px !important; padding-top: 14px !important; padding-bottom: 6px !important; color: hsl(var(--muted-foreground)); }
 
 /* R1-5. No sideways scroll: long alert lines, paths and links wrap instead of pushing the page wider. */

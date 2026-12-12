@@ -1028,7 +1028,7 @@ export function GoalHeader({ rows, title, answer, children, testId = "set-answer
  * no box (its padding broke the edge), the pills sit at the right of the product line and the goal may run under them.
  */
 /** one objective's sidebar row, both skins (`href`/`inboxHref`: where this app's objective page opens, else /sets). */
-export function SidebarObjective({ n, countFor, onNavigate, activeId, href, inboxHref }: { n: ScorecardNode; countFor: (id: string) => { ask: number; review: number }; onNavigate?: () => void; activeId?: string; href?: string; inboxHref?: string }) {
+export function SidebarObjective({ n, countFor, onNavigate, activeId, href, inboxHref, milestoneId }: { n: ScorecardNode; countFor: (id: string) => { ask: number; review: number }; onNavigate?: () => void; activeId?: string; href?: string; inboxHref?: string; milestoneId?: string }) {
   const c = countFor(n.id);
   const krs = keyResultsOf(n);
   const active = activeId === n.id;
@@ -1063,7 +1063,7 @@ export function SidebarObjective({ n, countFor, onNavigate, activeId, href, inbo
         </span>
         <span className="col-start-3 row-start-1 flex h-[18px] shrink-0 items-center gap-1">
           <IdlePill n={n} testId="sidebar-set-idle" />
-          <GoalPills c={c} to={inboxHref ?? scorecardHref(n.id, GOAL_INBOX_TAB)} onNavigate={onNavigate} />
+          <GoalPills c={c} to={inboxHref ?? scorecardHref(n.id, GOAL_INBOX_TAB)} onNavigate={onNavigate} milestoneId={milestoneId} />
         </span>
         {product ? (
           <span className="col-span-2 col-start-2 row-start-2 min-w-0 text-[14px] font-medium leading-snug text-foreground [overflow-wrap:anywhere]" data-testid="objective-goal">
@@ -1073,6 +1073,17 @@ export function SidebarObjective({ n, countFor, onNavigate, activeId, href, inbo
       </Link>
     </li>
   );
+}
+
+/**
+ * a goal no objective holds yet (a new customer workspace's first goals, before it has objectives): drawn as the one
+ * objective entry above, its circle, name and inbox pills (the owner: "every entry of the sidebar is
+ * identical in structure"), opening its own page. `rows` are its wheel's parts, `counts` its inbox pills.
+ */
+export function SidebarGoal({ id, name, rows, counts, onNavigate, active }: { id: string; name: string; rows: Pick<ScorecardRow, "state">[]; counts: { ask: number; review: number }; onNavigate?: () => void; active?: boolean }) {
+  const href = `/milestones/${encodeURIComponent(id)}`;
+  const n = { id, kind: "pursuit", name, greens: rows.filter((r) => r.state === "green").length, total: rows.length, spines: [], children: [], rows: [], keyResults: rows } as unknown as ScorecardNode;
+  return <SidebarObjective n={n} countFor={() => counts} onNavigate={onNavigate} activeId={active ? id : undefined} href={href} inboxHref={`${href}?tab=${GOAL_INBOX_TAB}`} milestoneId={id} />;
 }
 
 /** the sidebar, both skins: All objectives on top (every key result, the combined inbox), then each objective in his order, nested. */
