@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { DB } from "../db.js";
 import { backfillRounds, ensureTicketQueue } from "./ticketQueue.js";
+import { ensureLibrarian } from "./librarian.js";
 import { ensureWorkLog } from "./workLog.js";
 
 /**
@@ -15,7 +16,8 @@ import { ensureWorkLog } from "./workLog.js";
  *   - ticket_queue: every column of the console's table, every row but the TEST canary's, ORDER BY key;
  *   - ticket_queue_events: those rows' events, ORDER BY key, at;
  *   - meta(key, value): schema 1, saved_at, records, open, source console;
- *   - work_log and work_continuation (the blueprint's build step 4): every run's work log row and its continuations.
+ *   - work_log and work_continuation (the blueprint's build step 4): every run's work log row and its continuations;
+ *   - librarian_ruling and librarian_ticket (step 5): every intake ruling, each ticket's objectives and evidence.
  * Built in a temp file beside it and renamed over it. Iteration 5 (vn_1e93629b, 8 Dec: "I think we should commit the
  * database as soon as ... the worker is done"): saved at the next watcher tick (within a minute) after any ticket changed
  * state (a worker started or finished, a card reached his inbox, a ticket closed); a move with no state change (a deadline,
@@ -53,6 +55,9 @@ export function movedMark(db: DB): string {
     const l = db.prepare("SELECT COUNT(*) n, IFNULL(MAX(id), 0) m FROM work_log").get() as { n: number; m: number };
     const c = db.prepare("SELECT COUNT(*) n, SUM(state = 'open') o, IFNULL(SUM(escalated), 0) x FROM work_continuation").get() as { n: number; o: number | null; x: number };
     if (l.n || c.n) w = `|${l.n}.${l.m}.${c.n}.${c.o ?? 0}.${c.x}`;
+    // the Librarian's rulings (blueprint step 5) move it too
+    const r = db.prepare("SELECT COUNT(*) n, IFNULL(MAX(id), 0) m, IFNULL(SUM(open), 0) o FROM librarian_ruling").get() as { n: number; m: number; o: number };
+    if (r.n) w += `|L${r.n}.${r.m}.${r.o}`;
   } catch {
     // no work log tables (a file saved before them, or a console that never made them)
   }
@@ -102,7 +107,11 @@ export function writeTicketFile(db: DB, abs: string, at: Date = new Date()): Sav
   const rows = db.prepare("SELECT * FROM ticket_queue WHERE test = 0 ORDER BY key").all() as Record<string, unknown>[];
   const events = db.prepare("SELECT e.* FROM ticket_queue_events e JOIN ticket_queue q ON q.key = e.key WHERE q.test = 0 ORDER BY e.key, e.at, e.rowid").all() as Record<string, unknown>[];
   ensureWorkLog(db);
-  const logTables = ["work_log", "work_continuation"].map((name) => ({ name, cols: columnsOf(db, name), rows: db.prepare(`SELECT * FROM ${name} ORDER BY id`).all() as Record<string, unknown>[] }));
+  ensureLibrarian(db);
+  const logTables = [
+    ...["work_log", "work_continuation", "librarian_ruling"].map((name) => ({ name, cols: columnsOf(db, name), rows: db.prepare(`SELECT * FROM ${name} ORDER BY id`).all() as Record<string, unknown>[] })),
+    { name: "librarian_ticket", cols: columnsOf(db, "librarian_ticket"), rows: db.prepare("SELECT * FROM librarian_ticket ORDER BY ticket").all() as Record<string, unknown>[] },
+  ];
   const savedAt = at.toISOString();
   const open = rows.filter((r) => r.state !== "closed").length;
   const out = new Database(tmp);

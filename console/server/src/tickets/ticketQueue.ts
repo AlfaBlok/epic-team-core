@@ -633,6 +633,8 @@ export function createTicketQueue(db: DB, o: { now?: () => Date; topicOf?: Topic
           rounds: same.rounds + 1,
           also: JSON.stringify([...new Set([...json<string[]>(same.also, []), key])]),
           request_ids: JSON.stringify([...new Set([...had, ...ids])]),
+          // blueprint step 5 (F50): every join names the round from the newest words, never the first round's title
+          ...(i.words?.trim() ? { round_words: i.words.trim().slice(0, 1500), round_name: null, round_title: same.title } : {}),
           updated_at: at,
         });
         comment(same.key, { by: "queue", text: `New ask on this topic: ${i.code} ${i.title.slice(0, 160)}${i.words?.trim() ? ` His words: "${i.words.trim()}"` : ""}`, at });

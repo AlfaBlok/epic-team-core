@@ -119,6 +119,7 @@ import { anthropicRoundNamer, nameRounds } from "./tickets/roundName.js";
 import { createTicketQueue, MAX_TRIES, requestIdsIn, STEP_MIN, ticketKey, TOTAL_MIN } from "./tickets/ticketQueue.js";
 import { createTicketWatch, heldCards, workerRunOf, type TicketWatchReport } from "./tickets/ticketWatch.js";
 import { continuationsIn, createWorkLog, linksIn, WORKER_ROLE, workLogPatch } from "./tickets/workLog.js";
+import { createLibrarian, type IntakePoint } from "./tickets/librarian.js";
 import { bootstrapFromFile, createTicketFileSaver, TICKET_FILE_REL, type TicketFileCommitter } from "./tickets/ticketFile.js";
 import { firstReviewStay } from "./review/inboxSince.js";
 import { rowLabelledUrgent } from "./review/ready.js";
@@ -2060,7 +2061,11 @@ export function createApp(
   // (the owner, 6 Dec: "If I ask for something, it should be queued right away"): a ready row of his gets its worker queued the
   // moment it is written (his Add, the desk's placing, his card press), through the one work queue, in any world.
   // E948-S294: the one ticket queue (tickets/ticketQueue.ts): the ticket exists the second his request is queued
-  const ticketQueue = createTicketQueue(db);
+  // the blueprint's build step 5: the Librarian at intake, one ticket per subject (tickets/librarian.ts); every row filed
+  // into the queue passes it (one open ticket per requirement, a request already on an open ticket joins it)
+  const librarian = createLibrarian(db, undefined);
+  const ticketQueue = createTicketQueue(db, { topicOf: librarian.topicOf });
+  librarian.attach(ticketQueue);
   // the blueprint's build step 4: every worker run ends with one work log row; its continuations are followed (tickets/workLog.ts)
   const workLog = createWorkLog(db);
   const fileTicket = (r: { repo: string; ref: string; title: string; path?: string; words?: string }) => {
@@ -2347,6 +2352,20 @@ export function createApp(
     const link = c.req.query("link");
     return c.json({ candidates: ticketQueue.match({ title: title || words, ...(title && words ? { words } : {}), ...(repo ? { repo } : {}), ...(link ? { link } : {}) }) });
   });
+  // blueprint step 5: the Librarian's one ruling per point (joins, supersedes, new subject, clarify), applied to the queue
+  api.post("/librarian/rule", async (c) => {
+    const b = (await c.req.json().catch(() => undefined)) as Partial<IntakePoint> | undefined;
+    const str = (x: unknown) => (typeof x === "string" ? x.trim() : "");
+    if (!b || !str(b.request) || !str(b.repo) || (!str(b.words) && b.transcript !== "failed"))
+      return c.json({ error: { code: "validation_error", message: 'body is {"request": "vn_…|row:<code>", "words", "at", "by": "him|team", "repo", "code"?, "title"?, "objectives"?, "urgent"?, "evidence"?, "link"?, "onCard"?, "transcript"?, "reading"?: {"kind", "target"?, "why", "question"?}}' } }, 400);
+    const r = librarian.rule({ ...(b as IntakePoint), request: str(b.request), words: str(b.words), at: str(b.at) || new Date().toISOString(), by: b.by === "team" ? "team" : "him", repo: str(b.repo) });
+    return c.json({ ruling: r });
+  });
+  api.get("/librarian/rulings", (c) => {
+    const request = (c.req.query("request") ?? "").trim();
+    return c.json({ rulings: librarian.rulings(request ? { request } : { limit: Number(c.req.query("limit") ?? 50) || 50 }), openQuestions: librarian.openQuestions(), failures: librarian.failures() });
+  });
+  api.post("/librarian/rulings/:id/answer", (c) => c.json({ answered: librarian.answer(Number(c.req.param("id"))) }));
   // a judge's explicit merge (the desk, a Delivery Manager): this ticket folds into the other one
   api.post("/tickets/queue/:repo/:code/fold", async (c) => {
     const key = ticketKey(c.req.param("repo"), c.req.param("code"));
