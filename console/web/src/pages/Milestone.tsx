@@ -1604,9 +1604,11 @@ const personaRunsHref = (personaId: string) => `?tab=activity&persona=${encodeUR
 function LastRun({ run }: { run?: Run }) {
   if (!run) return <span className="text-xs text-muted-foreground">no runs yet</span>;
   return (
-    <span className="flex min-w-0 items-start gap-2 text-xs text-muted-foreground" data-testid="last-run">
+    // wraps: a long badge ("Monitoring · next check … · same report ×4 …") squeezed the summary to 0 px and its
+    // "show more" pushed a 390 px Personas tab sideways; now the summary drops to its own line instead
+    <span className="flex min-w-0 flex-wrap items-start gap-x-2 gap-y-1 text-xs text-muted-foreground" data-testid="last-run">
       <OutcomeBadge outcome={run.outcome} run={run} />
-      <ClampText className="flex-1" text={run.summary} milestoneId={run.milestoneId} />
+      <ClampText className="flex-1 basis-40" text={run.summary} milestoneId={run.milestoneId} />
     </span>
   );
 }
