@@ -117,6 +117,8 @@ export interface CallHands {
   show?: (id: string) => void;
   /** POST /api/briefing/answer: his words filed on the objective; returns "filed: …" or "not filed: <why>". */
   file?: (p: { id: string; name: string; words: string }) => Promise<string>;
+  /** open a page on his screen (his inbox, his objectives, Home, Chat, one objective by id); returns "shown: …" or "not shown: <why>". */
+  open?: (p: { page: string; id?: string; name?: string }) => Promise<string>;
 }
 
 export interface VoiceApi {
@@ -913,6 +915,8 @@ export class CallEngine {
           };
           const isObjective = c.name.endsWith("_objective") || c.name === "file_objective_words";
           if (isObjective && r?.objective) this.objectiveFrom = this.v.lines.length;
+          // the objective it reads opens on his screen (the desk's whole-inbox call; a section's call stays put)
+          if (isObjective && r?.objective && r.id && !this.focus) void this.openOnScreen({ page: "objective", id: r.id, ...(r.title ? { name: r.title } : {}) });
           if (r?.id && !isObjective) {
             // the card he is on shows on his screen, with its evidence, while the voice talks about it.
             const card = this.focus?.cards.find((x) => x.id === r.id) as { title?: string; link?: { label: string; url: string } } | undefined;
@@ -1243,6 +1247,16 @@ export class CallEngine {
    * tools as client tools; captions and the transcript come from its messages. The quiet hang-up is the agent's own;
    * the 20-minute limit, the console's beat (month cap, switch off) and Hang up stay this engine's.
    */
+  /** a page on his screen through the page's hands; the answer is what the voice says. */
+  private async openOnScreen(p: { page: string; id?: string; name?: string }): Promise<string> {
+    if (!this.hands?.open) return "not shown: this page cannot move his screen";
+    try {
+      return await this.hands.open(p);
+    } catch (e) {
+      return `not shown (${(e as Error).message.slice(0, 80)})`;
+    }
+  }
+
   private async startEleven(s: StartAnswer): Promise<void> {
     // the ElevenLabs client opens its own microphone: ours only proved the permission.
     for (const t of this.mic?.getTracks() ?? []) t.stop();
@@ -1253,7 +1267,7 @@ export class CallEngine {
     const said = () => this.v.lines.slice(this.wordsFrom).filter((l) => l.who === "owner").map((l) => l.text).join(" ");
     const walk = async (name: string, args: Record<string, unknown>) => {
       if (!this.api.tool) return "This page cannot walk the inbox.";
-      const r = (await this.api.tool(id, name, args)) as { place?: string; id?: string; title?: string; link?: { label: string; url: string }; press?: { id: string; kind: string; button: string; words?: string; milestoneId?: string }; file?: { id: string; name: string; words: string } };
+      const r = (await this.api.tool(id, name, args)) as { place?: string; id?: string; title?: string; objective?: string; link?: { label: string; url: string }; press?: { id: string; kind: string; button: string; words?: string; milestoneId?: string }; file?: { id: string; name: string; words: string } };
       if (r?.id && !name.endsWith("_objective") && name !== "file_objective_words") {
         this.set({ onCard: { id: r.id, place: r.place ?? "", ...(r.title ? { title: r.title } : {}), ...(r.link ? { link: r.link } : {}) } });
         try {
@@ -1262,6 +1276,8 @@ export class CallEngine {
           /* the page is gone */
         }
       }
+      // the objective the voice reads opens on his screen (never on a section's call: he stays on its cards)
+      if (r?.id && r.objective && name.endsWith("_objective") && !this.focus) await this.openOnScreen({ page: "objective", id: r.id, ...(r.title ? { name: r.title } : {}) });
       if (r?.press) {
         const press = this.focus?.press ?? this.hands?.press;
         const done = press ? await press(r.press).catch((e) => `not pressed: ${(e as Error).message}`) : "not pressed: this page cannot press it";
@@ -1392,6 +1408,16 @@ export class CallEngine {
           },
         ]),
       ),
+      // his screen by voice (a page, an objective by number, a card by number or code)
+      show_on_screen: async (a) => {
+        const page = String(a.page ?? "").trim().toLowerCase();
+        const pick = { ...(a.number !== undefined && a.number !== null && a.number !== "" ? { number: a.number } : {}), ...(typeof a.code === "string" && a.code.trim() ? { code: a.code.trim() } : {}) };
+        if (page === "card" || (page !== "objective" && "code" in pick)) return walk("read_card", pick);
+        if (page === "objective") return "number" in pick ? walk("read_objective", pick) : walk("read_objective", {});
+        const done = await this.openOnScreen({ page });
+        this.line("tool", `showed ${page} on his screen`);
+        return done;
+      },
       listen_for_feedback: async () => "Listen mode is not on this line yet: let him talk without interrupting, say only a short Mm-hm in pauses, and when he says done pass all his words to the desk in one ask_the_desk.",
       ...Object.fromEntries([...CONSOLE_TOOLS].map((n) => [n, (a: Record<string, unknown>) => walk(n, a)])),
     };

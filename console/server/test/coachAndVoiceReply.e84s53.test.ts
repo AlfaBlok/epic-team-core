@@ -42,7 +42,7 @@ describe("the objectives coach", () => {
     expect(k).toMatch(/2 objectives in his order across 2 products \(Acme, Notes\)/);
     expect(k).toContain("- Signed-up testers sent a voice note (red, now 0%, target 50%)");
     expect(k).toContain("- Listed (green, now 2, target 2)");
-    expect(k).toContain("Blocker or next step: waits on the first tester's voice note");
+    expect(k).toContain("Where it stands, the whole objective: waits on the first tester's voice note");
     expect(k).toMatch(/2\. Notes: Launch Notes: red/);
     const i = coachInstructions();
     expect(i).toMatch(/desk of his whole workspace/);

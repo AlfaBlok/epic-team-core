@@ -275,7 +275,7 @@ import { byMilestonePriority, byObjective, storeRanks, worldRanks } from "./inbo
 import { createAfterCall } from "./voice/afterCall.js";
 import { createWholeCall } from "./voice/wholeCall.js";
 import { callAudioDir, callAudioFile, createCallAudio } from "./voice/callAudio.js";
-import { CALL_TRANSCRIPT_HEAD, createVoice, GREETING_LEAD, VoiceError, keyOrWait, INBOX_TOOLS, OBJECTIVE_TOOLS, OPENING_LINE, PRESS_TOOL, VOICE_TOOLS, teamRoster, voiceInstructions, openAiMinter, openAiStoreFile, quickStatusText, type DeskPort, type Minter, type Voice } from "./voice/voice.js";
+import { CALL_TRANSCRIPT_HEAD, createVoice, GREETING_LEAD, VoiceError, keyOrWait, INBOX_TOOLS, OBJECTIVE_TOOLS, OPENING_LINE, PRESS_TOOL, SHOW_TOOL, VOICE_TOOLS, teamRoster, voiceInstructions, openAiMinter, openAiStoreFile, quickStatusText, type DeskPort, type Minter, type Voice } from "./voice/voice.js";
 import { asHomeWorldAt, mountCampaignVoice, mountCoachVoice, mountObjectiveVoice, mountOwnCall, mountVoice, mountWorldDeskVoice } from "./voice/routes.js";
 import { isDesk, SWITCH_TOOL, switchAnswer, switchRule } from "./voice/switchTo.js";
 import { CHANGE_TOOLS, changeRule, createLineHolders, createObjectiveChanges, isChangeTool, screenObjectives, scriptRunner, type ScreenObjectiveInput } from "./voice/objectiveChange.js";
@@ -4139,7 +4139,7 @@ export function createApp(
           // a handover to the Team desk manager switches to his voice on the same line
           voices: callVoicesNow,
           // a new workspace's onboarding runs on this same agent, so it carries the onboarding's two tools too
-          tools: () => [...VOICE_TOOLS, ...INBOX_TOOLS, PRESS_TOOL, ...OBJECTIVE_TOOLS, SWITCH_TOOL, ...CHANGE_TOOLS, ...ONBOARDING_TOOLS] as any,
+          tools: () => [...VOICE_TOOLS, ...INBOX_TOOLS, PRESS_TOOL, SHOW_TOOL, ...OBJECTIVE_TOOLS, SWITCH_TOOL, ...CHANGE_TOOLS, ...ONBOARDING_TOOLS] as any,
           known: {
             get: () => (db.prepare("SELECT value FROM voice_settings WHERE key = 'eleven_agent_id'").get() as { value: string } | undefined)?.value,
             set: (id) => void db.prepare("INSERT INTO voice_settings (key, value) VALUES ('eleven_agent_id', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(id),
@@ -4472,7 +4472,7 @@ export function createApp(
           key: elevenKey,
           prompt: coachInstructions,
           firstMessage: COACH_GREETING,
-          tools: () => [...COACH_TOOLS, SWITCH_TOOL, ...INBOX_TOOLS, PRESS_TOOL] as any,
+          tools: () => [...COACH_TOOLS, SWITCH_TOOL, ...INBOX_TOOLS, PRESS_TOOL, SHOW_TOOL] as any,
           known: {
             get: () => (db.prepare("SELECT value FROM voice_settings WHERE key = 'eleven_coach_agent_id'").get() as { value: string } | undefined)?.value,
             set: (id) => void db.prepare("INSERT INTO voice_settings (key, value) VALUES ('eleven_coach_agent_id', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(id),
@@ -4499,7 +4499,7 @@ export function createApp(
     },
     // prepared (voice/prepared.ts): the board's status and our proposal, greeted by the board manager's own name.
     opening: async () => boardOpening(await voiceObjectiveCards(), TEAM_DESK_MANAGER, boardManager(readManagers(pursuits.homeDir()))?.name),
-    tools: () => [...COACH_TOOLS, SWITCH_TOOL] as any,
+    tools: () => [...COACH_TOOLS, SWITCH_TOOL, SHOW_TOOL] as any,
     // call first (his 28 Nov: "Having my phone in my pocket and being able to talk ... Why are we not call first?"): the top
     // call holds his inbox, so a question waiting there is asked and answered on the call (the desk line's walk and press).
     inbox: voiceInbox,

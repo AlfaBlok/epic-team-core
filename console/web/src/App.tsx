@@ -1,3 +1,4 @@
+import { ScreenDriver } from "./voice/screen";
 import { BrowserRouter, Link, Navigate, Route, Routes, useSearchParams } from "react-router-dom";
 import { Layout } from "@/components/Layout";
 import { CallProvider, CallWidget } from "@/voice/CallProvider";
@@ -274,6 +275,8 @@ export function App({ skin = skinFromFlag() }: { skin?: Skin }) {
               {/* in an EpicDesk Clinic workspace the home-screen app is EpicDesk (name, icon, manifest). */}
               <DeskAppHead />
               <CallWidget />
+              {/* the desk call moves his screen (opens his inbox, an objective, the card it is on) */}
+              <ScreenDriver />
               <NoteWidget />
               {/* an open page (the installed app) picks up a new deploy: reloads when safe, else a Reload bar. */}
               <NewBuild />

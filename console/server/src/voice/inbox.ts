@@ -195,13 +195,20 @@ export interface WalkStep {
 const shown = (c: InboxCard) => ({ title: c.title, ...(c.link?.url ? { link: c.link } : {}) });
 
 /** One tool turn of the walk: the new position and what the voice gets back. Pure (the caller stores `pos`). */
-export function walk(cards: InboxCard[], pos: number, name: InboxToolName, args: { number?: unknown } = {}): WalkStep {
+export function walk(cards: InboxCard[], pos: number, name: InboxToolName, args: { number?: unknown; code?: unknown } = {}): WalkStep {
   const total = cards.length;
   if (!total) return { place: "no cards", pos: 0, total: 0, done: true, note: "His inbox is empty. Tell him so in one line." };
   if (name === "next_card") {
     const next = pos + 1;
     if (next > total) return { place: `past the last of ${total}`, pos: total, total, done: true, note: `That was the last card (${total} of ${total}). Say so in one line and ask if there is anything else.` };
     return { place: `card ${next} of ${total}`, id: cards[next - 1].id, ...shown(cards[next - 1]), pos: next, total, card: cardText(cards[next - 1]), note: "Say its place, what it is and the one thing it asks him, in two or three short sentences, then stop." };
+  }
+  // a card by its code (he says "show me E907-A1"): found in the walk's list, or said plainly when it is not there
+  const code = typeof args.code === "string" ? args.code.trim().toUpperCase() : "";
+  if (code) {
+    const i = cards.findIndex((c) => (c.code ?? "").toUpperCase() === code || c.id.toUpperCase() === code);
+    if (i < 0) return { place: `no card ${code} in his inbox`, pos, total, note: `${code} is not one of the ${total} cards in his inbox on this call. Tell him in one line; pass it to the desk if he wants it found.` };
+    return { place: `card ${i + 1} of ${total}`, id: cards[i].id, ...shown(cards[i]), pos: i + 1, total, card: cardText(cards[i]), note: "This is the whole card, now on his screen: say what he asked for from it, simply, without codes or links." };
   }
   const n = Number(args.number);
   const at = Number.isInteger(n) && n !== 0 ? (n < 0 ? Math.max(1, pos + n) : n) : Math.max(1, pos);
@@ -289,7 +296,7 @@ export interface ObjectiveCard {
   /** "4 of 8 key results green". */
   krs: string;
   /** `evidence`: what shows its colour; absent: no evidence yet, said plainly. */
-  keyResults: { label: string; state?: string; value?: string; target?: string; evidence?: string }[];
+  keyResults: { label: string; state?: string; value?: string; target?: string; evidence?: string; waits?: string[] }[];
   /** where it stands: moved today, or what moves it next (a worker, his answer, a check). */
   stands: string;
   /** his newest words on it, whole, and when he said them. */
@@ -306,17 +313,30 @@ const FILE_WORDS_MAX = 2000;
 /** One objective as the voice gets it: its place, light, key results, where it stands, his newest words. */
 export function objectiveText(o: ObjectiveCard, n: number, total: number): string {
   const out = [`Objective ${n} of ${total} in ${ownerName()}'s order: ${o.name}. Light: ${o.light}. ${o.krs}.`];
-  for (const k of o.keyResults.slice(0, 12)) out.push(`- ${words(k.label, 140)} (${k.state ?? "no light"}): ${k.value ? `now ${words(k.value, 60)}` : "no number yet"}${k.target ? `, target ${words(k.target, 60)}` : ""}; evidence: ${k.evidence ? words(k.evidence, 80) : "none yet"}`);
+  for (const k of o.keyResults.slice(0, 12)) out.push(`- ${words(k.label, 140)} (${k.state ?? "no light"}): ${k.value ? `now ${words(k.value, 60)}` : "no number yet"}${k.target ? `, target ${words(k.target, 60)}` : ""}; evidence: ${k.evidence ? words(k.evidence, 80) : "none yet"}${waitsLine(k)}`);
   if (!o.keyResults.length) out.push("It has no key results yet.");
   out.push(`Where it stands: ${words(o.stands, 220)}`);
   if (o.words) out.push(`His newest words on it${o.said ? ` (${o.said.slice(0, 10)})` : ""}: "${words(o.words, 600)}"`);
   return out.join("\n");
 }
 
+/** what waits on him for one key result, from its own work: the only place a voice may say a key result waits on him. */
+export const waitsLine = (k: ObjectiveCard["keyResults"][number]) =>
+  k.waits?.length ? `; waits on ${ownerName()}: ${k.waits.join(", ")}` : k.state && k.state !== "green" ? `; waits on nothing of ${ownerName()}'s` : "";
+
 /** What the objective tools give back: the place, the objective, or the words for the page to file. Pure. */
+/**
+ * (his call call_1a3080f1, 13 Dec): the desk call shows what it talks about on his screen and he moves around it
+ * by voice. One line in both desk voices' prompts (the Team desk manager's and the desk line's).
+ */
+export const SCREEN_RULE =
+  "His screen follows the call: the card or objective you read (read_card, next_card, read_objective, next_objective) opens on his screen by itself. When he asks to see something or to go somewhere ('show me', 'put it on my screen', 'open my inbox', 'go to my objectives', 'back to the chat', 'show me that one' with a code), call show_on_screen at once, with no read-back, then say in a few words what is on his screen now. Never say you cannot show him something before you tried show_on_screen.";
+
 export interface ObjectiveStep {
   place: string;
   id?: string;
+  /** its name, so the page opens it on his screen under its own name. */
+  title?: string;
   pos: number;
   total: number;
   objective?: string;
@@ -332,13 +352,13 @@ export function objectiveStep(cards: ObjectiveCard[], pos: number, name: Objecti
     const next = pos + 1;
     if (next > total) return { place: `past the last of ${total}`, pos: total, total, done: true, note: `That was the last objective (${total} of ${total}). Say so in one line and ask if there is anything else.` };
     const o = cards[next - 1];
-    return { place: `objective ${next} of ${total}`, id: o.id, pos: next, total, objective: objectiveText(o, next, total), note: "Say its place and name, its light and how many key results are green, the red ones in a few words, where it stands, and his newest words if any, in three or four short sentences. Then ask what he thinks of it, and stop." };
+    return { place: `objective ${next} of ${total}`, id: o.id, title: o.name, pos: next, total, objective: objectiveText(o, next, total), note: "Say its place and name, its light and how many key results are green, the red ones in a few words, where it stands, and his newest words if any, in three or four short sentences. Then ask what he thinks of it, and stop." };
   }
   const n = Number(args.number);
   const at = Number.isInteger(n) && n !== 0 ? (n < 0 ? Math.max(1, pos + n) : n) : Math.max(1, pos);
   if (at > total) return { place: `there is no objective ${at}`, pos, total, note: `He has ${total} objectives. Tell him, and which one he is on${pos ? ` (${pos})` : ""}.` };
   const o = cards[at - 1];
-  if (name === "read_objective") return { place: `objective ${at} of ${total}`, id: o.id, pos: at, total, objective: objectiveText(o, at, total), note: "This is the whole objective: say what he asked about it, simply." };
+  if (name === "read_objective") return { place: `objective ${at} of ${total}`, id: o.id, title: o.name, pos: at, total, objective: objectiveText(o, at, total), note: "This is the whole objective: say what he asked about it, simply." };
   // file_objective_words: his decision is his yes (no 'File it?' after each point)
   if (args.confirmed !== true) return { place: `objective ${at} of ${total}`, id: o.id, pos: at, total, note: "Not filed: call again with confirmed=true once he has decided it; never ask him 'File it?'." };
   const w = typeof args.words === "string" ? args.words.replace(/\s+/g, " ").trim() : "";
@@ -346,11 +366,18 @@ export function objectiveStep(cards: ObjectiveCard[], pos: number, name: Objecti
   return { place: `objective ${at} of ${total}`, id: o.id, pos: at, total, file: { id: o.id, name: o.name, words: w.slice(0, FILE_WORDS_MAX) }, note: "The page files his words on it now; once the result says it landed, say \"Filed on <the objective's short name>.\" and offer the next objective." };
 }
 
+/**
+ * what waits on him, per key result (his call 13 Dec, call_2c5010c8: "I want to understand why the whole operation was
+ * blocked on something that required me"; the voice had said twice that his weekly list yes held the blueprint key result).
+ */
+export const waitsRule = () => `What waits on ${ownerName()}: say a key result waits on him only when its own line says "waits on ${ownerName()}", and name only what that line names. "Where it stands" is the whole objective, never one key result's blocker. When he asks why a key result is not moving, answer from its own line; when it says it waits on nothing of his, say so plainly and that the team holds it, never an ask of his under another key result.`;
+
 /** the briefing's rule: objectives one by one, his words filed on each. */
 export function briefingRule(total: number): string {
   return [
     `# His objectives, one by one (${total})`,
     `When he wants his briefing or to go through his objectives ('brief me', 'go through my objectives', 'next objective'), walk them one at a time in his order: next_objective for the next, read_objective for one in full (its number, or -1 to go back). The console keeps which objective he is on. For each, say its place and name, its light, how many key results are green, the red ones in a few words, where it stands, and his newest words on it if any, in three or four short sentences, then ask what he thinks and stop.`,
+    waitsRule(),
     `When he has said what he thinks of one, call file_objective_words with his words as he said them (never your summary) and confirmed=true. It is filed on that objective, where its owner reads it on the next wake. Then offer the next objective. Something he wants done goes to the desk with ask_the_desk as well.`,
   ].join("\n");
 }

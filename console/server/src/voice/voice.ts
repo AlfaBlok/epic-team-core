@@ -9,7 +9,7 @@ import { notesMonthUsd } from "./notes.js";
 import { addTokens, costOf, PRICES, PRICES_CHECKED, TRANSCRIBE_MODEL, TRANSCRIBE_PRICES, tokensOfResponse, tokensOfTranscription, zeroTokens, type Tokens } from "./prices.js";
 import { KeyNotReady } from "../secretCache.js";
 import { homeWorld, hostOf, isOwnerWho, keyFile, ownerName, sites, socialProduct } from "../identity.js";
-import { FOCUS_MAX, INBOX_WALK_MAX, briefingRule, focusGreeting, focusPack, inboxPack, isInboxTool, isObjectiveTool, objectiveStep, pressStep, walk, yesCheck, type InboxCard, type InboxFocus, type ObjectiveCard, type ObjectiveStep, type PressStep, type WalkStep } from "./inbox.js";
+import { FOCUS_MAX, INBOX_WALK_MAX, SCREEN_RULE, briefingRule, focusGreeting, focusPack, inboxPack, isInboxTool, isObjectiveTool, objectiveStep, pressStep, walk, yesCheck, type InboxCard, type InboxFocus, type ObjectiveCard, type ObjectiveStep, type PressStep, type WalkStep } from "./inbox.js";
 import type { CallCheck } from "./afterCall.js";
 import { ELEVEN_MODEL_LABEL, ELEVEN_CHECK_IN_S, type CallLang, type ElevenCalls } from "./elevenAgent.js";
 import { spanishGreeting, spanishInstructions } from "./spanish.js";
@@ -668,6 +668,7 @@ export function voiceInstructions(): string {
     `- ask_the_desk: passes his request to the Team desk as a chat message marked as a call. Use it for every other question and for anything he wants done. ${HANDOFF_RULE} Put his request in his terms; the console also sends the desk his exact words, so never turn it into something else.`,
     `The desk's reply comes later as a system message. ${DESK_ANSWER_RULE}`,
     "Send each thing to the desk once. If he adds to a request, send only what is new.",
+    SCREEN_RULE,
     "Never say something is done, started, answered or changed unless the desk said so. Never answer a question for the desk yourself: if you have no answer, pass it to the desk; while one is with the desk, say it is coming, never 'I don't know', and never list what you or the desk cannot do.",
     "Do not ask permission you do not need. Questions and lookups: just ask the desk. When he says he wants something built, changed or filed ('I want…', 'we need…', 'file it', 'yes, do it'), that is his yes: send it with confirmed=true, without reading it back. Read back only when you are unsure what he wants changed, in a few words, once.",
     `He always has priority: never talk over him, and when he is giving you feedback or a long thought, never cut in mid-sentence, and when he stops, answer what he said (his words, call_a3e08f34: "If I speak, you listen, please, always. Don't speak over me, ever").`,
@@ -690,10 +691,38 @@ export const INBOX_TOOLS = [
   {
     type: "function",
     name: "read_card",
-    description: `Read one card of ${ownerName()}'s inbox in full: the one he is on (no number), card N of the list (number: N), or back (number: -1 for the one before). It becomes the card he is on.`,
-    parameters: { type: "object", properties: { number: { type: "integer", description: "The card's number in his inbox list (1 = first), or -1 to go back one. Leave out for the card he is on." } }, additionalProperties: false },
+    description: `Read one card of ${ownerName()}'s inbox in full: the one he is on (no number), card N of the list (number: N), back (number: -1 for the one before), or one by the code he names (code). It becomes the card he is on, and his screen opens his inbox on it.`,
+    parameters: {
+      type: "object",
+      properties: {
+        number: { type: "integer", description: "The card's number in his inbox list (1 = first), or -1 to go back one. Leave out for the card he is on." },
+        code: { type: "string", description: "The card's code when he names one (its letters and numbers, as on the card); leave out otherwise." },
+      },
+      additionalProperties: false,
+    },
   },
 ];
+
+/**
+ * (his call call_1a3080f1: "show me like the items on the inbox, and I can kind of voice control it fully"): the
+ * desk call moves his own screen; the page answers it (a client tool). A card or an objective also shows by itself while
+ * the walk is on it (read_card, next_card, read_objective, next_objective).
+ */
+export const SHOW_TOOL = {
+  type: "function",
+  name: "show_on_screen",
+  description: `Open a page on ${ownerName()}'s screen while you talk: his inbox, his objectives (Home), the chat, one objective by its number in his order, or one inbox card by its number or code. Use it at once, with no read-back, when he says 'show me', 'put it on my screen', 'open my inbox', 'go to my objectives', 'go back to the chat'. Say what is on his screen now in a few words.`,
+  parameters: {
+    type: "object",
+    properties: {
+      page: { type: "string", enum: ["inbox", "objectives", "home", "chat", "objective", "card"], description: "Which page: inbox, objectives (his objectives on Home), home, chat, objective (one, by number) or card (one inbox card, by number or code)." },
+      number: { type: "integer", description: "For objective: its place in his order (1 = first). For card: its number in his inbox list. Leave out for the one you are on." },
+      code: { type: "string", description: "For card: its code when he names one (as on the card)." },
+    },
+    required: ["page"],
+    additionalProperties: false,
+  },
+};
 
 /** on every call that walks his inbox (the whole inbox or one section), the voice presses his own button on a card after his spoken yes. */
 export const PRESS_TOOL = {

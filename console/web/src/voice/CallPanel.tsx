@@ -118,6 +118,12 @@ export function useCallDock(
     wide?: boolean;
     /** a second Call on a page (the desk's partner): no button and no bar where it cannot call (never a greyed one). */
     hideUnavailable?: boolean;
+    /**
+     * this page never docks the call: while it is on, the small floating bar (CallWidget) holds it, so the page's own
+     * content stays first. The owner, call_1a3080f1 13 Dec, on his inbox mid-call: "Somehow this conversation is happening
+     * inside the chat, and if I want to go into the inbox, I can't do it live".
+     */
+    float?: boolean;
   } = {},
 ): CallDock {
   const callee = props.callee ?? "the desk";
@@ -131,7 +137,7 @@ export function useCallDock(
   const here = useHere();
   const [h] = useState(() => tab.call(props.base ?? "/api/voice", { api: props.api, media: props.media, callee, where: props.where }));
   const engine = h.engine;
-  useEffect(() => tab.dock(h), [tab, h]);
+  useEffect(() => (props.float ? undefined : tab.dock(h)), [tab, h, props.float]);
   const start = () => {
     tab.started(h, here());
     return engine.start();

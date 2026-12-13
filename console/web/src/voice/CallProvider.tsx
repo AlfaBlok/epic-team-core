@@ -141,12 +141,15 @@ export class CallTab {
     };
     // the Team desk's call walks his whole inbox and his objectives: it presses and files from any page.
     // SectionCall imports this file: its hands are read when first used, so the two never load each other in a loop.
-    if (base === "/api/voice" && !o.api) {
+    // the Team desk manager's call (/api/voice/coach since 29 Nov) holds the same hands: before, only the
+    // old desk line had them, so his desk call could neither show a card on his screen nor press his button on it.
+    if ((base === "/api/voice" || base === "/api/voice/coach") && !o.api) {
       const hands = () => import("./SectionCall").then((m) => m.inboxHands());
       h.engine.hands = {
         press: async (p) => (await hands()).press!(p),
         show: (id) => void hands().then((x) => x.show?.(id)),
         file: async (p) => (await hands()).file!(p),
+        open: async (p) => (await hands()).open!(p),
       };
     }
     // the objectives review call files his decisions on each objective, like the Team desk's walk; it presses nothing.

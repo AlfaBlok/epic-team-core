@@ -267,6 +267,10 @@ export function objectiveLines(input: ObjectivesInput | undefined, plot?: HisWor
   });
 }
 
+/** an idle reason that names what waits on the owner (cycle/wheelIdle.ts: `waits on <owner>: …`, `waits on <owner>'s review: …`). */
+const WAITS_ON_HIM = /^waits on [^:]*?(?:'s review)?:/i;
+const CODE_IN_REASON = /\b[A-Z][A-Za-z0-9]*-[A-Z]+\d+\b/g;
+
 /**
  * his objectives one by one for the call's briefing: the same list in the same order as the block (one source),
  * each with its key results, where it stands (moved today, else what moves it next) and his newest words whole.
@@ -276,7 +280,7 @@ export function objectiveCards(input: ObjectivesInput | undefined, plot?: HisWor
   name: string;
   light: string;
   krs: string;
-  keyResults: { label: string; state?: string; value?: string; target?: string; tickets?: string[] }[];
+  keyResults: { label: string; state?: string; value?: string; target?: string; tickets?: string[]; waits?: string[] }[];
   stands: string;
   words?: string;
   said?: string;
@@ -290,14 +294,25 @@ export function objectiveCards(input: ObjectivesInput | undefined, plot?: HisWor
   return objectiveLines(input, plot, board).map((l) => {
     const n = nodes.get(l.id);
     const t = input?.progress?.sets?.[l.id]?.today;
-    const stands = t && t > 0 ? `moved today: ${t} key result${t === 1 ? "" : "s"} turned green` : n?.idle?.reason ? `not moved today: ${n.idle.reason}` : "not moved today";
+    // what waits on him is said per key result (his calls call_1a3080f1, call_2c5010c8: the voice read the objective's one
+    // "waits on <owner>: <ask>" line as another key result's blocker, when that ask sat only under two other key results)
+    const reason = n?.idle?.reason ?? "";
+    const waitCodes = WAITS_ON_HIM.test(reason) ? [...new Set(reason.match(CODE_IN_REASON) ?? [])] : [];
+    const keyResults = (n?.keyResults ?? []).map((k) => {
+      const tickets = openTickets(k.work);
+      const waits = tickets.filter((c) => waitCodes.includes(c));
+      return { label: k.label ?? "", ...(k.state ? { state: k.state } : {}), ...(k.value ? { value: k.value } : {}), ...(k.target ? { target: k.target } : {}), ...(k.evidence ? { evidence: k.evidence.what } : {}), ...(tickets.length ? { tickets } : {}), ...(waits.length ? { waits } : {}) };
+    });
+    const under = keyResults.filter((k) => k.waits?.length).map((k) => `"${cut(k.label, 80)}"`);
+    const whose = waitCodes.length ? (under.length ? `, only for ${under.join(" and ")}; every other key result waits on nothing of his` : ", under none of its key results") : "";
+    const stands = t && t > 0 ? `moved today: ${t} key result${t === 1 ? "" : "s"} turned green` : reason ? `not moved today: ${reason}${whose}` : "not moved today";
     const w = said.get(l.id);
     return {
       id: l.id,
       name: l.name,
       light: l.light,
       krs: l.krs,
-      keyResults: (n?.keyResults ?? []).map((k) => ({ label: k.label ?? "", ...(k.state ? { state: k.state } : {}), ...(k.value ? { value: k.value } : {}), ...(k.target ? { target: k.target } : {}), ...(k.evidence ? { evidence: k.evidence.what } : {}), ...(openTickets(k.work).length ? { tickets: openTickets(k.work) } : {}) })),
+      keyResults,
       stands,
       ...(w ? { words: w.words, ...(w.said ? { said: w.said } : {}) } : {}),
     };

@@ -9,6 +9,7 @@ import { decisionChoices } from "@/components/review";
 import { cn } from "@/lib/utils";
 import { busy, useCallTab } from "./CallProvider";
 import type { CallFocus, CallHands } from "./engine";
+import { goOnScreen, openOnScreen, screenPath, showWhenDrawn } from "./screen";
 
 /**
  * A phone button inside each open inbox section ("Goals to set (14 cards)", never on its heading) starts the same Team desk call (one voice, one
@@ -177,7 +178,13 @@ export function inboxHands(): CallHands {
       if (p.kind === "ask") return pressAsk(p);
       return "not pressed: this card has no button the call may press";
     },
-    show: (id) => void showOnScreen(id),
+    // the card shows on his screen from any page: the inbox opens first, then the card is marked once drawn
+    show: (id) => {
+      if (showOnScreen(id)) return;
+      goOnScreen(screenPath("inbox")!);
+      void showWhenDrawn(() => showOnScreen(id));
+    },
+    open: async (p) => openOnScreen(p),
     file: async (p) => {
       const r = await api.briefingAnswer({ kind: "objective", id: p.id, name: p.name, words: p.words });
       return `filed: ${r.filed.join(" and ")}`;
