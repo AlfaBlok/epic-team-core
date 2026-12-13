@@ -122,4 +122,15 @@ describe("the clinic demo as two agents", () => {
     expect(tickets[0].clinic).toBe("The EpicDesk Clinic team");
     expect(out.result).toContain("Do not name the practice");
   });
+
+  // asked for the website on a test call, the rep invented one; the file's site is now in the prompts
+  it("the rep and the receptionist say the product's own website, and only that one", () => {
+    const c = { ...loadClinics(DIR).get("two-test-clinic")!, sales: { ...FILE.sales, site: "epicdesk.app" } } as any;
+    expect(salesPromptEn(c)).toContain('epicdesk.app, said "epicdesk dot app". Never give any other address.');
+    expect(clinicPrompt(c)).toContain('epicdesk dot app');
+    expect(salesPromptEn(loadClinics(DIR).get("two-test-clinic")!)).not.toContain("website:");
+    // his words: "We could even actually clone her voice" (the practice's receptionist), only with her consent
+    expect(salesPromptEn(c)).toContain("their receptionist's own voice");
+    expect(salesPromptEn(c)).toContain("Only with her written consent");
+  });
 });

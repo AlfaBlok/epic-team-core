@@ -22,6 +22,13 @@ export interface PageView {
   objectiveName?: string;
   /** why no objective or world holds it (shown on the Pages list). */
   notPlaced?: string;
+  /** The Epic book: the address of its one parent page, or "master" (the objective's Pages tab itself). */
+  parent?: string;
+  /** live, superseded (replacedBy names the new page) or deprecated (nothing serves it; kept, never deleted). */
+  status?: "live" | "superseded" | "deprecated";
+  statusWhy?: string;
+  replacedBy?: string;
+  replaces?: string[];
 }
 /** GET /api/pages/pinned/:port/status (and the answer of POST …/refresh). */
 export interface PinnedStatus {

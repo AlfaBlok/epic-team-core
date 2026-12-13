@@ -3,7 +3,7 @@ import { ExternalLink } from "lucide-react";
 import { api } from "@/api";
 import type { HomeEntry, HomeTabBody, PagesBody, PageView } from "@/api/pages-types";
 import { useQuery } from "@/lib/data";
-import { homeFileUrl, newestFirst } from "@/lib/wheelPages";
+import { bookCounts, bookTree, homeFileUrl, type BookNode } from "@/lib/wheelPages";
 import { LimitControl, ListPane, limitList, useListLimit } from "@/components/listPane";
 import { useRoutes } from "@/lib/skin";
 import { PAGES_PATH } from "@/lib/routePaths";
@@ -18,7 +18,9 @@ export const useWheelPages = () => useQuery<PagesBody>(() => api.listPages(), []
 export function WheelPagesTab({ pages, loading, what, files }: { pages: PageView[]; loading?: boolean; what: string; files?: { entries: HomeEntry[]; loading?: boolean } }) {
   // the global list is a console screen; where the skin hides it, the tab stands alone.
   const all = useRoutes()("book");
-  const sorted = newestFirst(pages);
+  const tree = bookTree(pages);
+  const booked = pages.some((p) => p.parent || p.status);
+  const c = bookCounts(pages);
   return (
     <section className="grid gap-3" data-testid="wheel-pages" data-count={pages.length}>
       <p className="text-sm text-muted-foreground" data-testid="wheel-pages-answer" data-total={pages.length + (files?.entries.length ?? 0)}>
@@ -29,21 +31,55 @@ export function WheelPagesTab({ pages, loading, what, files }: { pages: PageView
         </Link>
         )}
       </p>
-      {sorted.length > 0 && (
-        <ul className="divide-y rounded-xl border bg-card">
-          {sorted.map((p) => (
-            <li key={p.url} className="min-w-0" data-testid="wheel-page">
-              <a href={p.url} target="_blank" rel="noreferrer" className="flex min-h-11 min-w-0 items-center gap-3 px-3 py-2.5 hover:bg-accent" title={p.url}>
-                <span className="min-w-0 flex-1 text-sm text-foreground [overflow-wrap:anywhere]">{p.name || p.title || p.url}</span>
-                <span className="shrink-0 text-xs tabular-nums text-muted-foreground">{p.row}</span>
-                <ExternalLink className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-              </a>
-            </li>
+      {booked && pages.length > 0 && (
+        <p className="text-xs text-muted-foreground" data-testid="wheel-pages-book">
+          One tree, each page under the page it grew from: {c.live} live
+          {c.superseded > 0 && `, ${c.superseded} replaced`}
+          {c.deprecated > 0 && `, ${c.deprecated} no longer served, kept`}.
+        </p>
+      )}
+      {tree.length > 0 && (
+        <ul className="divide-y rounded-xl border bg-card" data-testid="wheel-pages-tree">
+          {tree.map((n) => (
+            <BookItem key={n.page.url} n={n} depth={0} />
           ))}
         </ul>
       )}
       {files && <HomeFilesList entries={files.entries} loading={files.loading} title="Pages and notes kept in the repo" empty={`No page or note in the repo was made for this ${what} yet.`} testId="wheel-page-files" />}
     </section>
+  );
+}
+
+/** one page of the Epic book and its children below it, indented; a replaced or unserved page is kept, muted, saying why. */
+function BookItem({ n, depth }: { n: BookNode<PageView>; depth: number }) {
+  const p = n.page;
+  const off = p.status === "superseded" || p.status === "deprecated";
+  const note = p.status === "superseded" ? "replaced" : p.status === "deprecated" ? "no longer served" : "";
+  return (
+    <li className="min-w-0" data-testid="wheel-page" data-status={p.status ?? "live"} data-depth={depth}>
+      <a
+        href={p.url}
+        target="_blank"
+        rel="noreferrer"
+        className="flex min-h-11 min-w-0 items-center gap-3 py-2.5 pr-3 hover:bg-accent"
+        style={{ paddingLeft: `${12 + Math.min(depth, 4) * 16}px` }}
+        title={p.statusWhy ? `${p.url} (${p.statusWhy})` : p.url}
+      >
+        <span className={`min-w-0 flex-1 text-sm [overflow-wrap:anywhere] ${off ? "text-muted-foreground" : "text-foreground"}`}>
+          {p.name || p.title || p.url}
+          {note && <span className="ml-2 text-xs text-muted-foreground" data-testid="wheel-page-status">{note}</span>}
+        </span>
+        <span className="shrink-0 text-xs tabular-nums text-muted-foreground">{p.row}</span>
+        <ExternalLink className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+      </a>
+      {n.children.length > 0 && (
+        <ul className="divide-y border-t">
+          {n.children.map((c) => (
+            <BookItem key={c.page.url} n={c} depth={depth + 1} />
+          ))}
+        </ul>
+      )}
+    </li>
   );
 }
 

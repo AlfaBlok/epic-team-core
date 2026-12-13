@@ -220,3 +220,40 @@ describe("pages inside their wheel", () => {
     expect(screen.getAllByTestId("pages-not-placed-page").map((li) => li.textContent)).toEqual(["Errand: a personal errand"]);
   });
 });
+
+describe("the Epic book: a wheel's pages in one tree (blueprint step 9)", () => {
+  const H = "http://pages.example";
+  const book = [
+    { port: 1, url: `${H}:1/`, title: "Gaps", row: "E907-S1", repo: "app", epic: "EPIC-907", added: "2026-12-01", parent: "master", status: "live" as const },
+    { port: 2, url: `${H}:2/`, title: "Step four", row: "E907-S3", repo: "app", epic: "EPIC-907", added: "2026-12-02", parent: `${H}:1/`, status: "live" as const },
+    { port: 3, url: `${H}:3/`, title: "Old table", row: "E907-S9", repo: "app", epic: "EPIC-907", added: "2026-12-01", parent: `${H}:4/`, status: "superseded" as const, replacedBy: `${H}:4/` },
+    { port: 4, url: `${H}:4/`, title: "New table", row: "E907-S9", repo: "app", epic: "EPIC-907", added: "2026-12-04", parent: "master", status: "live" as const },
+    { port: 5, url: `${H}:5/`, title: "Gone", row: "E907-S5", repo: "app", epic: "EPIC-907", added: "2026-12-03", parent: `${H}:1/`, status: "deprecated" as const },
+  ];
+
+  it("hangs each page under its parent, the master's pages on top, newest first", () => {
+    render(<MemoryRouter><WheelPagesTab pages={book} what="objective" /></MemoryRouter>);
+    const tree = screen.getByTestId("wheel-pages-tree");
+    const top = [...tree.children].map((li) => li.querySelector("a")?.textContent ?? "");
+    expect(top[0]).toContain("New table");
+    expect(top[1]).toContain("Gaps");
+    const nested = screen.getAllByTestId("wheel-page").filter((li) => li.getAttribute("data-depth") === "1");
+    expect(nested.map((li) => li.querySelector("a")?.textContent)).toEqual([expect.stringContaining("Old table"), expect.stringContaining("Gone"), expect.stringContaining("Step four")]);
+  });
+
+  it("keeps a replaced or unserved page, muted, saying why, and counts the tree", () => {
+    render(<MemoryRouter><WheelPagesTab pages={book} what="objective" /></MemoryRouter>);
+    expect(screen.getAllByTestId("wheel-page")).toHaveLength(5);
+    expect(screen.getAllByTestId("wheel-page-status").map((s) => s.textContent)).toEqual(["replaced", "no longer served"]);
+    expect(screen.getByTestId("wheel-pages-book").textContent).toContain("3 live, 1 replaced, 1 no longer served, kept");
+  });
+
+  it("loses no page caught in a loop", () => {
+    const loop = [
+      { ...book[0], parent: `${H}:2/` },
+      { ...book[1], parent: `${H}:1/` },
+    ];
+    render(<MemoryRouter><WheelPagesTab pages={loop} what="objective" /></MemoryRouter>);
+    expect(screen.getAllByTestId("wheel-page")).toHaveLength(2);
+  });
+});

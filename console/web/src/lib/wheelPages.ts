@@ -187,3 +187,40 @@ export function homeFilesOf<T extends Homed>(entries: T[] | undefined, ix: Score
 
 /** where a homed file opens: read-only, through the console (its pages sandboxed). */
 export const homeFileUrl = (e: { repo: string; open: string }) => `/api/homes/file/${encodeURIComponent(e.repo)}/${e.open.split("/").map(encodeURIComponent).join("/")}`;
+
+/** The Epic book: one page in the tree, its children newest first. */
+export interface BookNode<T> {
+  page: T;
+  children: BookNode<T>[];
+}
+
+/**
+ * The Epic book (blueprint step 9: "These URLs cannot be flat ... They need to be in a tree"): each page under its one
+ * parent (scripts/epic_book.py writes `parent` on docs/pages/registry.json), the objective's master page on top: a page
+ * whose parent is "master", or not in this list, is a root. No page is lost: one caught in a loop shows as a root.
+ */
+export function bookTree<T extends Pick<PageView, "url" | "row" | "port" | "added" | "parent">>(pages: T[]): BookNode<T>[] {
+  const byUrl = new Set(pages.map((p) => p.url));
+  const kids = new Map<string, T[]>();
+  const roots: T[] = [];
+  for (const p of pages) {
+    const up = p.parent && p.parent !== "master" && p.parent !== p.url && byUrl.has(p.parent) ? p.parent : undefined;
+    if (up) kids.set(up, [...(kids.get(up) ?? []), p]);
+    else roots.push(p);
+  }
+  const seen = new Set<string>();
+  const node = (p: T): BookNode<T> => {
+    seen.add(p.url);
+    return { page: p, children: newestFirst(kids.get(p.url) ?? []).filter((c) => !seen.has(c.url)).map(node) };
+  };
+  const out = newestFirst(roots).map(node);
+  for (const p of newestFirst(pages)) if (!seen.has(p.url)) out.push(node(p));
+  return out;
+}
+
+/** the tree's one line: how many pages are live, replaced and no longer served. */
+export function bookCounts(pages: Pick<PageView, "status">[]): { live: number; superseded: number; deprecated: number } {
+  const c = { live: 0, superseded: 0, deprecated: 0 };
+  for (const p of pages) c[p.status === "superseded" ? "superseded" : p.status === "deprecated" ? "deprecated" : "live"] += 1;
+  return c;
+}

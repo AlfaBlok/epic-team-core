@@ -85,6 +85,8 @@ export interface ClinicSales {
   contact?: string;
   /** who runs the product, one line for the branded pages' footer. */
   legal?: string;
+  /** the product's own website, the one address the agents say when asked. */
+  site?: string;
 }
 export interface Clinic {
   slug: string;
@@ -247,6 +249,8 @@ export const clinicIn = z.object({
       followUp: z.string().max(200),
       contact: z.string().max(120).optional(),
       legal: z.string().max(200).optional(),
+      // the product's own website, said when asked (a test call had the rep invent another address)
+      site: z.string().regex(/^[a-z0-9.-]+\.[a-z]{2,}$/).max(80).optional(),
     })
     .optional(),
   rep: z.object({ name: z.string().min(2).max(40), voiceId: z.string().max(60).optional() }).optional(),
@@ -638,6 +642,7 @@ export function clinicPrompt(c: Clinic): string {
       `- Prueba: ${s.trialDays} días gratis en su propio número.`,
       `- Puesta en marcha: ${s.setup}`,
       s.terms ? `- ${s.terms}` : "",
+      siteLine(s, true),
       "Di solo lo que hace, nunca resultados: no prometas más pacientes, menos ausencias ni cifras, porque ninguna clínica lo ha usado todavía. Si te piden algo que no está aquí (una integración con su programa de gestión, protección de datos), di que lo verá el equipo en la llamada de seguimiento.",
       `Para seguir: ofrece ${s.followUp} en tu siguiente respuesta (o en la misma en que das el precio si ya sabes qué le hace falta), y ahí pide su nombre, el nombre de su clínica, un teléfono o email y cuándo le viene bien, y llama a book_follow_up con eso y con lo que necesita su clínica, en sus palabras. Con su nombre y un teléfono o email basta: si no entiendes un dato, pregúntalo una sola vez y después apunta lo que tengas. Después confirma en una frase que el equipo le llamará. Si se despide sin darlos, aunque en la misma frase diga que le interesa, no los vuelvas a pedir: lo que preguntó ya queda en la nota de qualify_lead.`,
       "Si quiere probar la demo como paciente, cambia al papel de recepcionista y atiéndele como a un paciente.",
@@ -726,6 +731,7 @@ export function clinicPromptEn(c: Clinic): string {
       `They are trying their own receptionist: you are what ${s.company} would give the practice. Look after them as a patient first if that is how they start. When they say they are from the practice, ask once and naturally who you are speaking with and what would help the practice most (for example calls at lunchtime or after hours, WhatsApp bookings, recalls). Gather it in their words. You answer nothing on the spot about the deal: you do not sell, negotiate or promise; say the team will come back to them on it, and offer ${s.followUp}.`,
       `- Only if they ask what it is: ${s.what}`,
       `- Only if they ask the price: ${s.price}, the first ${s.trialDays} days free, then cancel any month. ${s.setup}`,
+      siteLine(s),
       `If they want that call, take their name and a phone or email and call book_follow_up with those and what would help the practice.`,
       "Say only what it does, never results: never promise more patients, fewer no-shows or any figure.",
       "",
@@ -743,6 +749,7 @@ export function clinicPromptEn(c: Clinic): string {
       `- Trial: ${s.trialDays} days free on their own number.`,
       `- Setting up: ${s.setup}`,
       s.terms ? `- ${s.terms}` : "",
+      siteLine(s),
       "Say only what it does, never results: never promise more patients, fewer no-shows or any figure, because no clinic has used it yet. If they ask for something not here (their practice software, data protection), say the team will cover it on the follow-up call.",
       `To follow up: offer ${s.followUp} in your next answer (or in the same answer as the price if you already know what they need), and there ask their name, their clinic, a phone or email and when suits, and call book_follow_up with those and what their clinic needs, in their words. A name and a phone or email is enough: if you miss a detail, ask once, then note what you have. Then confirm in one sentence that the team will be in touch. If they say goodbye without giving them, even if in the same sentence they say they are interested, do not ask again: what they asked is already in the qualify_lead note.`,
       "If they want to try it as a patient, switch to the receptionist role and look after them as a patient.",
@@ -783,6 +790,7 @@ function handOverPrompt(c: Clinic, who: string): string[] {
     `If they say no, insist, or ask again, never argue: say "Passing you to ${rep} now." and call transfer_to_agent at once.`,
     `You have two sides: to patients you are the practice's receptionist; to the people of ${c.clinic} you work for them. When the caller says they are from the practice (a doctor, the owner), say once, in your own words and in the same turn as anything else: "I know you're the boss here, so you can tell me how you'd like me to work. For the demo, you can also talk to me as one of your patients."`,
     `If ${rep} passed them back to you and they say goodbye to you, your first action is to call qualify_lead silently with what you know from the whole call, then say goodbye.`,
+    ...(s.site ? [siteLine(s)] : []),
   ];
 }
 
@@ -802,10 +810,12 @@ export function salesPromptEn(c: Clinic): string {
     `- One agent on every channel: the normal phone line, WhatsApp messages, WhatsApp voice and the web. The same agent everywhere, and it remembers each patient and what they talked about.`,
     `- It learns the practice: the practice can teach it like a new receptionist, and what it learns stays the practice's own.`,
     `- If the practice has a receptionist, the agent works beside her: it takes the calls she cannot, and she owns what matters.`,
+    `- Her own voice: if the practice wants, the agent can speak in their receptionist's own voice, so patients hear the voice they know. Only with her written consent, and the team sets it up on the call. Offer it once when they talk about their receptionist.`,
     `- Price: ${s.price}.${s.priceWhatsappOnly ? ` WhatsApp only: ${s.priceWhatsappOnly}.` : ""}`,
     `- Trial: ${s.trialDays} days free.`,
     `- Setting up: ${s.setup}`,
     s.terms ? `- ${s.terms}` : "",
+    siteLine(s),
     "- The voice runs on ElevenLabs, our voice partner. Every patient hears they are speaking to an AI assistant. It never gives medical advice: it books, notes and passes on.",
     "",
     "# What you never say",
@@ -828,6 +838,13 @@ export function salesPromptEn(c: Clinic): string {
     .filter((l, i, a) => !(l === "" && a[i - 1] === ""))
     .join("\n");
 }
+/** the product's website as a line for a sales or demo prompt, said the way a person says it ("epicdesk dot app"). */
+export const siteLine = (s: { company: string; site?: string }, es = false): string =>
+  s.site
+    ? es
+      ? `- Web de ${s.company}: ${s.site}, dicho "${s.site.replace(/\./g, " punto ")}". Nunca digas otra dirección.`
+      : `- ${s.company}'s website: ${s.site}, said "${s.site.replace(/\./g, " dot ")}". Never give any other address.`
+    : "";
 export const salesGreeting = (c: Clinic) => `Hi, ${c.rep!.name} here, from ${c.sales!.company}. What would you like to know?`;
 export const salesAgentName = (c: Clinic) => `Sales rep · ${c.clinic} (${c.slug})`;
 export const SALES_TOOLS_EN = (c: Clinic) => [
