@@ -606,7 +606,12 @@ export function createTicketWatch(d: TicketWatchDeps) {
         const waitUntil = state0 === "working" && !urgent && had.urgency !== "urgent" && !lead.run?.alive ? timedWaitOf(t, at.getTime()) : undefined;
         // a normal ticket whose row waits on his ask or his stop: no step clock, off the stuck list, until its row moves
         const onHim = !waitUntil && state0 === "working" && !urgent && had.urgency !== "urgent" && !lead.run?.alive ? waitsOnHimOf(t) : undefined;
-        const state: TicketState = waitUntil || onHim ? "snoozed" : state0;
+        // an urgent ticket whose row waits on one of his ask codes is answered in his inbox: the ask is its card there (11 Dec:
+        // a note of his answered in 3 min by an ask, yet "working" for 40 h, on the stuck list, three workers re-woken for
+        // nothing, read late and lost); a vague wait on him with no ask code keeps the urgent clock
+        const askOf = state0 === "working" && (urgent || had.urgency === "urgent") && !lead.run?.alive ? waitsOnHimOf(t) : undefined;
+        const onAsk = askOf && askOf !== "his answer" ? askOf : undefined;
+        const state: TicketState = waitUntil || onHim ? "snoozed" : onAsk ? "in_inbox" : state0;
         const cardAt = d.cardAtOf && own && d.queue.needsRecord(had.id) ? recordOf(had.id, own, at.getTime()) : undefined;
         // the sweep reads what the ticket was before this pass: a request new on a closed row, a card gone, a card held
         const heldBy = state === "answer_ready" && !card ? seen.find((x) => x.card?.held)?.card?.held : undefined;
@@ -624,7 +629,7 @@ export function createTicketWatch(d: TicketWatchDeps) {
           ...(own?.title ? { title: own.title } : {}),
           urgent,
           requestIds: requestIdsIn(own?.title ?? "", words),
-          why: imported ? "imported" : !t ? "row gone" : cardLeft ? CARD_LEFT : waitUntil ? `its row waits until ${waitUntil}` : onHim ? `its row waits on him: ${onHim}` : state === "snoozed" ? `he snoozed its card until ${snoozeOf(t, at.getTime())}` : state === "in_inbox" ? "its card is in his inbox" : `row ${(t.state || t.status || "").slice(0, 60)}`,
+          why: imported ? "imported" : !t ? "row gone" : cardLeft ? CARD_LEFT : waitUntil ? `its row waits until ${waitUntil}` : onHim ? `its row waits on him: ${onHim}` : onAsk ? `its row waits on his ask ${onAsk}, in his inbox` : state === "snoozed" ? `he snoozed its card until ${snoozeOf(t, at.getTime())}` : state === "in_inbox" ? "its card is in his inbox" : `row ${(t.state || t.status || "").slice(0, 60)}`,
           imported,
           ...(cardAt ? { cardAt } : {}),
           ...(waitUntil ? { snoozedUntil: waitUntil } : onHim ? {} : state === "snoozed" && lead.t ? { snoozedUntil: snoozeOf(lead.t, at.getTime()) } : {}),

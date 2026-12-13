@@ -165,10 +165,36 @@ describe("the ticket watcher (E948-S294)", () => {
     await r.watch.tick();
     expect(r.queue.get(K)).toMatchObject({ state: "working", attempts: 0 });
 
+    // urgent with no ask of his to answer keeps its clock
     const u = rig();
-    u.s.tickets = [tk({ state: "waiting", status: wait })];
+    u.s.tickets = [tk({ state: "waiting", status: "waiting (waits on him lifting his 7 Dec posting stop)" })];
     await u.watch.tick();
     expect(u.queue.get(K)!.state).toBe("working");
+  });
+
+  it("an urgent row waiting on his ask code is answered in his inbox: in_inbox at once, off the clock", async () => {
+    // 11 Dec: his note answered by an ask 3 min later, yet "working" 40 h, on the stuck list, read late and lost
+    const r = rig();
+    await r.watch.tick();
+    expect(r.queue.get(K)!.state).toBe("received");
+    r.s.tickets = [tk({ state: "active", status: "active" })];
+    r.at(1);
+    await r.watch.tick();
+    expect(r.queue.get(K)!.state).toBe("working");
+    r.s.tickets = [tk({ state: "waiting", status: "waiting (on his ask E908-A8: his press in the payments tool)" })];
+    r.at(4);
+    await r.watch.tick();
+    expect(r.queue.get(K)).toMatchObject({ state: "in_inbox", inboxAt: new Date(T0 + 4 * 60_000).toISOString() });
+    expect(r.queue.events(K).at(-1)).toMatchObject({ from: "working", to: "in_inbox", why: "its row waits on his ask E908-A8, in his inbox" });
+    r.at(3 * 24 * 60);
+    const rep = await r.watch.tick();
+    expect([rep.retried, rep.dead, r.s.queued.length, r.s.woke.length]).toEqual([0, 0, 0, 0]);
+    // a worker running on it keeps it in work
+    const w = rig();
+    w.s.tickets = [tk({ state: "waiting", status: "waiting (on his ask E908-A8)" })];
+    w.s.run = { id: "run_x", alive: true };
+    await w.watch.tick();
+    expect(w.queue.get(K)!.state).toBe("working");
   });
 
   it("what a waiting row waits on, read from its status", () => {
