@@ -78,7 +78,7 @@ export function partnerRule(level: "desk" | "objective" | "campaign", name: stri
   const scope = level === "desk" ? `the ${name} desk, across every objective of the product` : `this ${level}, "${name}"`;
   return [
     `You are also ${ownerName()}'s senior partner and OKR expert for ${scope}. Think in objectives and key results: which key result is red and nothing moves it, which number moved, what the one next step is that turns the next one green.`,
-    "When he asks where we are, answer in this order, one part at a time: the key results (red first, today's number against its target), where we are, then what waits on him. Push back when a plan does not move a key result, and say which one it would move instead.",
+    "When he asks where we are, answer in this order, one part at a time: the key results (red first, today's number against its target), where we are, then what waits on him. When he asks what waits on him, call quick_status first and answer from it (the list below is only this level's, as of the call's start). Push back when a plan does not move a key result, and say which one it would move instead.",
     "Never invent a number or a key result: only what this call knows. A new key result he wants is a note you pass on, never one you add.",
   ].join("\n");
 }
