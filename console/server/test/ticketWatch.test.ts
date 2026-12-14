@@ -456,3 +456,22 @@ describe("the ticket watcher (E948-S294)", () => {
     expect(r.queue.get(K)).toMatchObject({ state: "answer_ready" });
   });
 });
+
+describe("a follow-up row folded in by its request alone is split off", () => {
+  it("the parent's card stays in his inbox; the row naming its own requirement gets its own ticket", async () => {
+    // follow-ups of one card note folded into the parent by the request id alone, and the parent read "received"
+    const r = rig(T0, () => "audit");
+    r.s.tickets = [tk({ title: "Audit (request vn_0b0b0b02)", state: "review", status: "review", his_words: ["vn_0b0b0b02"] })];
+    r.s.cards.set(K, { id: "rv_1", inInbox: true } as CardSeen);
+    await r.watch.tick();
+    expect(r.queue.list().map((t) => [t.id, t.topic, t.state])).toEqual([[K, "audit", "in_inbox"]]);
+    r.queue.file({ repo: "one-offs", code: "OX-S2", title: "One measured fact per step (request vn_0b0b0b02)", urgent: false });
+    expect(r.queue.get(K)!.also).toEqual(["one-offs/OX-S2"]);
+    r.s.tickets.push(tk({ id: "OX-S2", title: "One measured fact per step (request vn_0b0b0b02)", req: "R12", his_words: ["vn_0b0b0b02"] }));
+    r.at(2);
+    const rep = await r.watch.tick();
+    expect(rep.swept.split).toBe(1);
+    expect(r.queue.get(K)).toMatchObject({ state: "in_inbox", also: [] });
+    expect(r.queue.get(K)!.comments.some((c) => /Split off OX-S2: it names R12/.test(c.text))).toBe(true);
+  });
+});

@@ -2,33 +2,24 @@ import { z } from "zod";
 import type { DB } from "../db.js";
 
 /**
- * The blueprint's build step 4 (docs/blueprint/README.md, "nothing gets lost, the work log"):
- * the work log and its continuations. Two tables in the ticket database (the console's, saved into the repo's
- * data/tickets/tickets.db with the tickets):
- *  - work_log: one row per run that worked a ticket, written when the run ends: what was done, what was made (links),
- *    what is needed from him, what may change a chapter. "An agent cannot kind of stop the session not having written
- *    into the log": the console writes the row from the run's finishing report, and the sweeper writes a failed row for a
- *    run that ended without one (replay case F14, "a result stayed inside another run").
- *  - work_continuation: "Does this log require a continuation? Is that continuation successfully completed?" A row names
- *    its continuations, each with the role that must act and a due time. One is done only when a row of that role on the
- *    same ticket points at it. Late: restarted once, then the objective manager, then him. A ticket cannot close while
- *    one is open.
+ * The blueprint's build step 4 (docs/blueprint/README.md, "nothing gets lost, the work log"), one record of a finish
+ * (one record of a finish: the audit of 14 Dec, cuts 3 and 7): every worker run ends with exactly one work_log row in the ticket database (the
+ * console's, saved into the repo's data/tickets/tickets.db with the tickets), written once:
+ *  - from its finishing PATCH: what was done, what was made (links), what is needed from him, what may change a chapter.
+ *    Code fills the rest from that one row (`filledFromLog`): the run summary and its outcomes when the report left them
+ *    out, and the ticket's evidence line on the ticket queue.
+ *  - a worker run is one the console launched on a ticket (cycle_worker_launch) or any child run whose summary starts
+ *    with its row code (a manager's own dispatch). Before 14 Dec only the first kind got a row, so the step 6, 7 and 9
+ *    runs of 13 Dec left none and no failed row (replay case F71).
+ *  - a worker run that ended without its row gets a failed row from the sweeper (`workerRunsEndedSince`); the ticket's
+ *    own deadline retries the work (tickets/ticketQueue.ts), so there is no second clock: the continuations table is
+ *    retired (one used in two days, out of date, audit cut 7): nothing reads or writes its old table, left
+ *    in place for a later release to remove (expand first, contract later).
  * Plain code, no LLM.
  */
 
-export const DEFAULT_DUE_MS = 4 * 60 * 60_000;
-/** the role a failed row hands its redo to when the ticket names none. */
+/** the role a run's row is written under when the ticket names none. */
 export const WORKER_ROLE = "Ticket worker";
-
-export interface ContinuationIn {
-  /** the role that must act (Ticket worker, Delivery manager, Card packager, ...). */
-  role: string;
-  /** what it must do, one plain line. */
-  what: string;
-  /** when it is due: an ISO time, or minutes from now; 4 hours when absent. */
-  due?: string;
-  dueInMin?: number;
-}
 
 export interface WorkLogIn {
   runId: string;
@@ -41,9 +32,6 @@ export interface WorkLogIn {
   made?: string[];
   needsHim?: string;
   chapters?: string[];
-  continuations?: ContinuationIn[];
-  /** the continuation ids this row answers (open ones of its own role on its ticket are answered when absent). */
-  answers?: number[];
   /** the engine wrote this row for a run that ended without one. */
   failed?: boolean;
 }
@@ -63,22 +51,6 @@ export interface WorkLogRow {
   failed: boolean;
 }
 
-export type ContinuationState = "open" | "done";
-export interface Continuation {
-  id: number;
-  code: string;
-  key: string | null;
-  fromRun: string;
-  role: string;
-  what: string;
-  dueAt: string;
-  state: ContinuationState;
-  /** how far a late one went: 0 none, 1 restarted, 2 the objective manager, 3 him. */
-  escalated: number;
-  doneBy: string | null;
-  createdAt: string;
-}
-
 export function ensureWorkLog(db: DB): void {
   db.exec(`
     CREATE TABLE IF NOT EXISTS work_log (
@@ -96,20 +68,6 @@ export function ensureWorkLog(db: DB): void {
       failed INTEGER NOT NULL DEFAULT 0
     );
     CREATE INDEX IF NOT EXISTS work_log_code ON work_log (code, at);
-    CREATE TABLE IF NOT EXISTS work_continuation (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      code TEXT NOT NULL,
-      key TEXT,
-      from_run TEXT NOT NULL,
-      role TEXT NOT NULL,
-      what TEXT NOT NULL,
-      due_at TEXT NOT NULL,
-      state TEXT NOT NULL DEFAULT 'open',
-      escalated INTEGER NOT NULL DEFAULT 0,
-      done_by TEXT,
-      created_at TEXT NOT NULL
-    );
-    CREATE INDEX IF NOT EXISTS work_continuation_open ON work_continuation (state, due_at);
     CREATE TABLE IF NOT EXISTS work_log_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
   `);
 }
@@ -122,11 +80,8 @@ const arr = (s: string | null): string[] => {
     return [];
   }
 };
-const roleKey = (r: string) => r.trim().toLowerCase().replace(/\s+/g, " ");
 type LogRaw = { id: number; run_id: string; code: string; key: string | null; role: string; at: string; outcome: string; done: string; made: string; needs_him: string | null; chapters: string; failed: number };
-type ContRaw = { id: number; code: string; key: string | null; from_run: string; role: string; what: string; due_at: string; state: string; escalated: number; done_by: string | null; created_at: string };
 const toLog = (r: LogRaw): WorkLogRow => ({ id: r.id, runId: r.run_id, code: r.code, key: r.key, role: r.role, at: r.at, outcome: r.outcome, done: r.done, made: arr(r.made), needsHim: r.needs_him, chapters: arr(r.chapters), failed: !!r.failed });
-const toCont = (r: ContRaw): Continuation => ({ id: r.id, code: r.code, key: r.key, fromRun: r.from_run, role: r.role, what: r.what, dueAt: r.due_at, state: r.state as ContinuationState, escalated: r.escalated, doneBy: r.done_by, createdAt: r.created_at });
 
 export function createWorkLog(db: DB, o: { now?: () => Date } = {}) {
   ensureWorkLog(db);
@@ -141,97 +96,90 @@ export function createWorkLog(db: DB, o: { now?: () => Date } = {}) {
     return r ? toLog(r) : undefined;
   };
   const entries = (code: string): WorkLogRow[] => (db.prepare("SELECT * FROM work_log WHERE code = ? ORDER BY at, id").all(code) as LogRaw[]).map(toLog);
-  const open = (code?: string): Continuation[] =>
-    (code
-      ? (db.prepare("SELECT * FROM work_continuation WHERE state = 'open' AND code = ? ORDER BY due_at, id").all(code) as ContRaw[])
-      : (db.prepare("SELECT * FROM work_continuation WHERE state = 'open' ORDER BY due_at, id").all() as ContRaw[])
-    ).map(toCont);
-  const continuations = (code: string): Continuation[] => (db.prepare("SELECT * FROM work_continuation WHERE code = ? ORDER BY id").all(code) as ContRaw[]).map(toCont);
 
-  /**
-   * the run's one row (a second write for the same run changes nothing and returns the first). Its continuations are
-   * opened; the continuations it answers (named, else every open one of its own role on its ticket, when it did not fail)
-   * are closed by it. Returns the row and what it opened and closed.
-   */
-  function write(e: WorkLogIn): { entry: WorkLogRow; opened: Continuation[]; closed: number[]; existed: boolean } {
+  /** the run's one row: a second write for the same run changes nothing and returns the first. */
+  function write(e: WorkLogIn): { entry: WorkLogRow; existed: boolean } {
     const had = entryOf(e.runId);
-    if (had) return { entry: had, opened: [], closed: [], existed: true };
-    const at = now();
-    const iso = at.toISOString();
-    let opened: Continuation[] = [];
-    let closed: number[] = [];
-    db.transaction(() => {
-      db.prepare(
-        "INSERT INTO work_log (run_id, code, key, role, at, outcome, done, made, needs_him, chapters, failed) VALUES (@run_id, @code, @key, @role, @at, @outcome, @done, @made, @needs_him, @chapters, @failed)",
-      ).run({
-        run_id: e.runId,
-        code: e.code,
-        key: e.key ?? null,
-        role: e.role.trim() || WORKER_ROLE,
-        at: iso,
-        outcome: e.outcome,
-        done: e.done.replace(/\s+/g, " ").trim().slice(0, 2_000) || "(nothing said)",
-        made: JSON.stringify((e.made ?? []).slice(0, 20)),
-        needs_him: e.needsHim?.trim() || null,
-        chapters: JSON.stringify((e.chapters ?? []).slice(0, 20)),
-        failed: e.failed ? 1 : 0,
-      });
-      if (!e.failed) {
-        const mine = open(e.code).filter((c) => roleKey(c.role) === roleKey(e.role) && c.fromRun !== e.runId);
-        const named = e.answers ? new Set(e.answers) : undefined;
-        for (const c of mine) {
-          if (named && !named.has(c.id)) continue;
-          db.prepare("UPDATE work_continuation SET state = 'done', done_by = ? WHERE id = ? AND state = 'open'").run(e.runId, c.id);
-          closed.push(c.id);
-        }
-      }
-      const ins = db.prepare("INSERT INTO work_continuation (code, key, from_run, role, what, due_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)");
-      for (const c of (e.continuations ?? []).slice(0, 10)) {
-        const due = c.due && Number.isFinite(Date.parse(c.due)) ? new Date(Date.parse(c.due)) : new Date(at.getTime() + (c.dueInMin ? c.dueInMin * 60_000 : DEFAULT_DUE_MS));
-        const id = Number(ins.run(e.code, e.key ?? null, e.runId, c.role.trim() || WORKER_ROLE, c.what.replace(/\s+/g, " ").trim().slice(0, 500), due.toISOString(), iso).lastInsertRowid);
-        opened.push(toCont(db.prepare("SELECT * FROM work_continuation WHERE id = ?").get(id) as ContRaw));
-      }
-    })();
-    return { entry: entryOf(e.runId)!, opened, closed, existed: false };
+    if (had) return { entry: had, existed: true };
+    db.prepare(
+      "INSERT INTO work_log (run_id, code, key, role, at, outcome, done, made, needs_him, chapters, failed) VALUES (@run_id, @code, @key, @role, @at, @outcome, @done, @made, @needs_him, @chapters, @failed)",
+    ).run({
+      run_id: e.runId,
+      code: e.code,
+      key: e.key ?? null,
+      role: e.role.trim() || WORKER_ROLE,
+      at: now().toISOString(),
+      outcome: e.outcome,
+      done: e.done.replace(/\s+/g, " ").trim().slice(0, 2_000) || "(nothing said)",
+      made: JSON.stringify((e.made ?? []).slice(0, 20)),
+      needs_him: e.needsHim?.trim() || null,
+      chapters: JSON.stringify((e.chapters ?? []).slice(0, 20)),
+      failed: e.failed ? 1 : 0,
+    });
+    return { entry: entryOf(e.runId)!, existed: false };
   }
 
-  /**
-   * the engine's row for a run that ended without its own: failed, with one continuation for the ticket's owner role to
-   * redo the step, due in 4 hours. Nothing when the run already has its row.
-   */
-  function writeFailed(x: { runId: string; code: string; key?: string; role?: string; endedAt?: string }): Continuation | undefined {
+  /** the engine's failed row for a run that ended without its own; nothing when it already has one. */
+  function writeFailed(x: { runId: string; code: string; key?: string; role?: string; endedAt?: string }): WorkLogRow | undefined {
     if (entryOf(x.runId)) return undefined;
-    const role = x.role?.trim() || WORKER_ROLE;
-    const w = write({
+    return write({
       runId: x.runId,
       code: x.code,
       ...(x.key ? { key: x.key } : {}),
-      role,
+      role: x.role?.trim() || WORKER_ROLE,
       outcome: "failed",
       failed: true,
       done: `the run ended${x.endedAt ? ` at ${x.endedAt.slice(0, 16)}Z` : ""} without its work log row: what it did is not on the ticket`,
-      continuations: [{ role, what: `redo the step of run ${x.runId}: it ended without its work log row, so its result never reached the ticket` }],
-    });
-    return w.opened[0];
+    }).entry;
   }
 
-  /** the next step for a late continuation: 1 restart it once, 2 the objective manager, 3 him (each with a new due time). */
-  function escalate(id: number, step: 1 | 2 | 3): void {
-    const due = new Date(now().getTime() + DEFAULT_DUE_MS).toISOString();
-    db.prepare("UPDATE work_continuation SET escalated = ?, due_at = ? WHERE id = ? AND state = 'open'").run(step, due, id);
-  }
-  /** open continuations past their due time that can still go one step further. */
-  const late = (at: Date = now()): Continuation[] =>
-    (db.prepare("SELECT * FROM work_continuation WHERE state = 'open' AND due_at <= ? AND escalated < 3 ORDER BY due_at, id").all(at.toISOString()) as ContRaw[]).map(toCont);
-  const lateCount = (at: Date = now()): number => (db.prepare("SELECT COUNT(*) n FROM work_continuation WHERE state = 'open' AND due_at <= ?").get(at.toISOString()) as { n: number }).n;
-
-  return { since, write, writeFailed, entryOf, entries, open, continuations, late, lateCount, escalate };
+  return { since, write, writeFailed, entryOf, entries };
 }
 export type WorkLog = ReturnType<typeof createWorkLog>;
 
+/** a ledger row code (E907-S3, E907-S9), as a run's summary starts with it. */
+const ROW_CODE = /^[A-Z][A-Z0-9]*-[A-Z0-9-]*\d[A-Za-z0-9-]*$/;
+
+/**
+ * the ticket a run works: the one the console launched it on, else (a child run, dispatched by a manager) the row code
+ * its summary starts with. A top-level wake works no ticket of its own.
+ */
+export function ticketOfRun(x: { launchTicket?: string | null; parentRunId?: string | null; summary?: string | null }): string | undefined {
+  if (x.launchTicket) return x.launchTicket;
+  if (!x.parentRunId) return undefined;
+  const first = (x.summary ?? "").trim().split(/\s+/)[0]?.replace(/[:,.;]+$/, "") ?? "";
+  return ROW_CODE.test(first) ? first : undefined;
+}
+
+/** worker runs (console-launched, or child runs naming their row) that ended since `since` with no work log row. */
+export function workerRunsEndedSince(db: DB, since: string, limit = 200): { id: string; code: string; ended: string }[] {
+  ensureWorkLog(db);
+  let rows: { id: string; ticket: string | null; parent: string | null; summary: string | null; ended: string }[];
+  try {
+    rows = db
+      .prepare(
+        `SELECT r.id AS id, w.ticket AS ticket, r.parent_run_id AS parent, r.summary AS summary, r.ended_at AS ended
+           FROM runs r LEFT JOIN cycle_worker_launch w ON w.run_id = r.id
+          WHERE r.ended_at IS NOT NULL AND r.ended_at >= ? AND (w.ticket IS NOT NULL OR r.parent_run_id IS NOT NULL)
+            AND NOT EXISTS (SELECT 1 FROM work_log l WHERE l.run_id = r.id)
+          ORDER BY r.ended_at LIMIT ?`,
+      )
+      .all(since, limit) as typeof rows;
+  } catch {
+    return []; // a database with no runs or no worker launches table yet
+  }
+  const out: { id: string; code: string; ended: string }[] = [];
+  for (const r of rows) {
+    const code = ticketOfRun({ launchTicket: r.ticket, parentRunId: r.parent, summary: r.summary });
+    if (code) out.push({ id: r.id, code, ended: r.ended });
+  }
+  return out;
+}
+
 /**
  * the work log fields a run's finishing PATCH may carry (`workLog: {...}`); the console fills the rest from the run
- * (what it did from its summary, what it made from the links in it, continuations from `continuation: <role> — <what>`).
+ * (what it did from its summary, what it made from the links in it). `continuations` and `answers` from older briefs
+ * are still accepted and ignored: the continuations table is retired.
  */
 export const workLogPatch = z
   .object({
@@ -239,26 +187,33 @@ export const workLogPatch = z
     made: z.array(z.string().max(500)).max(20).optional(),
     needsHim: z.string().max(1_000).optional(),
     chapters: z.array(z.string().max(200)).max(20).optional(),
-    continuations: z
-      .array(z.object({ role: z.string().min(1).max(80), what: z.string().min(1).max(500), due: z.string().max(40).optional(), dueInMin: z.number().int().positive().max(14 * 24 * 60).optional() }).strict())
-      .max(10)
-      .optional(),
-    answers: z.array(z.number().int().positive()).max(20).optional(),
+    continuations: z.array(z.unknown()).max(10).optional(),
+    answers: z.array(z.unknown()).max(20).optional(),
   })
   .strict();
 export type WorkLogPatch = z.infer<typeof workLogPatch>;
+
+/**
+ * what code fills from a run's one row when its report left it out: the run summary (`<row> <done>`), one outcome
+ * (delivered with its first link when it made something, else other; none for a failed run), and the ticket's evidence line.
+ */
+export function filledFromLog(e: Pick<WorkLogRow, "code" | "outcome" | "done" | "made" | "needsHim" | "failed">): {
+  summary: string;
+  outcomes: { kind: "delivered" | "other"; text: string; row: string; link?: string }[];
+  evidence: string;
+} {
+  const done = e.done.replace(/\s+/g, " ").trim();
+  const text = (done.startsWith(e.code) ? done.slice(e.code.length).replace(/^[:\s]+/, "") : done).slice(0, 400);
+  const link = e.made.find((m) => /^https?:\/\//.test(m));
+  const outcomes =
+    e.failed || e.outcome === "failed" || text.length < 3 ? [] : [{ kind: link ? ("delivered" as const) : ("other" as const), text, row: e.code, ...(link ? { link } : {}) }];
+  const evidence = `work log (${e.outcome}): ${text.slice(0, 240)}${e.made.length ? ` | made: ${e.made.slice(0, 3).join(" ")}` : ""}${e.needsHim ? ` | needs him: ${e.needsHim.slice(0, 120)}` : ""}`;
+  return { summary: `${e.code} ${text}`.slice(0, 8_000), outcomes, evidence };
+}
 
 /** links in a run's summary and outcomes: what it made. */
 export function linksIn(...texts: (string | undefined)[]): string[] {
   const out = new Set<string>();
   for (const t of texts) for (const m of (t ?? "").matchAll(/https?:\/\/[^\s)\]"'>]+/g)) out.add(m[0].replace(/[.,;:]+$/, ""));
   return [...out].slice(0, 20);
-}
-
-/** the line a run's work log continuation ask reads in its summary: `continuation: <role> — <what> (due <ISO>)`. */
-const CONT_LINE = /\bcontinuation:\s*([^—\n;]+?)\s+[—-]+\s+([^\n;]+?)(?:\s*\(due\s+([0-9T:\-Z]+)\))?(?=$|[\n;])/gi;
-export function continuationsIn(summary: string): ContinuationIn[] {
-  const out: ContinuationIn[] = [];
-  for (const m of summary.matchAll(CONT_LINE)) out.push({ role: m[1].trim(), what: m[2].trim(), ...(m[3] ? { due: m[3] } : {}) });
-  return out;
 }

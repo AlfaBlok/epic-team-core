@@ -118,8 +118,8 @@ import { ticketIndex } from "./tickets/ticketIndex.js";
 import { anthropicRoundNamer, nameRounds } from "./tickets/roundName.js";
 import { createTicketQueue, MAX_TRIES, requestIdsIn, STEP_MIN, ticketKey, TOTAL_MIN } from "./tickets/ticketQueue.js";
 import { createTicketWatch, heldCards, workerRunOf, type TicketWatchReport } from "./tickets/ticketWatch.js";
-import { continuationsIn, createWorkLog, linksIn, WORKER_ROLE, workLogPatch } from "./tickets/workLog.js";
-import { createLibrarian, type IntakePoint } from "./tickets/librarian.js";
+import { createWorkLog, filledFromLog, linksIn, ticketOfRun, WORKER_ROLE, workerRunsEndedSince, workLogPatch } from "./tickets/workLog.js";
+import { createLibrarian, scriptJudge, type IntakePoint } from "./tickets/librarian.js";
 import { bootstrapFromFile, createTicketFileSaver, TICKET_FILE_REL, type TicketFileCommitter } from "./tickets/ticketFile.js";
 import { firstReviewStay } from "./review/inboxSince.js";
 import { rowLabelledUrgent } from "./review/ready.js";
@@ -2070,12 +2070,13 @@ export function createApp(
   // E948-S294: the one ticket queue (tickets/ticketQueue.ts): the ticket exists the second his request is queued
   // the blueprint's build step 5: the Librarian at intake, one ticket per subject (tickets/librarian.ts); every row filed
   // into the queue passes it (one open ticket per requirement, a request already on an open ticket joins it)
-  const librarian = createLibrarian(db, undefined);
+  // the one judge of his words (scripts/librarian.py), one ruled-out list for intake, write-back and the card check
+  const librarian = createLibrarian(db, undefined, { judge: scriptJudge(() => pursuits.homeDir()) });
   const ticketQueue = createTicketQueue(db, { topicOf: librarian.topicOf });
   librarian.attach(ticketQueue);
   // the queue's ticket of a spine row, for the desk's and the card notes' handoff to the Librarian
   ticketOfRow = (repo: string, code: string) => ticketQueue.get(ticketKey(repo, code));
-  // the blueprint's build step 4: every worker run ends with one work log row; its continuations are followed (tickets/workLog.ts)
+  // the blueprint's build step 4: every worker run ends with one work log row, the one record of its finish (tickets/workLog.ts)
   const workLog = createWorkLog(db);
   const fileTicket = (r: { repo: string; ref: string; title: string; path?: string; words?: string }) => {
     try {
@@ -2249,7 +2250,9 @@ export function createApp(
         const r = db
           .prepare("SELECT COUNT(*) n, IFNULL(MAX(w.created_at), '') c, IFNULL(MAX(r.ended_at), '') e, SUM(r.ended_at IS NULL) open FROM cycle_worker_launch w JOIN runs r ON r.id = w.run_id WHERE w.created_at >= ?")
           .get(new Date(Date.now() - 86_400_000).toISOString()) as { n: number; c: string; e: string; open: number | null };
-        return `${r.n}|${r.c}|${r.e}|${r.open ?? 0}`;
+        // a child run a manager dispatched itself ends too (blueprint step 4: its work log row)
+        const ch = db.prepare("SELECT IFNULL(MAX(ended_at), '') e FROM runs WHERE parent_run_id IS NOT NULL AND ended_at >= ?").get(new Date(Date.now() - 86_400_000).toISOString()) as { e: string };
+        return `${r.n}|${r.c}|${r.e}|${r.open ?? 0}|${ch.e}`;
       },
     },
     // a card that reached his inbox before the queue first looked: its minute from the spine record
@@ -2278,6 +2281,7 @@ export function createApp(
     // a new request of his on a closed row reopens it (the console's spine writer; a row handed on is chased instead)
     reopen: (t, why) => reopenForRequest({ reposRoot: read.reposRoot, writer: spine, wrote: dropSpines }, { repo: t.repo, ...(t.spine ? { spine: t.spine } : {}), code: t.code, title: t.title }, why),
     workLog,
+    endedWorkers: (since) => workerRunsEndedSince(db, since),
   });
   const ticketWatchMs = opts.ticketWatchMs ?? (opts.passive || process.env.VITEST || process.env.CONSOLE_STAGING === "1" ? 0 : 60_000);
   // E948-S294 iteration 4 (his vn_7ece2820: "so long as the database itself lives in the repo as a SQLite ... we can
@@ -6328,6 +6332,10 @@ export function createApp(
       s.runPatch.extend({ review: runReview.optional(), outcomes: outcomesIn.optional(), workLog: workLogPatch.optional() }),
     );
     const run = store.getRun(id);
+    // one record of a finish (blueprint step 4): a worker run that reports only its work log row gets its summary from it
+    const runTicket = run ? ticketOfRun({ launchTicket: getWorkerLaunch(db, id)?.ticket, parentRunId: run.parentRunId, summary: reported.summary ?? run.summary }) : undefined;
+    if (run && runTicket && reported.summary === undefined && reportedLog?.done?.trim())
+      reported.summary = filledFromLog({ code: runTicket, outcome: reported.outcome ?? run.outcome, done: reportedLog.done, made: reportedLog.made ?? [], needsHim: reportedLog.needsHim ?? null, failed: false }).summary;
     const foreign = run && threadRefusal(db, worldOfRun(db, id), reported.threadId); // (audit N3)
     if (foreign) throw new ApiError(403, "foreign_thread", foreign);
     if (run) cycle.touchRun(id); // the worker is alive, whatever the reconciler can read of its thread
@@ -6507,29 +6515,34 @@ export function createApp(
         id,
       );
     const updated = found(store.updateRun(id, { ...ending.patch, ...noteAckPatch, ...repeatPatch, ...stalledPatch }), "run", id);
-    // the work log (blueprint step 4): a worker run's finishing report is its one row; its continuations open, the ones of its role close
+    // the work log (blueprint step 4): a worker run's finishing report is its one row, written once; code fills
+    // the ticket's evidence line and, when the report left them out, its outcomes from that row
     let workLogged: ReturnType<typeof workLog.write> | undefined;
+    let outcomesToLog = reportedOutcomes;
     if (run && finishing && !run.endedAt) {
       try {
-        const launch = getWorkerLaunch(db, id);
-        if (launch?.ticket) {
-          const code = launch.ticket;
-          const key = (db.prepare("SELECT key FROM ticket_queue WHERE code = ? ORDER BY updated_at DESC LIMIT 1").get(code) as { key: string } | undefined)?.key;
+        const code = ticketOfRun({ launchTicket: getWorkerLaunch(db, id)?.ticket, parentRunId: run.parentRunId, summary: updated.summary });
+        if (code) {
+          const q = ticketQueue.list({ open: false, test: true }).filter((x) => x.code === code).sort((x, y) => y.updatedAt.localeCompare(x.updatedAt))[0];
           const said = updated.summary ?? "";
+          const ask = said.search(/\bask-tier:/i);
           workLogged = workLog.write({
             runId: id,
             code,
-            ...(key ? { key } : {}),
+            ...(q ? { key: q.id } : {}),
             role: WORKER_ROLE,
             outcome: updated.outcome,
             done: reportedLog?.done ?? said,
             made: reportedLog?.made ?? linksIn(said, ...(reportedOutcomes ?? []).map((o) => o.link)),
-            ...(reportedLog?.needsHim ? { needsHim: reportedLog.needsHim } : /\bask-tier:/i.test(said) ? { needsHim: said.slice(said.search(/\bask-tier:/i), said.search(/\bask-tier:/i) + 500) } : {}),
+            ...(reportedLog?.needsHim ? { needsHim: reportedLog.needsHim } : ask >= 0 ? { needsHim: said.slice(ask, ask + 500) } : {}),
             ...(reportedLog?.chapters ? { chapters: reportedLog.chapters } : {}),
-            continuations: reportedLog?.continuations ?? continuationsIn(said),
-            ...(reportedLog?.answers ? { answers: reportedLog.answers } : {}),
             failed: updated.outcome === "failed",
           });
+          if (!workLogged.existed) {
+            const fill = filledFromLog(workLogged.entry);
+            if (q) ticketQueue.comment(q.id, { by: "work log", text: fill.evidence });
+            if (!outcomesToLog?.length && fill.outcomes.length && updated.outcome !== "running") outcomesToLog = fill.outcomes;
+          }
         }
       } catch (e) {
         console.error("work log:", e instanceof Error ? e.message : e); // never fails the report; the sweeper writes a failed row
@@ -6539,14 +6552,14 @@ export function createApp(
     // a report naming a live result is a hint that its row changed: the spines are re-read; nothing is stored.
     if (liveResult) review.hint(updated.milestoneId ?? milestoneId);
     // the outcome log: the run's outcomes go into its repo's day file; a write that fails never fails the report.
-    if (reportedOutcomes?.length) {
+    if (outcomesToLog?.length) {
       const logged = await outcomes
-        .record(updated, reportedOutcomes)
+        .record(updated, outcomesToLog)
         .then((r) => (outcomes.clear(), r))
         .catch((e) => ({ error: e instanceof OutcomeError ? `${e.code}: ${e.message}` : (e as Error).message }));
-      return c.json({ ...updated, outcomesLogged: logged, ...(workLogged ? { workLog: { row: workLogged.entry.id, opened: workLogged.opened.map((x) => x.id), closed: workLogged.closed } } : {}) });
+      return c.json({ ...updated, outcomesLogged: logged, ...(workLogged ? { workLog: { row: workLogged.entry.id, ...(outcomesToLog !== reportedOutcomes ? { filled: ["outcomes"] } : {}) } } : {}) });
     }
-    return c.json(workLogged ? { ...updated, workLog: { row: workLogged.entry.id, opened: workLogged.opened.map((x) => x.id), closed: workLogged.closed } } : updated);
+    return c.json(workLogged ? { ...updated, workLog: { row: workLogged.entry.id } } : updated);
   });
 
   // the Team Browser says an egress is back (offline → online); wake the personas held on it (switched-off ones stay off).

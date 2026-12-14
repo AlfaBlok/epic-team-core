@@ -499,10 +499,12 @@ export interface FileInput {
   imported?: boolean;
   /** the topic key (else the queue's topicOf); a new ask on an open ticket's topic folds into that ticket. */
   topic?: string;
+  /** the row's `Req: R<n>` when its title no longer shows it (the ticket index cuts titles at "Core:"). */
+  req?: string;
 }
 
 /** how a request's topic key is made (swappable); '' = unknown, never merged. */
-export type TopicOf = (r: { repo: string; code: string; title: string; words?: string }) => string;
+export type TopicOf = (r: { repo: string; code: string; title: string; words?: string; req?: string }) => string;
 
 export interface Observed {
   state: TicketState;
@@ -598,6 +600,23 @@ export function createTicketQueue(db: DB, o: { now?: () => Date; topicOf?: Topic
     return { ok: true, ticket: toTicket(getRow(into.key)!) };
   }
 
+  /**
+   * a row its topic folded into this ticket by mistake (it names a requirement of its own): out of the ticket's
+   * rows again, so the next pass files it on its own topic. Only a topic join: a judge's fold keeps the row's own closed
+   * ticket, and that stays folded.
+   */
+  function split(key0: string, member: string, why: string): boolean {
+    const r = getRow(resolve(key0) ?? key0);
+    if (!r || getRow(member)) return false;
+    const also = json<string[]>(r.also, []);
+    if (!also.includes(member)) return false;
+    const at = iso(now());
+    set(r.key, { also: JSON.stringify(also.filter((x) => x !== member)), updated_at: at });
+    comment(r.key, { by: "queue", text: `Split off ${member.split("/").pop()}: ${why}`, at });
+    event(r.key, r.state, r.state, `split off ${member}: ${why}`.slice(0, 300), at);
+    return true;
+  }
+
   /** the ticket a row belongs to: its own, or the open ticket its topic folded it into. */
   function resolve(key: string): string | undefined {
     // a row folded into another ticket (by its topic, or by a judge's fold that kept its own closed row) reads as that ticket
@@ -619,7 +638,7 @@ export function createTicketQueue(db: DB, o: { now?: () => Date; topicOf?: Topic
     const r = getRow(key);
     let topic = "";
     try {
-      topic = (i.topic ?? o.topicOf?.({ repo: i.repo, code: i.code, title: i.title, ...(i.words ? { words: i.words } : {}) }) ?? "").trim().slice(0, 200);
+      topic = (i.topic ?? o.topicOf?.({ repo: i.repo, code: i.code, title: i.title, ...(i.words ? { words: i.words } : {}), ...(i.req ? { req: i.req } : {}) }) ?? "").trim().slice(0, 200);
     } catch {
       topic = "";
     }
@@ -943,5 +962,5 @@ export function createTicketQueue(db: DB, o: { now?: () => Date; topicOf?: Topic
     return db.prepare("UPDATE ticket_queue SET round_name = ?, updated_at = ? WHERE key = ? AND round_title = title AND round_name IS NULL").run(n, iso(now()), key).changes > 0;
   }
 
-  return { unnamedRounds, setRoundName, resolve, file, match, fold, possibleSameTopic, observe, needsRecord, recordAnswer, saveRecordAnswer, unwoken, markWoke, chase, due, retry, comment, list, get, events, byKey, prune, summary, setDetail, detailOf, quiet };
+  return { unnamedRounds, setRoundName, resolve, file, match, fold, split, possibleSameTopic, observe, needsRecord, recordAnswer, saveRecordAnswer, unwoken, markWoke, chase, due, retry, comment, list, get, events, byKey, prune, summary, setDetail, detailOf, quiet };
 }

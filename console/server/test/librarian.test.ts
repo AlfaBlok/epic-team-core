@@ -188,3 +188,84 @@ describe("the Librarian at intake (blueprint step 5)", () => {
     expect(oneOffObjective("New phone: OnePlus 15 or POCO X8")).toBe("one-off: new phone oneplus");
   });
 });
+
+describe("follow-up rows of one card note stay apart by requirement ", () => {
+  // one note on a card dispatched four tickets, each naming its own requirement. The ticket index cut each title at
+  // "Core:", the Req went with it, and the request id alone folded all four into the parent: its card, already in the
+  // inbox, read "received" again and a worker was started on it for nothing.
+  function rig2() {
+    const db = openDb(":memory:");
+    const clock = () => new Date(T0);
+    const lib = createLibrarian(db, undefined, { now: clock });
+    const queue = createTicketQueue(db, { now: clock, topicOf: lib.topicOf });
+    lib.attach(queue);
+    const parent = queue.file({ repo: "home", code: "EX-S90", title: "Audit of the new parts", urgent: false, words: "can we please go forward", requestIds: ["vn_0b0b0b02"] });
+    return { queue, parent };
+  }
+  it("a row whose requirement the watcher hands apart gets its own ticket, not the one holding its request", () => {
+    const { queue, parent } = rig2();
+    const a = queue.file({ repo: "home", code: "EX-S91", title: "One measured fact per step", req: "R12", urgent: false, words: "vn_0b0b0b02", requestIds: ["vn_0b0b0b02"] });
+    expect(a.id).toBe("home/EX-S91");
+    expect(a.topic).toBe("req:R12");
+    expect(queue.get(parent.id)!.also).toEqual([]);
+  });
+  it("without the requirement it still joins by request (the old way), and split() takes it out again", () => {
+    const { queue, parent } = rig2();
+    const a = queue.file({ repo: "home", code: "EX-S92", title: "One record of a finish", urgent: false, words: "vn_0b0b0b02", requestIds: ["vn_0b0b0b02"] });
+    expect(a.id).toBe(parent.id);
+    expect(queue.split(parent.id, "home/EX-S92", "it names R1, a requirement of its own")).toBe(true);
+    expect(queue.get(parent.id)!.also).toEqual([]);
+    expect(queue.resolve("home/EX-S92")).toBeUndefined();
+    const b = queue.file({ repo: "home", code: "EX-S92", title: "One record of a finish", req: "R1", urgent: false, words: "vn_0b0b0b02", requestIds: ["vn_0b0b0b02"] });
+    expect(b.id).toBe("home/EX-S92");
+    expect(b.topic).toBe("req:R1");
+    // the parent's own row is never split off itself, nor a row a judge folded (it keeps its own closed ticket)
+    expect(queue.split(parent.id, parent.id, "x")).toBe(false);
+  });
+});
+
+describe("the Librarian at intake calls the one judge (scripts/librarian.py) with the one ruled-out list", () => {
+  const judge = (words: string, objectives: string[]) =>
+    objectives.includes("where-to-live") && /Germany/.test(words) && /best|fits?/.test(words) ? { kind: "back" as const, why: "it offers what he ruled out: Germany (heat, where-to-live Requirements chapter)" } : { kind: "save" as const, why: "nothing contradicts" };
+  function rigJ() {
+    const db = openDb(":memory:");
+    const clock = () => new Date(T0);
+    const queue = createTicketQueue(db, { now: clock });
+    const calls: string[][] = [];
+    const lib = createLibrarian(db, queue, { now: clock, judge: (w, o) => (calls.push(o), judge(w, o)) });
+    return { queue, lib, calls };
+  }
+
+  it("a team ticket that offers what he ruled out is sent back to its worker on the ticket", () => {
+    const { lib, queue } = rigJ();
+    const r = lib.rule({ request: "row:OX-S20", words: "Germany fits best for the house", at: "2026-12-12T16:00:00Z", by: "team", repo: "one-offs", code: "OX-S20", title: "Germany fits best", objectives: ["where-to-live"] });
+    expect(r.why).toMatch(/sent back: it offers what he ruled out: Germany/);
+    expect(queue.get("one-offs/OX-S20")?.comments.map((c) => c.text).join(" ")).toMatch(/Sent back: .*Germany.*quote his newer word/);
+  });
+
+  it("R16: his own newest word that brings it back wins, and the clash is named once on the ticket", () => {
+    const { lib, queue } = rigJ();
+    const r = lib.rule({ request: "vn_1a1a1a01", words: "Actually Germany fits best now, look again", at: "2026-12-12T16:00:00Z", by: "him", repo: "one-offs", code: "OX-S21", title: "Germany again", objectives: ["where-to-live"] });
+    expect(r.kind).toBe("new");
+    expect(r.why).toMatch(/his newest word wins over his older ruling: Germany/);
+    expect(queue.get("one-offs/OX-S21")?.comments.filter((c) => /newest word wins/.test(c.text))).toHaveLength(1);
+  });
+
+  it("words with nothing ruled out pass untouched, and a one-off objective is never judged", () => {
+    const { lib, queue, calls } = rigJ();
+    const r = lib.rule({ request: "vn_1a1a1a02", words: "Find a phone case", at: "2026-12-12T16:00:00Z", by: "him", repo: "one-offs", code: "OX-S22", title: "A phone case" });
+    expect(r.why).not.toMatch(/sent back|newest word wins/);
+    expect(calls.flat().some((o) => o.startsWith("one-off: "))).toBe(false);
+    expect(queue.get("one-offs/OX-S22")?.comments ?? []).toHaveLength(0);
+  });
+
+  it("the real judge: scripts/librarian.py reads an objective's ruled-out list", async () => {
+    const { scriptJudge } = await import("../src/tickets/librarian.js");
+    const path = await import("node:path");
+    const home = path.resolve(__dirname, "../../../..");
+    const v = scriptJudge(() => home)("Germany is the best fit for the house", ["buy-house"]);
+    expect(v?.kind).toBe("back");
+    expect(v?.why).toMatch(/Germany/);
+    expect(scriptJudge(() => home)("A phone case", ["buy-house"])?.kind).toBe("save");
+  });
+});

@@ -39,6 +39,8 @@ export interface Ticket {
   link: string | null;
   next: string | null;
   why: string | null;
+  /** the row's `Req: R<n>`, which the title (cut at "Core:") no longer shows; null when it names none or the index predates it. */
+  req?: string | null;
 }
 
 export interface TicketIndex {
@@ -64,6 +66,12 @@ export interface TicketIndex {
   tickets(q?: { repo?: string; state?: string; world?: string; id?: string; open?: boolean }): Ticket[];
   /** when the index was last built, and how many tickets and ledger lines it holds. */
   stats(): { builtAt?: string; tickets: number; lines: number; checkouts: number } | undefined;
+}
+
+/** whether the index has the req column (schema 7): an index built by an older script reads without it (read each
+ * time: a rebuild in place changes the schema under the same handle). */
+function hasReq(d: Database.Database): boolean {
+  return (d.prepare("PRAGMA table_info(tickets)").all() as { name: string }[]).some((c) => c.name === "req");
 }
 
 const CLOSED = ["done", "dropped", "superseded", "cancelled", "canceled", "closed", "folded", "moved", "dismissed"];
@@ -296,7 +304,7 @@ export function createTicketIndex(o: { file?: string; script?: string; python?: 
         }
       if (q.open) where.push(`state NOT IN (${CLOSED.map((c) => `'${c}'`).join(",")})`);
       const rows = d
-        .prepare(`SELECT repo, id, world, epic, spine, title, state, status, owner, dispatched, lease_until, kr, his_words, made, last_moved, link, next, why FROM tickets${where.length ? ` WHERE ${where.join(" AND ")}` : ""} ORDER BY repo, id`)
+        .prepare(`SELECT repo, id, world, epic, spine, title, state, status, owner, dispatched, lease_until, kr, his_words, made, last_moved, link, next, why${hasReq(d) ? ", req" : ""} FROM tickets${where.length ? ` WHERE ${where.join(" AND ")}` : ""} ORDER BY repo, id`)
         .all(...args) as (Omit<Ticket, "kr" | "his_words"> & { kr: string; his_words: string })[];
       return rows.map((r) => ({ ...r, kr: JSON.parse(r.kr || "[]") as string[], his_words: JSON.parse(r.his_words || "[]") as string[] }));
     },

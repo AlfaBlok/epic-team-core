@@ -1,3 +1,6 @@
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
 import type { DB } from "../db.js";
 import { topicPage, urlsIn } from "../inbox/sameTopic.js";
 import { candidates, type QueueTicket, requestIdsIn, type TicketQueue } from "./ticketQueue.js";
@@ -144,7 +147,30 @@ const date = (iso: string) => {
 
 export type Librarian = ReturnType<typeof createLibrarian>;
 
-export function createLibrarian(db: DB, queue0: TicketQueue | undefined, o: { now?: () => Date } = {}) {
+/**
+ * The one judge (Req: R16) of his words, scripts/librarian.py, with its one ruled-out list (each
+ * objective's Requirements `## Ruled out` lines). `back`: the words offer what he ruled out; `clarify`: they drop what he
+ * keeps in play; `save`: nothing contradicts.
+ */
+export type WordsJudge = (words: string, objectives: string[]) => { kind: "save" | "back" | "clarify"; why: string } | undefined;
+
+/** the one judge, run from the home checkout: `python3 scripts/librarian.py judge --json` (about 0.1 s, held at 5 s). */
+export function scriptJudge(home: () => string | undefined, python = "python3"): WordsJudge {
+  return (words, objectives) => {
+    const dir = home();
+    const script = dir ? path.join(dir, "scripts", "librarian.py") : "";
+    if (!dir || !objectives.length || !fs.existsSync(script)) return undefined;
+    const r = spawnSync(python, [script, "judge", "--json", ...objectives.flatMap((x) => ["--objective", x]), words.slice(0, 4000)], { cwd: dir, timeout: 5_000, encoding: "utf8" });
+    try {
+      const v = JSON.parse(String(r.stdout ?? "").trim().split("\n").pop() ?? "");
+      return v && typeof v.kind === "string" ? v : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+}
+
+export function createLibrarian(db: DB, queue0: TicketQueue | undefined, o: { now?: () => Date; judge?: WordsJudge } = {}) {
   ensureLibrarian(db);
   let queue = queue0;
   const now = () => o.now?.() ?? new Date();
@@ -202,10 +228,11 @@ export function createLibrarian(db: DB, queue0: TicketQueue | undefined, o: { no
    * requirement's, else that of the open ticket already holding its request. Rows of the team that name a requirement
    * stay apart by requirement, even when one request of his dispatched them all.
    */
-  function topicOf(r: { repo: string; code: string; title: string; words?: string }): string {
+  function topicOf(r: { repo: string; code: string; title: string; words?: string; req?: string }): string {
     if (!queue) return "";
     const open = openTickets().filter((t) => t.code !== r.code);
-    const req = reqOf(r.title);
+    // the ticket index cuts a row's title at "Core:", so the watcher hands its requirement apart
+    const req = r.req || reqOf(r.title);
     if (req) {
       const t = byReq(req, open);
       return t ? topicKeyOf(t) : `req:${req}`;
@@ -269,6 +296,13 @@ export function createLibrarian(db: DB, queue0: TicketQueue | undefined, o: { no
       if (card?.state === "closed" && d.target?.id === card.id) d = { kind: "new", why: `a note on ${card.code}, a card he answered: a new subject` };
     }
     const objectives = uniq([...(p.objectives ?? []), ...(d.target && d.kind === "joins" ? objectivesOf(d.target.id) : [])]);
+    // R16: the one judge reads the words against the one ruled-out list of their objectives. His own words
+    // that bring back what he ruled out: his newest word wins, the clash is named on the ticket. A team ticket that
+    // offers it goes back to its worker with the reason.
+    const v = d.kind !== "clarify" && objectives.length ? o.judge?.(p.words, objectives.filter((x) => !x.startsWith("one-off: "))) : undefined;
+    const clash = v?.kind === "back" ? (p.by === "him" ? `his newest word wins over his older ruling: ${v.why.replace(/^it offers what he ruled out: /, "")}` : `sent back: ${v.why}. Drop it, or quote his newer word that brings it back`) : "";
+    if (clash) d = { ...d, why: `${d.why} · ${clash}` };
+    const note = (id: string) => clash && q().comment(id, { by: "librarian", text: clash[0].toUpperCase() + clash.slice(1) + "." });
     if (d.kind === "clarify") {
       // one ruling at a time per objective: a second question while one waits on him joins it
       const waiting = (db.prepare("SELECT * FROM librarian_ruling WHERE kind = 'clarify' AND open = 1 ORDER BY id").all() as RulingRow[]).find((r) => json<string[]>(r.objectives, []).some((x) => objectives.includes(x)));
@@ -285,6 +319,7 @@ export function createLibrarian(db: DB, queue0: TicketQueue | undefined, o: { no
       q().file({ repo: into.repo, code, title: p.title ?? words, urgent, words, requestIds: requestIdsIn(p.request, p.title, words), topic: topicKeyOf(into), filedAt: iso });
       keep(into.id, objectives, evidence);
       if (old) q().comment(into.id, { by: "librarian", text: `An old note of ${date(iso)}, entered as old.` });
+      note(into.id);
       return record(p, { kind: "joins", target: into.id, objectives: objectivesOf(into.id), why: d.why, old });
     }
     // new, or supersedes: one new ticket on its own date
@@ -294,6 +329,7 @@ export function createLibrarian(db: DB, queue0: TicketQueue | undefined, o: { no
     const filed = q().file({ repo: p.repo, code: p.code, ...(p.spine ? { spine: p.spine } : {}), title: p.title ?? words, urgent, words, requestIds: requestIdsIn(p.request, p.title, words), filedAt: iso, ...(req ? { topic: `req:${req}` } : {}) });
     keep(filed.id, own, evidence);
     if (old) q().comment(filed.id, { by: "librarian", text: `An old note of ${date(iso)}, entered as old.` });
+    note(filed.id);
     if (d.kind === "supersedes" && d.target) {
       q().observe(d.target.id, { state: "closed", why: `superseded by ${p.code}: ${d.why}` });
       q().comment(filed.id, { by: "librarian", text: `This replaces ${d.target.code}: ${d.why}` });
