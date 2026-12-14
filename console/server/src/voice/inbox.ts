@@ -296,7 +296,8 @@ export interface ObjectiveCard {
   /** "4 of 8 key results green". */
   krs: string;
   /** `evidence`: what shows its colour; absent: no evidence yet, said plainly. */
-  keyResults: { label: string; state?: string; value?: string; target?: string; evidence?: string; waits?: string[] }[];
+  /** `read`: how old its number is; `reading`: its check's own words; `now`: each ticket under it with its status now. */
+  keyResults: { label: string; state?: string; value?: string; target?: string; evidence?: string; waits?: string[]; read?: string; reading?: string; now?: string[] }[];
   /** where it stands: moved today, or what moves it next (a worker, his answer, a check). */
   stands: string;
   /** his newest words on it, whole, and when he said them. */
@@ -313,7 +314,10 @@ const FILE_WORDS_MAX = 2000;
 /** One objective as the voice gets it: its place, light, key results, where it stands, his newest words. */
 export function objectiveText(o: ObjectiveCard, n: number, total: number): string {
   const out = [`Objective ${n} of ${total} in ${ownerName()}'s order: ${o.name}. Light: ${o.light}. ${o.krs}.`];
-  for (const k of o.keyResults.slice(0, 12)) out.push(`- ${words(k.label, 140)} (${k.state ?? "no light"}): ${k.value ? `now ${words(k.value, 60)}` : "no number yet"}${k.target ? `, target ${words(k.target, 60)}` : ""}; evidence: ${k.evidence ? words(k.evidence, 80) : "none yet"}${waitsLine(k)}`);
+  for (const k of o.keyResults.slice(0, 12))
+    out.push(
+      `- ${words(k.label, 140)} (${k.state ?? "no light"}): ${k.value ? `now ${words(k.value, 60)}${k.read ? ` (${k.read})` : ""}` : "no number yet"}${k.target ? `, target ${words(k.target, 60)}` : ""}${k.reading ? `; its reading: ${words(k.reading, 360)}` : ""}${k.now?.length ? `; its tickets now: ${k.now.join(", ")}` : ""}; evidence: ${k.evidence ? words(k.evidence, 80) : "none yet"}${waitsLine(k)}`,
+    );
   if (!o.keyResults.length) out.push("It has no key results yet.");
   out.push(`Where it stands: ${words(o.stands, 220)}`);
   if (o.words) out.push(`His newest words on it${o.said ? ` (${o.said.slice(0, 10)})` : ""}: "${words(o.words, 600)}"`);
@@ -370,7 +374,7 @@ export function objectiveStep(cards: ObjectiveCard[], pos: number, name: Objecti
  * what waits on him, per key result (his call 13 Dec, call_2c5010c8: "I want to understand why the whole operation was
  * blocked on something that required me"; the voice had said twice that his weekly list yes held the blueprint key result).
  */
-export const waitsRule = () => `What waits on ${ownerName()}: say a key result waits on him only when its own line says "waits on ${ownerName()}", and name only what that line names. "Where it stands" is the whole objective, never one key result's blocker. When he asks why a key result is not moving, answer from its own line; when it says it waits on nothing of his, say so plainly and that the team holds it, never an ask of his under another key result.`;
+export const waitsRule = () => `What waits on ${ownerName()}: say a key result waits on him only when its own line says "waits on ${ownerName()}", and name only what that line names. "Where it stands" is the whole objective, never one key result's blocker. When he asks why a key result is not moving, answer from its own line; when it says it waits on nothing of his, say so plainly and that the team holds it, never an ask of his under another key result. What is true now (his call call_ba11b075: "it has been 12 hours, I am struggling to believe you"): a key result's number, its reading and its tickets now are read for this call, read_objective reads them again; earlier calls and chat lines say what was true then, never now. Say a step or ticket is in work, ongoing or has a worker only when its tickets now say active or ready; review means built, live and waiting only for his look; done means finished. When its number says it may be out of date, say how old it is.`;
 
 /** the briefing's rule: objectives one by one, his words filed on each. */
 export function briefingRule(total: number): string {

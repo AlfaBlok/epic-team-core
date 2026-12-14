@@ -8,7 +8,7 @@ import { errorText } from "../t3/client.js";
 import type { Dispatcher } from "../t3/dispatcher.js";
 import { listRepos } from "../adapters/repos.js";
 import { createPlacements, DELIVERED_MARKER, migratePlacements, type Placement } from "./placements.js";
-import { CALL_WHOLE_LEAD } from "./requests.js";
+import { CALL_WHOLE_LEAD, type RequestRow } from "./requests.js";
 import { UNPLACED_HEAD, UNPLACED_RECHECK_MS, answeredIn, openRow, unplacedText, type Unplaced } from "./unplaced.js";
 import { createChatSession, migrateDeskSessions, PAGE_PREFIX, TEAM_KEY, WORKING, type SessionDeps } from "./session.js";
 import { intakeSections, type IntakeRunner } from "./packIntake.js";
@@ -204,6 +204,11 @@ export interface DeskDeps {
   freshen?: () => Promise<unknown>;
   /** a call's or long note's parts not on an open row (`voice_passes.py placed --dry` on its passes file); undefined = no passes file. */
   partsOf?: (request: string) => Promise<string[] | undefined>;
+  /**
+   * His yes on the blueprint status card, 14 Dec: "Yes: reopen the Librarian until every request goes through it". hand
+   * one request the desk answered and placed to the Librarian (desk/toLibrarian.ts); true once it holds a ruling for it.
+   */
+  toLibrarian?: (req: { request: string; at: string; words: string }, rows: RequestRow[]) => boolean;
   /** Console base URL the desk calls (CONSOLE_PUBLIC_URL). */
   publicUrl: string;
   /** Checkouts root (~/github): where the desk finds every repo. */
@@ -521,6 +526,30 @@ export function createDesk(d: DeskDeps) {
   const unplacedSince = new Map<string, number>();
   /** requests whose passes file placed every part (or that have none): never judged again. */
   const partsWhole = new Set<string>();
+  /**
+   * Every request of his the desk answered and placed on an open row goes to the Librarian, in code on this tick
+   * (the prompt line alone left it at 0 rulings for two days). Brought back as unplaced first is no exception: it is handed
+   * over once the desk places it, inside the same window.
+   */
+  const ruled = new Set<string>();
+  function handToLibrarian(messages: import("./session.js").DeskMessage[]): number {
+    const rr = d.requestRows;
+    if (!rr || !d.toLibrarian) return 0;
+    let n = 0;
+    for (const a of answeredIn(messages, now(), (id) => ruled.has(id))) {
+      const rows = rr.rowsOf(a.request);
+      if (!rows?.some(openRow)) continue;
+      try {
+        if (d.toLibrarian(a, rows)) {
+          ruled.add(a.request);
+          n++;
+        }
+      } catch (e) {
+        console.error(`desk librarian: ${a.request}`, errorText(e));
+      }
+    }
+    return n;
+  }
   async function bringBackUnplaced(): Promise<number> {
     const rr = d.requestRows;
     if (!rr || !current() || !d.t3) return 0;
@@ -531,6 +560,7 @@ export function createDesk(d: DeskDeps) {
     } catch {
       return 0;
     }
+    handToLibrarian(messages);
     const told = (id: string) => !!d.db.prepare("SELECT 1 FROM desk_console_lines WHERE crid = ?").get(`desk-send-unplaced-${id}`);
     // first sight: pull the checkouts (the desk pushes from its own clones) and look again once the index rescanned
     const seen: Unplaced[] = [];

@@ -325,6 +325,7 @@ import { homeRepo, homeWorld, type HostId, identity as consoleIdentity, keyFile,
 import { identityIndex, originFile } from "./identityPage.js";
 import { chatCopyMessages, createRequestRows, hisMessages, requestsIn } from "./desk/requests.js";
 import { passesPartsOf } from "./desk/unplaced.js";
+import { cardNotePoint, deskPoint, type TicketLookup } from "./desk/toLibrarian.js";
 import { saidInAny, saidRequest, saidWords } from "./desk/said.js";
 import { bodyRefusal, noRouteRefusal } from "./rightCall.js";
 
@@ -500,7 +501,7 @@ export function createApp(
     /** the worker server's CPU, load and memory for the Hosts page's caps (sshHostLoad). */
     hostLoad?: { probe?: () => Promise<string> };
     /** job servers' records from box/provision.py (status lines, alerts, spend) in `dir`; no dir = off. */
-    jobServers?: { everyMs?: number; dir?: string };
+    jobServers?: { everyMs?: number; dir?: string; watched?: () => string[] | undefined };
     /**
      * the T3 MCP tokens' expiry (warn WARN_DAYS before) and any 401 from T3, at /api/health `t3Tokens`. Files:
      * `files`, else every host's `token_file` in the hosts table. Absent = off (tests).
@@ -1624,11 +1625,17 @@ export function createApp(
     return undefined;
   };
   // the desk's unplaced check (desk/unplaced.ts) pulls the checkouts the request index reads before it tells the desk (the desk pushes from its own clones)
+  let ticketOfRow: TicketLookup = () => undefined;
   const deskPuller = createRepoPuller({ git: (dir, args) => gitOut(120_000)(dir, args).then(() => undefined), onPulled: pulledSpines });
   const desk = createDesk({
     db,
     store,
     partsOf: passesPartsOf({ reposRoot: () => read.reposRoot, homeRepo: homeRepo(), teamRepo: process.env.CONSOLE_TEAM_REPO || "team" }),
+    // every request the desk answered and placed goes to the Librarian (desk/toLibrarian.ts); declared below, called on the tick
+    toLibrarian: (req, rows) => {
+      const p = deskPoint(req, rows, ticketOfRow);
+      return !!p && !!librarian.rule(p);
+    },
     freshen: () => Promise.all([homeRepo(), "team"].map((n) => resolveRepo(read.reposRoot, n)?.path).filter((x): x is string => !!x).map((dir) => deskPuller.pull(dir))),
     // the desk persona made on first need gets its file too (the record is set up just below; called later)
     personaCreated: (p, world) => void personaRecord.write(world, p, `add ${p.name}`).catch((e) => console.warn(`personas: desk persona ${p.name} not written: ${(e as Error).message}`)),
@@ -2066,6 +2073,8 @@ export function createApp(
   const librarian = createLibrarian(db, undefined);
   const ticketQueue = createTicketQueue(db, { topicOf: librarian.topicOf });
   librarian.attach(ticketQueue);
+  // the queue's ticket of a spine row, for the desk's and the card notes' handoff to the Librarian
+  ticketOfRow = (repo: string, code: string) => ticketQueue.get(ticketKey(repo, code));
   // the blueprint's build step 4: every worker run ends with one work log row; its continuations are followed (tickets/workLog.ts)
   const workLog = createWorkLog(db);
   const fileTicket = (r: { repo: string; ref: string; title: string; path?: string; words?: string }) => {
@@ -2135,6 +2144,7 @@ export function createApp(
   const afterClose = createAfterClose({ db, showTest: process.env.REVIEW_SHOW_TEST_CARDS === "1", store, reposRoot: read.reposRoot, writer: spine, cycle: cycle.enabled ? cycle : undefined, wrote: dropSpines, ...(attachments ? { attachments } : {}),
     // E948-S294: his words on a row in work are a comment on its ticket too (the one table), whichever box he typed them in
     onInWork: (repo, code, by, text) => void ticketQueue.comment(ticketKey(repo, code), { by, text }),
+    onNote: (n) => void librarian.rule(cardNotePoint(n, ticketOfRow)),
     // E948-S295: his comment on an urgent request in work goes into the running worker's thread (only a run still running)
     ...(cycle.enabled
       ? {
@@ -3714,6 +3724,7 @@ export function createApp(
   if (opts.jobServers?.dir) {
     jobServers = createJobServers({
       dir: opts.jobServers.dir,
+      watched: opts.jobServers.watched,
       log: (m) => console.warn(m),
       alert: (kind, text) => {
         if (opts.readModel?.drift?.alert) void whatsapp.alert(kind, `${text}\nDetails: ${teamLink()}/api/job-servers`);

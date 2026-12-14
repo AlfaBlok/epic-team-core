@@ -74,6 +74,8 @@ export interface AfterCloseOptions {
   steerWorker?: (repo: string, code: string, text: string) => Promise<string | undefined>;
   /** E948-S294: his words on a row in work, once written to the spine, are also a comment on its ticket (the one table). */
   onInWork?: (repo: string, code: string, by: string, text: string) => void;
+  /** every note he leaves on a card, once written to the spine, goes to the Librarian (desk/toLibrarian.ts). */
+  onNote?: (n: { repo: string; ref: string; path: string; words: string; at: string; key: string }) => void;
 }
 
 type Fail = { error: 400 | 404 | 409 | 502 | 503; code: string; message: string };
@@ -196,6 +198,11 @@ export function createAfterClose(o: AfterCloseOptions) {
     });
     if (w.status !== "written") return { error: w.status === "skipped" ? 409 : 502, code: w.status === "skipped" ? "spine_write_skipped" : "spine_write_failed", message: `${w.status === "skipped" ? "not written" : "spine write failed"}: ${w.reason ?? "unknown"}; nothing changed` };
     o.wrote?.(at.dir);
+    try {
+      o.onNote?.({ repo: c.repo, ref, path: c.path, words, at: new Date().toISOString(), key: w.sha ?? String(Date.now()) });
+    } catch (e) {
+      console.error(`card note ${c.repo}/${ref}: the Librarian did not rule`, e instanceof Error ? e.message : e);
+    }
     if (inWork) {
       try {
         o.onInWork?.(c.repo, ref, by, words);

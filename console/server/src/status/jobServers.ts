@@ -12,6 +12,9 @@ import type { Hono } from "hono";
  * Each tick sends every alert line written since this console started (and in the last 30 min) once, through the
  * WhatsApp notifier's `alert` (its caps apply: one per kind per 12 h, three a day; production only). GET
  * /api/job-servers is the admin page's data: every customer's status line, today's spend, the recent alerts.
+ * `watched` names the workspaces whose wakes still go to job servers (CONSOLE_JOB_SERVER_WORLDS); a customer no longer
+ * on it is `retired`: its last status line stays on the admin page but never turns the health check red (a workspace
+ * moved to its sandbox keeps its last failed line forever). No list: every customer watched.
  */
 export const JOB_ALERT_FRESH_MS = 30 * 60_000;
 
@@ -50,7 +53,7 @@ export function readAlerts(path: string): JobAlert[] {
   return out;
 }
 
-export function createJobServers(o: { dir: string; now?: () => number; log?: (m: string) => void; alert?: (kind: string, text: string) => void }) {
+export function createJobServers(o: { dir: string; now?: () => number; log?: (m: string) => void; alert?: (kind: string, text: string) => void; watched?: () => string[] | undefined }) {
   const now = () => o.now?.() ?? Date.now();
   const startedAt = now();
   const sent = new Set<string>();
@@ -77,7 +80,15 @@ export function createJobServers(o: { dir: string; now?: () => number; log?: (m:
     const spend = readJson<{ days?: Record<string, { eur: number; servers: number; limit_eur: number }> }>(file("job-spend.json"), {});
     const days = spend.days ?? {};
     const today = Object.keys(days).sort().pop();
-    const customers = Object.entries(status).map(([customer, s]) => ({ customer, state: s.state ?? "unknown", line: s.line ?? "", at: s.at ?? null, failsInRow: s.fails_in_row ?? 0 }));
+    const watched = o.watched?.();
+    const customers = Object.entries(status).map(([customer, s]) => ({
+      customer,
+      state: s.state ?? "unknown",
+      line: s.line ?? "",
+      at: s.at ?? null,
+      failsInRow: s.fails_in_row ?? 0,
+      retired: !!watched && !watched.includes(customer),
+    }));
     return {
       customers,
       spend: today ? { day: today, ...days[today] } : null,
@@ -88,7 +99,7 @@ export function createJobServers(o: { dir: string; now?: () => number; log?: (m:
 
   function health() {
     const v = view();
-    const failing = v.customers.filter((c) => c.state === "failed").map((c) => c.customer);
+    const failing = v.customers.filter((c) => c.state === "failed" && !c.retired).map((c) => c.customer);
     return { state: timer ? (failing.length ? "alert" : "ok") : "off", customers: v.customers.length, failing, spendToday: v.spend?.eur ?? null };
   }
 

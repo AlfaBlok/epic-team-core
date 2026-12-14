@@ -247,6 +247,8 @@ const app = createApp(db, {
   jobServers: {
     everyMs: devCopy || process.env.CONSOLE_JOB_SERVERS === "0" ? 0 : 60_000,
     dir: process.env.CONSOLE_JOB_STATE_DIR || stateDir(),
+    // only workspaces still routed to job servers are watched; one taken off the list stops turning health red
+    watched: () => (process.env.CONSOLE_JOB_SERVER_WORLDS === undefined ? undefined : process.env.CONSOLE_JOB_SERVER_WORLDS.split(/[\s,]+/).filter(Boolean)),
   },
   // the review gate sweep, every 10 min (each new item wakes its Delivery manager once)
   // E948-S253: a hold wakes the card's Delivery manager within a minute (was 10), as a held ask does (E948-S154); each item once

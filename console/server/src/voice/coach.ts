@@ -79,8 +79,8 @@ const clip = (s: string, n: number) => {
   return t.length > n ? `${t.slice(0, n - 1)}…` : t;
 };
 /** one key result as the partner reads it: label, light, now and target. */
-const krLine = (k: ObjectiveCard["keyResults"][number]) =>
-  `   - ${clip(k.label, 110)} (${k.state ?? "no light"}${k.value ? `, now ${clip(k.value, 40)}` : ", no number yet"}${k.target ? `, target ${clip(k.target, 40)}` : ""})${waitsLine(k)}`;
+const krLine = (k: ObjectiveCard["keyResults"][number], full = true) =>
+  `   - ${clip(k.label, 110)} (${k.state ?? "no light"}${k.value ? `, now ${clip(k.value, 40)}${k.read ? `, ${k.read}` : ""}` : ", no number yet"}${k.target ? `, target ${clip(k.target, 40)}` : ""})${full && k.reading && k.state !== "green" ? `; its reading: ${clip(k.reading, 280)}` : ""}${full && k.now?.length && k.state !== "green" ? `; its tickets now: ${k.now.join(", ")}` : ""}${waitsLine(k)}`;
 
 export function coachKnows(cards: ObjectiveCard[], chapters = ""): string {
   if (!cards.length) return "# His objectives\nThey could not be read for this call: say so once and ask him which one he wants to talk about.";
@@ -94,7 +94,8 @@ export function coachKnows(cards: ObjectiveCard[], chapters = ""): string {
     out.push(
       `${i + 1}. ${o.name}: ${o.light}, ${o.krs}.${red.length ? ` Not green: ${red.join("; ")}.` : ""}${o.stands ? ` Where it stands, the whole objective: ${clip(o.stands, 260)}.` : ""}${o.words ? ` His newest words${o.said ? ` (${o.said})` : ""}: "${clip(o.words, 200)}"` : ""}`,
     );
-    for (const k of o.keyResults.slice(0, 14)) out.push(krLine(k));
+    // his top five carry each red key result's reading and tickets now; the rest are read whole by read_objective
+    for (const k of o.keyResults.slice(0, 14)) out.push(krLine(k, i < 5));
     if (o.keyResults.length > 14) out.push(`   - and ${o.keyResults.length - 14} more (read_objective ${i + 1})`);
     if (!o.keyResults.length) out.push("   - no key results yet");
   });

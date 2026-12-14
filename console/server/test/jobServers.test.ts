@@ -40,6 +40,21 @@ describe("job servers (T97-S7)", () => {
     expect(j.health()).toMatchObject({ state: "off", failing: ["acme"], spendToday: 0.16 });
   });
 
+  it("a workspace taken off the job-server list is retired and never turns health red", () => {
+    const dir = mkdtempSync(join(tmpdir(), "jobs-retired-"));
+    writeFileSync(join(dir, "job-status.json"), JSON.stringify({ acme: { state: "failed", fails_in_row: 3337 }, sam: { state: "failed", fails_in_row: 3 } }));
+    let list: string[] | undefined = ["acme", "sam"];
+    const j = createJobServers({ dir, now: () => T0, watched: () => list });
+    expect(j.health().failing).toEqual(["acme", "sam"]);
+    list = ["sam"];
+    expect(j.health().failing).toEqual(["sam"]);
+    expect(j.view().customers.find((c) => c.customer === "acme")).toMatchObject({ retired: true, failsInRow: 3337 });
+    list = [];
+    expect(j.health().failing).toEqual([]);
+    list = undefined; // no list: every customer watched, as before
+    expect(j.health().failing).toEqual(["acme", "sam"]);
+  });
+
   it("no files: empty, not an error", () => {
     const j = createJobServers({ dir: join(tmpdir(), "e97s7-none-x") });
     expect(j.tick()).toMatchObject({ customers: [], spend: null, alerts: [] });

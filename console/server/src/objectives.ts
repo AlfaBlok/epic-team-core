@@ -28,7 +28,7 @@ export interface ObjectiveNode {
   objective?: string;
   greens: number;
   total: number;
-  keyResults?: { label?: string; state?: string; value?: string; target?: string; evidence?: { what: string; url: string }; work?: TicketRef[] }[];
+  keyResults?: { label?: string; state?: string; value?: string; note?: string; measuredAt?: string; target?: string; evidence?: { what: string; url: string }; work?: TicketRef[] }[];
   /** its open tickets that hang under no key result. */
   unplaced?: TicketRef[];
   /** another objective's page shows this one inside it: listed with that one, not on its own. */
@@ -44,6 +44,8 @@ export interface TicketRef {
   repo?: string;
   kind?: string;
   state?: string;
+  /** the ticket's own status word now (review, active, done…), read live from its row. */
+  status?: string;
 }
 export interface ObjectivesInput {
   nodes: ObjectiveNode[];
@@ -173,6 +175,33 @@ interface Line {
 }
 
 /** a key result's open tickets (done ones left out), by code. */
+/**
+ * each ticket under a key result with its status now, read live from its row (his call call_ba11b075, 14 Dec: the voice
+ * told him from a day-old chat line that step six "is in work right now" while its ticket had ended live and sat in his
+ * review): "E907-S3 review". At most `max`.
+ */
+export function ticketsNow(work: TicketRef[] | undefined, max = 8): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const w of work ?? []) {
+    const st = (w.status ?? "").split(/[(;,]/)[0].trim().toLowerCase().slice(0, 30);
+    // only a status read from its row: a colour alone is not a state he can be told
+    if ((w.kind ?? "ticket") !== "ticket" || !st || seen.has(w.code)) continue;
+    seen.add(w.code);
+    out.push(`${w.code} ${st}`);
+  }
+  return out.length > max ? [...out.slice(0, max), `+${out.length - max} more`] : out;
+}
+
+/** how old a key result's reading is, said plainly ("read 5 min ago", "read 7 h ago, may be out of date"). */
+export function readAge(at: string | undefined, now = Date.now()): string | undefined {
+  const t = at ? Date.parse(at.length === 17 ? `${at.slice(0, 16)}:00Z` : at) : NaN;
+  if (!Number.isFinite(t)) return undefined;
+  const min = Math.max(0, Math.round((now - t) / 60_000));
+  const ago = min < 60 ? `${min} min ago` : min < 48 * 60 ? `${Math.round(min / 60)} h ago` : `${Math.round(min / 1440)} days ago`;
+  return `read ${ago}${min > 7 * 60 ? ", may be out of date" : ""}`;
+}
+
 export function openTickets(work: TicketRef[] | undefined): string[] {
   return [...new Set((work ?? []).filter((w) => (w.kind ?? "ticket") === "ticket" && w.state !== "green").map((w) => w.code))];
 }
@@ -280,7 +309,7 @@ export function objectiveCards(input: ObjectivesInput | undefined, plot?: HisWor
   name: string;
   light: string;
   krs: string;
-  keyResults: { label: string; state?: string; value?: string; target?: string; tickets?: string[]; waits?: string[] }[];
+  keyResults: { label: string; state?: string; value?: string; target?: string; tickets?: string[]; waits?: string[]; read?: string; reading?: string; now?: string[] }[];
   stands: string;
   words?: string;
   said?: string;
@@ -301,7 +330,10 @@ export function objectiveCards(input: ObjectivesInput | undefined, plot?: HisWor
     const keyResults = (n?.keyResults ?? []).map((k) => {
       const tickets = openTickets(k.work);
       const waits = tickets.filter((c) => waitCodes.includes(c));
-      return { label: k.label ?? "", ...(k.state ? { state: k.state } : {}), ...(k.value ? { value: k.value } : {}), ...(k.target ? { target: k.target } : {}), ...(k.evidence ? { evidence: k.evidence.what } : {}), ...(tickets.length ? { tickets } : {}), ...(waits.length ? { waits } : {}) };
+      // what is true now (call_ba11b075): the reading's age and words, and each ticket's status read live from its row
+      const read = readAge(k.measuredAt);
+      const now = ticketsNow(k.work);
+      return { label: k.label ?? "", ...(k.state ? { state: k.state } : {}), ...(k.value ? { value: k.value } : {}), ...(k.target ? { target: k.target } : {}), ...(k.evidence ? { evidence: k.evidence.what } : {}), ...(tickets.length ? { tickets } : {}), ...(waits.length ? { waits } : {}), ...(read ? { read } : {}), ...(k.note ? { reading: k.note } : {}), ...(now.length ? { now } : {}) };
     });
     const under = keyResults.filter((k) => k.waits?.length).map((k) => `"${cut(k.label, 80)}"`);
     const whose = waitCodes.length ? (under.length ? `, only for ${under.join(" and ")}; every other key result waits on nothing of his` : ", under none of its key results") : "";

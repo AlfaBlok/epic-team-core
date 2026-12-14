@@ -272,3 +272,36 @@ describe("E906-S290 a call's part left on a review row is brought back even when
     expect(t3.sent[0].message).toContain("- idea i1 calls rush: E984-S92 is review");
   }, 60_000);
 });
+
+describe("the desk's tick hands every placed request to the Librarian", () => {
+  it("his line placed on a ready row gets one ruling; one only on a review row waits until the desk places it", async () => {
+    const t3 = new FakeT3();
+    let t = T0 + 2 * min;
+    const rows: Record<string, RequestRow[]> = { ch_9e4cc926: [row("E988-S121", "ready")], vn_c3c3c2e5: [row("E984-S92", "review")] };
+    const handed: string[] = [];
+    const ruled = new Set<string>();
+    const toLibrarian = (req: { request: string }, rs: RequestRow[]) => {
+      handed.push(`${req.request}>${rs.map((r) => r.code).join(",")}`);
+      ruled.add(req.request);
+      return true;
+    };
+    const dispatcher = { pick: async () => ({ seat: "seat2", providerInstanceId: "claudeAgent_seat2" }), done: async () => undefined } as unknown as Dispatcher;
+    const desk = createDesk({ db, store: createStore(db), t3, dispatcher, publicUrl: "http://127.0.0.1:1", reposRoot: dir, sendWaitMs: 5, now: () => t, freshen: async () => undefined, toLibrarian, requestRows: { rowsOf: (id?: string) => (id ? rows[id] : undefined), ready: async () => undefined, scannedAt: () => undefined } });
+    await desk.view();
+    t3.push("desk1", "user", "what is my user in socialapp????", "message:mcp:client:x:thread-send:chat-9e4cc926-1111-2222-3333-444455556666", T0);
+    t3.push("desk1", "assistant", "Filed as E988-S121.", "a1", T0 + min);
+    t3.push("desk1", "user", "🎙 Voice note (Chat), 05:52Z · vn_c3c3c2e5\nToo many ElevenLabs agents", "message:mcp:client:x:thread-send:voice-note-vn_c3c3c2e5", T0 + 2 * min);
+    t3.push("desk1", "assistant", "Added to E984-S92.", "a2", T0 + 3 * min);
+    await desk.view();
+    await desk.bringBackUnplaced(); // the replies are under 5 min old: nothing yet
+    expect(handed).toEqual([]);
+    t = T0 + 9 * min;
+    await desk.bringBackUnplaced();
+    expect(handed).toEqual(["ch_9e4cc926>E988-S121"]);
+    rows.vn_c3c3c2e5 = [row("E984-S92", "review"), row("E984-S93", "ready")];
+    t = T0 + 12 * min;
+    await desk.bringBackUnplaced();
+    expect(handed).toEqual(["ch_9e4cc926>E988-S121", "vn_c3c3c2e5>E984-S92,E984-S93"]); // each once
+    expect([...ruled].sort()).toEqual(["ch_9e4cc926", "vn_c3c3c2e5"]);
+  });
+});
