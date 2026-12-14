@@ -140,25 +140,46 @@ export type WorkLog = ReturnType<typeof createWorkLog>;
 /** a ledger row code (E907-S3, E907-S9), as a run's summary starts with it. */
 const ROW_CODE = /^[A-Z][A-Z0-9]*-[A-Z0-9-]*\d[A-Za-z0-9-]*$/;
 
+/** the first row code anywhere in a text (a ledger row: never an ask code, never an epic). */
+const ROW_CODE_IN = /\b(?!EPIC-)([A-Z][A-Z0-9]*-[SCT]\d+)\b/;
+
 /**
- * the ticket a run works: the one the console launched it on, else (a child run, dispatched by a manager) the row code
- * its summary starts with. A top-level wake works no ticket of its own.
+ * the ticket a run works: the one the console launched it on, else (a child run, dispatched by a manager) the row its
+ * dispatch request named (`clientRequestId` `<row>-run_<parent>`, the surest), else the row code its summary starts with, or, when the summary opens `Objective: <name>: ...` (every report's opening line), the first
+ * row code after it: the step 6, 7 and 9 runs of 13 Dec reported so and were missed. Each summary given is tried in turn
+ * (the run's starting one names its row before the report replaces it). A top-level wake works no ticket of its own.
  */
-export function ticketOfRun(x: { launchTicket?: string | null; parentRunId?: string | null; summary?: string | null }): string | undefined {
+export function ticketOfRun(x: {
+  launchTicket?: string | null;
+  parentRunId?: string | null;
+  requestId?: string | null;
+  summary?: string | null;
+  summaries?: (string | null | undefined)[];
+}): string | undefined {
   if (x.launchTicket) return x.launchTicket;
   if (!x.parentRunId) return undefined;
-  const first = (x.summary ?? "").trim().split(/\s+/)[0]?.replace(/[:,.;]+$/, "") ?? "";
-  return ROW_CODE.test(first) ? first : undefined;
+  const asked = /^([A-Z][A-Z0-9]*-[A-Z0-9-]*\d[A-Za-z0-9]*)-run_/.exec(x.requestId ?? "");
+  if (asked) return asked[1];
+  for (const s of [...(x.summaries ?? []), x.summary]) {
+    const text = (s ?? "").trim();
+    const first = text.split(/\s+/)[0]?.replace(/[:,.;]+$/, "") ?? "";
+    if (ROW_CODE.test(first)) return first;
+    if (/^Objective:/i.test(text)) {
+      const m = ROW_CODE_IN.exec(text);
+      if (m) return m[1];
+    }
+  }
+  return undefined;
 }
 
 /** worker runs (console-launched, or child runs naming their row) that ended since `since` with no work log row. */
 export function workerRunsEndedSince(db: DB, since: string, limit = 200): { id: string; code: string; ended: string }[] {
   ensureWorkLog(db);
-  let rows: { id: string; ticket: string | null; parent: string | null; summary: string | null; ended: string }[];
+  let rows: { id: string; ticket: string | null; parent: string | null; req: string | null; summary: string | null; ended: string }[];
   try {
     rows = db
       .prepare(
-        `SELECT r.id AS id, w.ticket AS ticket, r.parent_run_id AS parent, r.summary AS summary, r.ended_at AS ended
+        `SELECT r.id AS id, w.ticket AS ticket, r.parent_run_id AS parent, r.client_request_id AS req, r.summary AS summary, r.ended_at AS ended
            FROM runs r LEFT JOIN cycle_worker_launch w ON w.run_id = r.id
           WHERE r.ended_at IS NOT NULL AND r.ended_at >= ? AND (w.ticket IS NOT NULL OR r.parent_run_id IS NOT NULL)
             AND NOT EXISTS (SELECT 1 FROM work_log l WHERE l.run_id = r.id)
@@ -170,7 +191,7 @@ export function workerRunsEndedSince(db: DB, since: string, limit = 200): { id: 
   }
   const out: { id: string; code: string; ended: string }[] = [];
   for (const r of rows) {
-    const code = ticketOfRun({ launchTicket: r.ticket, parentRunId: r.parent, summary: r.summary });
+    const code = ticketOfRun({ launchTicket: r.ticket, parentRunId: r.parent, requestId: r.req, summary: r.summary });
     if (code) out.push({ id: r.id, code, ended: r.ended });
   }
   return out;

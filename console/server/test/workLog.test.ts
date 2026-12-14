@@ -105,15 +105,19 @@ describe("the work log, one record of a finish (blueprint step 4)", () => {
       const a = (await t.call("POST", "/api/assignments", { milestoneId: m.id, personaId: p.id, cadence: { type: "interval", everyMinutes: 120 } })).json;
       const wake = (await t.call("POST", "/api/runs", { assignmentId: a.id, startedAt: new Date().toISOString() })).json;
       const child = (await t.call("POST", "/api/runs", { assignmentId: a.id, parentRunId: wake.id, startedAt: new Date().toISOString(), summary: "E907-S5 step 9, the Epic book" })).json;
+      // a step run that reported, its report opening with its objective: the row is still found
+      const step = (await t.call("POST", "/api/runs", { assignmentId: a.id, parentRunId: wake.id, startedAt: new Date().toISOString(), summary: "x" })).json;
+      t.db.prepare("UPDATE runs SET ended_at = ?, outcome = 'progressed', summary = ? WHERE id = ?").run(new Date().toISOString(), "Objective: Kernel: blueprint step 6 is live (E907-S6)", step.id);
       // it ends with no finishing report of its own (the reconciler closes it): no work log row
       t.db.prepare("UPDATE runs SET ended_at = ?, outcome = 'failed' WHERE id = ?").run(new Date().toISOString(), child.id);
       const log = createWorkLog(t.db);
       expect(log.entryOf(child.id)).toBeUndefined();
       const missing = workerRunsEndedSince(t.db, new Date(Date.now() - 3_600_000).toISOString());
-      expect(missing.map((x) => [x.id, x.code])).toEqual([[child.id, "E907-S5"]]);
+      expect(missing.map((x) => [x.id, x.code]).sort()).toEqual([[child.id, "E907-S5"], [step.id, "E907-S6"]].sort());
       // the top-level wake works no ticket of its own: never on the list
       expect(missing.some((x) => x.id === wake.id)).toBe(false);
       expect(log.writeFailed({ runId: child.id, code: "E907-S5" })?.failed).toBe(true);
+      expect(log.writeFailed({ runId: step.id, code: "E907-S6" })?.failed).toBe(true);
       expect(workerRunsEndedSince(t.db, new Date(Date.now() - 3_600_000).toISOString())).toEqual([]);
     } finally {
       t.cleanup();
@@ -134,6 +138,12 @@ describe("the work log, one record of a finish (blueprint step 4)", () => {
     expect(ticketOfRun({ parentRunId: "run_p", summary: "E907-S5: Epic book live" })).toBe("E907-S5");
     expect(ticketOfRun({ parentRunId: "run_p", summary: "wake: nothing ready" })).toBeUndefined();
     expect(ticketOfRun({ summary: "E907-S5 a top-level wake" })).toBeUndefined();
+    // F71: a step run's report opens with its objective, as every report does; its row comes after
+    expect(ticketOfRun({ parentRunId: "run_p", summary: "Objective: Kernel: Keep clear priorities: blueprint step 6 is live (E907-S5), card E907-A2 asked" })).toBe("E907-S5");
+    expect(ticketOfRun({ parentRunId: "run_p", summaries: ["E907-S6 worker", "Objective: X: done, see E907-S5"] })).toBe("E907-S6");
+    expect(ticketOfRun({ parentRunId: "run_p", summary: "Objective: X: nothing named, ask E907-A2" })).toBeUndefined();
+    // the dispatch request names the row surest: a report that mentions another row first never moves it
+    expect(ticketOfRun({ parentRunId: "run_p", requestId: "E907-S7-run_p", summary: "Objective: X: step 7 live, after OX-S72" })).toBe("E907-S7");
     const f = filledFromLog({ code: "E907-S3", outcome: "progressed", done: "E907-S3 shortlist of three laptops is live", made: ["https://example.com/laptops"], needsHim: null, failed: false });
     expect(f.summary).toBe("E907-S3 shortlist of three laptops is live");
     expect(f.outcomes).toEqual([{ kind: "delivered", text: "shortlist of three laptops is live", row: "E907-S3", link: "https://example.com/laptops" }]);

@@ -6333,7 +6333,7 @@ export function createApp(
     );
     const run = store.getRun(id);
     // one record of a finish (blueprint step 4): a worker run that reports only its work log row gets its summary from it
-    const runTicket = run ? ticketOfRun({ launchTicket: getWorkerLaunch(db, id)?.ticket, parentRunId: run.parentRunId, summary: reported.summary ?? run.summary }) : undefined;
+    const runTicket = run ? ticketOfRun({ launchTicket: getWorkerLaunch(db, id)?.ticket, parentRunId: run.parentRunId, requestId: run.clientRequestId, summaries: [run.summary, reported.summary] }) : undefined;
     if (run && runTicket && reported.summary === undefined && reportedLog?.done?.trim())
       reported.summary = filledFromLog({ code: runTicket, outcome: reported.outcome ?? run.outcome, done: reportedLog.done, made: reportedLog.made ?? [], needsHim: reportedLog.needsHim ?? null, failed: false }).summary;
     const foreign = run && threadRefusal(db, worldOfRun(db, id), reported.threadId); // (audit N3)
@@ -6521,7 +6521,7 @@ export function createApp(
     let outcomesToLog = reportedOutcomes;
     if (run && finishing && !run.endedAt) {
       try {
-        const code = ticketOfRun({ launchTicket: getWorkerLaunch(db, id)?.ticket, parentRunId: run.parentRunId, summary: updated.summary });
+        const code = ticketOfRun({ launchTicket: getWorkerLaunch(db, id)?.ticket, parentRunId: run.parentRunId, requestId: run.clientRequestId, summaries: [run.summary, updated.summary] });
         if (code) {
           const q = ticketQueue.list({ open: false, test: true }).filter((x) => x.code === code).sort((x, y) => y.updatedAt.localeCompare(x.updatedAt))[0];
           const said = updated.summary ?? "";
