@@ -38,9 +38,10 @@ export interface JobRoute {
   where?(world: string, personaId?: string, box?: string): { words: string; route: string };
   /**
    * the workspace whose job servers run this milestone's wakes, when the milestone (of another world, the owner's
-   * home world) is routed there one milestone at a time; undefined = the milestone follows its own world.
+   * home world) is routed there one milestone at a time; undefined = the milestone follows its own world. `worker`:
+   * asked for one of its workers, which a wakes-only route keeps on the build line (undefined).
    */
-  boxFor?(milestoneId: string, world: string): string | undefined;
+  boxFor?(milestoneId: string, world: string, worker?: boolean): string | undefined;
   /** The console as the job's agent reaches it: the agent gateway through the job's ssh tunnel. */
   base: string;
   /** Hand one wake to a job server of the world; resolves when the job ended (never throws). */

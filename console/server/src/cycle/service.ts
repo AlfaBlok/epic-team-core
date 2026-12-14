@@ -529,15 +529,16 @@ export function createCycle(db: DB, store: Store, o: CycleOptions) {
   const holdOf = (m: Milestone) => worldHold(worldOfM(m));
   /** the world when its wakes run on its own job servers (model A), else undefined (a T3 thread, as before). */
   const jobRoute = o.jobRoute;
-  const jobWorldOf = (m: Milestone | undefined, personaId?: string): string | undefined => {
+  // `worker`: where one of its workers runs; a wakes-only sandbox milestone keeps its workers on the build line
+  const jobWorldOf = (m: Milestone | undefined, personaId?: string, worker = false): string | undefined => {
     const w = m ? worldOfM(m) : undefined;
     if (w && jobRoute?.handles(w, personaId)) return w;
     // one milestone of the home world routed to a workspace's job servers (the run stays its own world's)
     const mw = m ? (w ?? DEFAULT_TENANT) : undefined;
-    return m && mw && jobRoute?.boxFor?.(m.id, mw) ? mw : undefined;
+    return m && mw && jobRoute?.boxFor?.(m.id, mw, worker) ? mw : undefined;
   };
   /** the workspace whose job server runs this milestone's job, when routed by milestone. */
-  const boxOf = (m: Milestone, world: string): string | undefined => jobRoute?.boxFor?.(m.id, world);
+  const boxOf = (m: Milestone, world: string, worker = false): string | undefined => jobRoute?.boxFor?.(m.id, world, worker);
   /** where the world's route runs this persona's jobs (a job server, or its sandbox on a host), and the run's route. */
   // the route names a milestone-routed job's place too (its own world's sandbox, or a workspace's job server)
   const jobWhere = (world: string, personaId: string, box?: string) =>
@@ -2666,7 +2667,7 @@ export function createCycle(db: DB, store: Store, o: CycleOptions) {
     const prev = store.getRunByClientRequest(a.id, i.clientRequestId);
     if (prev) return { run: prev, replayed: true };
     const m = store.getMilestone(a.milestoneId)!;
-    const jw = jobWorldOf(m, a.personaId);
+    const jw = jobWorldOf(m, a.personaId, true);
     if (jw) return { run: launchJobWorker(a, m, parentRunId, i, jw), replayed: false }; // the world's own job servers
     t3();
     const host = workerLaunchHost();
@@ -2708,7 +2709,7 @@ export function createCycle(db: DB, store: Store, o: CycleOptions) {
   function launchJobWorker(a: Assignment, m: Milestone, parentRunId: string, i: WorkerLaunchInput, world: string): Run {
     const route = jobRoute!;
     const p = store.getPersona(a.personaId)!;
-    const box = boxOf(m, world);
+    const box = boxOf(m, world, true);
     const at = jobWhere(world, p.id, box);
     const where = at.words;
     const child = store.createRun({
