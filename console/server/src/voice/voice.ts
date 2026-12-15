@@ -15,7 +15,7 @@ import { ELEVEN_MODEL_LABEL, ELEVEN_CHECK_IN_S, type CallLang, type ElevenCalls 
 import { spanishGreeting, spanishInstructions } from "./spanish.js";
 import { HELD } from "./prepared.js";
 import { teamLink } from "../notify/notice.js";
-import { refuseUnbuilt, scopeContext, type ScopeObjective } from "../cycle/agentContext.js";
+import { refuseUnbuilt, scopeContext, stampLine, type ScopeObjective } from "../cycle/agentContext.js";
 
 /**
  * "Call the desk". the owner talks to OpenAI's realtime voice model straight from his browser (WebRTC);
@@ -431,6 +431,20 @@ export function ensureVoiceTables(db: DB): void {
   // the notes the call passed on live with its relay tool (JSON array of RelayedNote), so the whole-call post tells the
   // desk which of his points already reached it and none is handled twice .
   if (!cols.has("relays")) db.exec("ALTER TABLE voice_calls ADD COLUMN relays TEXT");
+  // the stamp line the call's instructions opened with (cycle/agentContext.ts), the step-3 count reads it;
+  // none = a call that started on typed instructions.
+  if (!cols.has("context_stamp")) db.exec("ALTER TABLE voice_calls ADD COLUMN context_stamp TEXT");
+}
+
+/** every call of every world since `since`, with its stamp: blueprint step 3 counts calls as starts too. */
+export function callStarts(db: DB, since: string): { id: string; startedAt: string; world?: string; milestoneId?: string; contextStamp?: string }[] {
+  return (db.prepare("SELECT id, started_at, tenant_id, milestone_id, context_stamp FROM voice_calls WHERE started_at >= ? ORDER BY started_at DESC LIMIT 2000").all(since) as any[]).map((r) => ({
+    id: r.id,
+    startedAt: r.started_at,
+    ...(r.tenant_id ? { world: r.tenant_id } : {}),
+    ...(r.milestone_id ? { milestoneId: r.milestone_id } : {}),
+    ...(r.context_stamp ? { contextStamp: r.context_stamp } : {}),
+  }));
 }
 
 /**
@@ -475,6 +489,8 @@ export interface VoiceCall {
   recallTokens?: number;
   /** the after-call check (what he asked, what the call did, gaps, the transcript's memory link), once it ran. */
   afterCheck?: CallCheck;
+  /** the stamp line its instructions opened with (context built by code); none = typed instructions. */
+  contextStamp?: string;
 }
 
 /** the reconnect line of a call that goes on from a cut one, in the call's language (the page says the same). */
@@ -940,6 +956,7 @@ export function createVoice(d: VoiceDeps) {
       ...(r.brief_tokens != null ? { briefTokens: r.brief_tokens } : {}),
       ...(r.recall_tokens != null ? { recallTokens: r.recall_tokens } : {}),
       ...(r.after_check ? { afterCheck: parseCheck(r.after_check) } : {}),
+      ...(r.context_stamp ? { contextStamp: r.context_stamp } : {}),
     };
   };
   const get = (id: string): VoiceCall | undefined => {
@@ -1148,7 +1165,7 @@ export function createVoice(d: VoiceDeps) {
       const id = `call_${crypto.randomBytes(4).toString("hex")}`;
       const t = iso();
       if (active()) throw new VoiceError(409, "one_call", "A call is already on (one call at a time). Hang it up first.");
-      db.prepare("INSERT INTO voice_calls (id, started_at, last_beat_at, model, session_id, tenant_id, milestone_id, brief_tokens, recall_tokens) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)").run(id, t, t, ELEVEN_MODEL_LABEL, link.agentId, world, ms, brief ? tokensOf(brief) : null, recall ? tokensOf(recall) : null);
+      db.prepare("INSERT INTO voice_calls (id, started_at, last_beat_at, model, session_id, tenant_id, milestone_id, brief_tokens, recall_tokens, context_stamp) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").run(id, t, t, ELEVEN_MODEL_LABEL, link.agentId, world, ms, brief ? tokensOf(brief) : null, recall ? tokensOf(recall) : null, stampLine(instructionsEn) ?? null);
       if (walkCards) db.prepare("UPDATE voice_calls SET inbox = ? WHERE id = ?").run(JSON.stringify(walkCards), id);
       if (objectiveCards.length) db.prepare("UPDATE voice_calls SET objectives = ? WHERE id = ?").run(JSON.stringify(objectiveCards), id);
       // each step's time in the log, so a slow start names its part (key and link, or the context read)
@@ -1160,7 +1177,7 @@ export function createVoice(d: VoiceDeps) {
     const t = iso();
     // A second Call pressed while the key was being minted: the first one wins.
     if (active()) throw new VoiceError(409, "one_call", "A call is already on (one call at a time). Hang it up first.");
-    db.prepare("INSERT INTO voice_calls (id, started_at, last_beat_at, model, session_id, tenant_id, milestone_id, brief_tokens, recall_tokens) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)").run(id, t, t, mdl, key.session?.id ?? null, world, ms, brief ? tokensOf(brief) : null, recall ? tokensOf(recall) : null);
+    db.prepare("INSERT INTO voice_calls (id, started_at, last_beat_at, model, session_id, tenant_id, milestone_id, brief_tokens, recall_tokens, context_stamp) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").run(id, t, t, mdl, key.session?.id ?? null, world, ms, brief ? tokensOf(brief) : null, recall ? tokensOf(recall) : null, stampLine(instructionsEn) ?? null);
     if (walkCards) {
       db.prepare("UPDATE voice_calls SET inbox = ? WHERE id = ?").run(JSON.stringify(walkCards), id);
       console.log(`[voice] ${id} starts with ${focus ? `the section "${focus.section}"` : "his inbox"}: ${walkCards.length} cards (~${tokensOf(pack)} tokens with the objectives)`);
@@ -1496,6 +1513,8 @@ export function createVoice(d: VoiceDeps) {
     state,
     warm,
     start,
+    /** every world's calls since `since`, each with its stamp (callStarts). */
+    starts: (since: string) => callStarts(db, since),
     beat,
     usage,
     end,

@@ -338,6 +338,61 @@ export function createLibrarian(db: DB, queue0: TicketQueue | undefined, o: { no
     return record(p, { kind: "new", target: filed.id, objectives: own, why: d.why, old });
   }
 
+  /**
+   * Blueprint step 5, iteration 2: a request of his that reached a ticket by any other way than the desk or a card note
+   * gets its ruling here. 5 of 10 of his requests filed in 24 h (15 Dec) had none: every one sat on a row an objective
+   * manager, a call's follow-up or a worker wrote straight into a spine, which the ticket watcher imports into the
+   * queue (tickets/ticketWatch.ts) with his request ids and never handed to the Librarian. So each full watcher pass
+   * hands them over (no new timer). The desk goes first: an id is ruled here only once it has waited `graceMs` with
+   * none, so the desk's own placing (it knows when he spoke) wins whenever it comes. The queue already folded or kept the
+   * row apart (its topic rules), so this records that, never files again:
+   *   joins T   another open ticket filed before this one holds the request, or it came onto T with a folded row
+   *   new T     the row was written for it
+   * Returns how many it ruled.
+   */
+  const firstSeen = new Map<string, number>();
+  function sweepFiled(o2: { days?: number; graceMs?: number } = {}): number {
+    const t = now().getTime();
+    const cut = new Date(t - (o2.days ?? 3) * 86_400_000).toISOString();
+    const grace = o2.graceMs ?? 10 * 60_000;
+    const hasRuling = db.prepare("SELECT 1 FROM librarian_ruling WHERE request = ? LIMIT 1");
+    const rows = db.prepare("SELECT key FROM ticket_queue WHERE test = 0 AND filed_at >= ? AND request_ids != '[]' ORDER BY filed_at").all(cut) as { key: string }[];
+    let open: QueueTicket[] | undefined;
+    let n = 0;
+    for (const { key } of rows) {
+      const tk = q().get(key);
+      if (!tk || tk.test) continue;
+      for (const id of tk.requestIds) {
+        if (hasRuling.get(id)) {
+          firstSeen.delete(id);
+          continue;
+        }
+        const seen = firstSeen.get(id) ?? t;
+        firstSeen.set(id, seen);
+        if (t - seen < grace) continue;
+        open ??= openTickets();
+        const earlier = open.find((x) => x.id !== tk.id && x.requestIds.includes(id) && x.filedAt < tk.filedAt);
+        const folded = !earlier && tk.also.length > 0 && !requestIdsIn(tk.title, tk.hisWords).includes(id);
+        const into = earlier ?? tk;
+        const p: IntakePoint = { request: id, words: tk.hisWords || tk.title, at: tk.filedAt, by: "him", repo: tk.repo, code: tk.code, title: tk.title };
+        const old = t - Date.parse(tk.filedAt) > OLD_AFTER_MS;
+        const objectives = objectivesOf(into.id);
+        const v = objectives.length ? o.judge?.(p.words, objectives.filter((x) => !x.startsWith("one-off: "))) : undefined;
+        const clash = v?.kind === "back" ? ` · his newest word wins over his older ruling: ${v.why.replace(/^it offers what he ruled out: /, "")}` : "";
+        if (clash) q().comment(into.id, { by: "librarian", text: `His newest word wins over his older ruling: ${v!.why.replace(/^it offers what he ruled out: /, "")}.` });
+        const why = earlier
+          ? `its request is on ${earlier.code} already; ${tk.code} was written into its spine for it too`
+          : folded
+            ? `a row of it was folded into ${tk.code}, the open ticket of its subject`
+            : `${tk.code} was written into its spine for it and the queue filed it`;
+        record(p, { kind: earlier || folded ? "joins" : "new", target: into.id, objectives, why: why + clash, old });
+        firstSeen.delete(id);
+        n++;
+      }
+    }
+    return n;
+  }
+
   /** his answer closes the clarify it answers. */
   function answer(id: number): boolean {
     return db.prepare("UPDATE librarian_ruling SET open = 0 WHERE id = ? AND kind = 'clarify'").run(id).changes > 0;
@@ -350,5 +405,5 @@ export function createLibrarian(db: DB, queue0: TicketQueue | undefined, o: { no
     (db.prepare("SELECT * FROM librarian_ruling WHERE kind = 'clarify' AND open = 1 ORDER BY id").all() as RulingRow[]).map(toRuling).filter((r) => !objective || r.objectives.includes(objective));
   const failures = (): Ruling[] => (db.prepare("SELECT * FROM librarian_ruling WHERE why = 'transcription failed' ORDER BY id").all() as RulingRow[]).map(toRuling);
 
-  return { rule, topicOf, attach: (tq: TicketQueue) => void (queue = tq), answer, rulings, openQuestions, failures, objectivesOf, evidenceOf };
+  return { rule, sweepFiled, topicOf, attach: (tq: TicketQueue) => void (queue = tq), answer, rulings, openQuestions, failures, objectivesOf, evidenceOf };
 }

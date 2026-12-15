@@ -58,6 +58,8 @@ export interface SweepCount {
   noLog?: number;
   /** rows naming a requirement of their own split off a ticket their request alone had folded them into. */
   split?: number;
+  /** blueprint step 5: requests of his on imported rows that got the Librarian's ruling this pass. */
+  ruled?: number;
 }
 
 export interface TicketWatchDeps {
@@ -118,6 +120,11 @@ export interface TicketWatchDeps {
   workLog?: WorkLog;
   /** the worker runs that ended since this time with no work log row (workLog.ts workerRunsEndedSince). */
   endedWorkers?: (since: string) => { id: string; code: string; ended: string }[];
+  /**
+   * blueprint step 5 (tickets/librarian.ts sweepFiled): each request of his on a ticket this watcher imported from a
+   * spine row gets the Librarian's ruling, once the desk had its chance. Returns how many it ruled. Absent: none of this.
+   */
+  ruleFiled?: () => number;
 }
 
 /** a ticket whose record had no card time is asked again after this long. */
@@ -631,6 +638,13 @@ export function createTicketWatch(d: TicketWatchDeps) {
     // a ticket whose own row closed while a row folded into it (by his request id) stays open: its retry works that open
     // row, never the closed one (15 Dec: four workers launched on a closed row because a ready row quoting the same
     // grant of his was folded into its ticket)
+    if (d.ruleFiled) {
+      try {
+        swept.ruled = d.ruleFiled();
+      } catch (e) {
+        err("librarian", e);
+      }
+    }
     const isClosed = (t: Ticket) => CLOSED.test((t.state || t.status || "").trim());
     const openMemberOf = (q: QueueTicket): QueueTicket => {
       const own = byKey.get(q.id);

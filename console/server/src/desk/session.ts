@@ -11,7 +11,7 @@ import { splitSince } from "./since.js";
 import { forTenant } from "../store.js";
 import type { StartGate } from "../cycle/startGate.js";
 import { type HostId, mainHost, ownerName, workerHost, hostReposRoot } from "../identity.js";
-import { refuseUnbuilt } from "../cycle/agentContext.js";
+import { refuseUnbuilt, stampSeed, type ScopeObjective } from "../cycle/agentContext.js";
 
 /**
  * The desk's replies once opened with a `Plot: …` line, a name the owner never asked for ("I never asked you for any
@@ -419,6 +419,12 @@ export interface ChatProfile {
   preferOwnerSeat?: boolean;
   /** the role its seed is stamped for (cycle/agentContext.ts): a launch whose seed has no such stamp is refused. */
   startRole?: string;
+  /**
+   * the layers its seed and updates are built on (another world's desk, a repo desk): with startRole set, the
+   * seed and each update open with the stamp (role startRole, row stampRow) and these layers; the Team desk builds its own.
+   */
+  layers?: () => { question?: string; objectives: ScopeObjective[] } | undefined;
+  stampRow?: string;
 }
 
 const rowTo = (r: any): DeskSession => ({
@@ -449,6 +455,17 @@ export function createChatSession(d: SessionDeps, profile: ChatProfile) {
   const iso = () => new Date(now()).toISOString();
   const sendWaitMs = d.sendWaitMs ?? SEND_WAIT_MS;
   const plumbing = [p.seedMarker, p.updateMarker, ...(p.plumbing ?? [])];
+  /** a chat with layers opens its seed and updates on context built by code (stampSeed); else unchanged. */
+  const built = (text: string): string => {
+    if (!p.layers || !p.startRole) return text;
+    let layers: ReturnType<NonNullable<ChatProfile["layers"]>>;
+    try {
+      layers = p.layers();
+    } catch {
+      layers = undefined;
+    }
+    return stampSeed(text, { role: p.startRole, row: p.stampRow ?? p.key, layers });
+  };
   const isPlumbing = (text: string) => plumbing.some((x) => text.startsWith(x));
 
   const current = () => liveSession(d.db, p.key);
@@ -659,7 +676,7 @@ export function createChatSession(d: SessionDeps, profile: ChatProfile) {
     // A long-lived thread holds no seat: release it right away (same as a persona's home thread).
     await dispatcher.done(pick.seat).catch(() => undefined);
     if (only && pick.seat !== only) throw new DeskError(503, "no_seat", `the seat kept for ${ownerName()} (${only}) was not given (${pick.seat})`);
-    const message = await p.seed({ persona: per, summary: old ? await summaryOf(old) : undefined });
+    const message = built(await p.seed({ persona: per, summary: old ? await summaryOf(old) : undefined }));
     if (p.startRole) refuseUnbuilt(message, p.startRole);
     let threadId: string;
     try {
@@ -923,7 +940,7 @@ export function createChatSession(d: SessionDeps, profile: ChatProfile) {
       if (slot && !slot.ok) return skipped("session start gap");
       try {
         const id = p.updateRequestId?.(s.seq) ?? `${p.key}-seed-v${p.seedVersion}-s${s.seq}`;
-        await client(s).sendToThread(s.threadId, await p.update(), id, "auto").catch((e) => {
+        await client(s).sendToThread(s.threadId, built(await p.update()), id, "auto").catch((e) => {
           if (slot?.ok) gate?.cancel(slot.token);
           throw e;
         });

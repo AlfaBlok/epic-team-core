@@ -231,6 +231,21 @@ export function scopeContext(o: {
   });
 }
 
+/**
+ * a chat's seed or update (another world's desk, a repo desk) built by code: its marker line stays first (the
+ * chat hides the seed by it), the stamp and the layers right under it, then the text the chat had before.
+ */
+export function stampSeed(text: string, o: { role: string; row: string; layers?: { question?: string; objectives: ScopeObjective[] } }): string {
+  if (builtByCode(text)) return text;
+  const nl = text.indexOf("\n");
+  const first = nl < 0 ? text : text.slice(0, nl);
+  // a seed's marker (`[repo-desk seed]`) or an update's (`[world-desk update] v21`): it stays the first line
+  const marker = /^\[[^\]\n]{1,40}\]( v\d+)?$/.test(first) ? first : undefined;
+  const rest = marker ? (nl < 0 ? "" : text.slice(nl + 1)) : text;
+  const built = scopeContext({ role: o.role, row: o.row.replace(/\s+/g, "-"), question: o.layers?.question, objectives: o.layers?.objectives ?? [], tail: [rest] });
+  return marker ? `${marker}\n${built}` : built;
+}
+
 /** the stamp line a message opens with (kept on its run), undefined for a message no code built. */
 export const stampLine = (message: string): string | undefined =>
   builtByCode(message) ? message.split("\n", 3).find((l) => l.startsWith(BUILT_BY_CODE)) : undefined;

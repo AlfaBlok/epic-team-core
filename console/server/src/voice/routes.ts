@@ -68,6 +68,15 @@ export function mountVoice(api: Hono, voice: Voice, o: { world: () => string | u
     "/voice/calls",
     guard((c) => (inWorld() ? c.json({ calls: voice.list(Number(c.req.query("limit")) || 50), state: voice.state() }) : c.json({ calls: [] }))),
   );
+  // every call of every world since ?since= with its context stamp (blueprint step 3 counts calls as starts)
+  api.get(
+    "/voice/starts",
+    guard((c) => {
+      if (!inWorld()) return c.json({ error: { code: "world_scope", message: "call starts are read on the owner's own console" } }, 403);
+      const since = c.req.query("since") || new Date(Date.now() - 24 * 3600_000).toISOString();
+      return c.json({ since, calls: voice.starts(since) });
+    }),
+  );
   // a call's whole transcript, the link in its whole-call post on the desk : his own console only.
   api.get(
     "/voice/calls/:id/transcript",

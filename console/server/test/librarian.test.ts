@@ -269,3 +269,43 @@ describe("the Librarian at intake calls the one judge (scripts/librarian.py) wit
     expect(scriptJudge(() => home)("A phone case", ["buy-house"])?.kind).toBe("save");
   });
 });
+
+describe("the Librarian at intake, every way in (blueprint step 5, every way in)", () => {
+  // 15 Dec: 5 of 10 of his requests filed in 24 h had no ruling; each sat on a row written straight into a spine
+  // (an objective manager's station, a call's follow-up), which the ticket watcher imports with his request ids.
+  it("a request on a row the watcher imported gets its ruling once the desk had its 10 minutes", () => {
+    const { lib, queue, tick } = rig();
+    queue.file({ urgent: false, repo: "acme", code: "E907-S3", title: "Audit why the steps are not live", words: "vn_0d0d0d01 his words", requestIds: ["vn_0d0d0d01"], imported: true, filedAt: "2026-12-12T16:30:00Z" });
+    expect(lib.sweepFiled()).toBe(0); // the desk goes first
+    tick(11);
+    expect(lib.sweepFiled()).toBe(1);
+    const [r] = lib.rulings({ request: "vn_0d0d0d01" });
+    expect(r.kind).toBe("new");
+    expect(r.target).toBe("acme/E907-S3");
+    expect(lib.sweepFiled()).toBe(0); // one request, one ruling
+  });
+
+  it("one request on two rows a call dispatched gets one ruling, on the first ticket filed for it", () => {
+    const { lib, queue, tick } = rig();
+    queue.file({ urgent: false, repo: "acme", code: "E907-S4", title: "First station of his call", requestIds: ["call_0e0e0e01"], imported: true, filedAt: "2026-12-12T16:00:00Z" });
+    queue.file({ urgent: false, repo: "acme", code: "E907-S5", title: "Second station of his call Req: R4", requestIds: ["call_0e0e0e01"], imported: true, filedAt: "2026-12-12T16:40:00Z" });
+    expect(lib.sweepFiled()).toBe(0);
+    tick(11);
+    expect(lib.sweepFiled()).toBe(1);
+    const [r] = lib.rulings({ request: "call_0e0e0e01" });
+    expect(r.kind).toBe("new");
+    expect(r.target).toBe("acme/E907-S4");
+  });
+
+  it("the desk's ruling, when it comes first, is kept; test tickets are never ruled", () => {
+    const { lib, queue, tick } = rig();
+    queue.file({ urgent: false, repo: "acme", code: "E907-S6", title: "His fix", requestIds: ["vn_0f0f0f01"], imported: true });
+    queue.file({ urgent: false, repo: "acme-test", code: "E907-S7", title: "canary", requestIds: ["vn_0f0f0f02"], test: true });
+    expect(lib.sweepFiled()).toBe(0);
+    lib.rule({ request: "vn_0f0f0f01", words: "fix it", at: "2026-12-12T16:59:00Z", by: "him", repo: "acme", code: "E907-S6", reading: { kind: "new", why: "the desk filed E907-S6 for it" } });
+    tick(11);
+    expect(lib.sweepFiled()).toBe(0);
+    expect(lib.rulings({ request: "vn_0f0f0f01" })).toHaveLength(1);
+    expect(lib.rulings({ request: "vn_0f0f0f02" })).toHaveLength(0);
+  });
+});

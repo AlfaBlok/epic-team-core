@@ -1,3 +1,4 @@
+import type { ScopeObjective } from "../cycle/agentContext.js";
 import { execFile } from "../spawnHost.js";
 import path from "node:path";
 import type { Milestone, Persona } from "../store.js";
@@ -32,7 +33,7 @@ export const MILESTONE_UPDATE_MARKER = "[repo-desk update]";
  * 14 =: a wheel note from the Company view, marked handled once placed;
  * 15 =: one request, one ticket row: each message of his carries a request id; it goes on exactly one row.
  */
-export const MILESTONE_SEED_VERSION = 17; // 17 = the example key result says credits we give
+export const MILESTONE_SEED_VERSION = 18; // 18 = its seed and updates open on context built by code (its world's objectives); 17 = the example key result says credits we give
 /** The bind view pasted into the seed is capped (a root spine's Current State can be long; the thread re-reads it anyway). */
 export const BIND_MAX_CHARS = 8_000;
 export const milestoneKey = (id: string) => `milestone:${id}`;
@@ -51,6 +52,8 @@ const FALLBACK_REMIT =
 
 export interface MilestoneChatDeps extends SessionDeps {
   publicUrl: string;
+  /** the layers its chat opens on (cycle/agentContext.ts): its own objective, else its world's objectives. */
+  layers?: (m: Milestone, world: string) => { question?: string; objectives: ScopeObjective[] } | undefined;
   /** the job route (a customer workspace on its own job servers chats there); default hooks.jobRoute. */
   jobRoute?: JobRoute;
   reposRoot: string;
@@ -208,6 +211,8 @@ export function createMilestoneChats(d: MilestoneChatDeps) {
         return hooks.worldPrompt(milestoneUpdateMessage(d.publicUrl, m, chat.persona().remit, intake, tenant), { tenant, personaId: chat.persona().id, consoleUrl: d.publicUrl });
       },
       unavailable: "The milestone chat needs the console's T3 connection (the cycle is off on this console).",
+      // the seed and each update open on context built by code; an unstamped seed is refused
+      ...(d.layers ? { startRole: "desk", stampRow: `repo-desk:${m.id}`, layers: () => d.layers!(m, tenant) } : {}),
     });
     chats.set(m.id, { sig, chat });
     return chat;

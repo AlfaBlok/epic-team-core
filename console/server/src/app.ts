@@ -1263,16 +1263,25 @@ export function createApp(
    * the desk's and the call voice's layers (cycle/agentContext.ts): they serve every objective, so the department is
    * his live objectives in his order with each one's answer now, and the question is his newest word on any of them.
    */
-  const scopeLayers = (): { question?: string; objectives: ScopeObjective[] } => {
-    const home = pursuits.homeDir();
-    const live = (pursuits.doc()?.pursuits ?? []).filter((p) => liveObjective(p.id));
+  const scopeLayers = (): { question?: string; objectives: ScopeObjective[] } => layersOf(pursuits, liveObjective);
+  /**
+   * the same layers for any world's or one objective's start (another world's desk and calls, a campaign or an
+   * objective call, the social briefer): that world's own live objectives (`only` narrows them to one), his newest word
+   * on them, read from that world's checkout. Never the home world's objectives on another world's start.
+   */
+  const layersOf = (
+    src: { doc(): { pursuits: { id: string; name?: string }[] } | null; homeDir(): string | undefined },
+    only: (id: string) => boolean = () => true,
+  ): { question?: string; objectives: ScopeObjective[] } => {
+    const home = src.homeDir();
+    const live = (src.doc()?.pursuits ?? []).filter((p) => (p as { active?: boolean }).active !== false && !(p as { done?: boolean }).done && only(p.id));
     const objectives = live.map((p) => {
       const answer = readWhereWeAre(home, p.id)?.answer?.replace(/\s+/g, " ").trim();
       return { id: p.id, name: p.name ?? p.id, ...(answer ? { answer } : {}) };
     });
     const names = new Map(live.map((p) => [p.id, p.name ?? p.id]));
     let newest: { words: string; said: string; on: string } | undefined;
-    for (const e of readHisWords(read.reposRoot, homeRepo())?.objectives ?? []) {
+    for (const e of (home ? readHisWords(path.dirname(home), path.basename(home)) : undefined)?.objectives ?? []) {
       const w = inForceWords(e);
       if (w?.words && names.has(e.id) && (w.said ?? "") > (newest?.said ?? "")) newest = { words: w.words, said: w.said ?? "", on: names.get(e.id)! };
     }
@@ -1705,6 +1714,8 @@ export function createApp(
     environmentId: () => cycle.hostEnvironment(mainHost()),
     ...deskHosts,
     milestone: (id) => store.getMilestone(id),
+    // a repo desk opens built by code: its own objective (home world), else its own world's objectives
+    layers: (m, world) => (world && world !== DEFAULT_TENANT ? worldLayers(world) : ((o) => (o ? layersOf(pursuits, (id) => id === o) : scopeLayers()))(objectiveFor(m).objective)),
     locate: async (m) => {
       const { loc, rel } = await spinesFor(m, 4_000);
       return { repoDir: loc?.repo.path, rel };
@@ -1851,6 +1862,8 @@ export function createApp(
     reposRoot: read.reposRoot,
     deskRepo: process.env.CONSOLE_DESK_REPO || undefined,
     environmentId: () => cycle.hostEnvironment(mainHost()),
+    // another world's desk opens built by code on that world's own objectives
+    layers: (world: string) => worldLayers(world),
     ...deskHosts,
   }) ?? ONE_TEAM_DESKS;
   if (tenancy) worldDesks.mount(api, store, attachments, deskSaid);
@@ -2323,6 +2336,8 @@ export function createApp(
     reopen: (t, why) => reopenForRequest({ reposRoot: read.reposRoot, writer: spine, wrote: dropSpines }, { repo: t.repo, ...(t.spine ? { spine: t.spine } : {}), code: t.code, title: t.title }, why),
     workLog,
     endedWorkers: (since) => workerRunsEndedSince(db, since),
+    // blueprint step 5, iteration 2: a request of his on a row written straight into a spine gets its ruling too
+    ruleFiled: () => librarian.sweepFiled(),
   });
   const ticketWatchMs = opts.ticketWatchMs ?? (opts.passive || process.env.VITEST || process.env.CONSOLE_STAGING === "1" ? 0 : 60_000);
   // E948-S294 iteration 4 (his vn_7ece2820: "so long as the database itself lives in the repo as a SQLite ... we can
@@ -4377,6 +4392,8 @@ export function createApp(
             : createVoice({
                 ...voiceBase,
                 scope: { world },
+                // built by code from this world's own objectives, never the home world's
+                layers: () => worldLayers(world),
                 // (the owner, 29 Nov: "I have the team desk manager, and I have the objective manager"): a new
                 // EpicTeam workspace's onboarding is a mode of its Team desk manager's call, never a third person to call. While
                 // the workspace is new (onboardingDue: no objective of its own yet, or its Bitwarden still to give), each call
@@ -4406,6 +4423,8 @@ export function createApp(
    * what a social world's call (its world desk's or one campaign's) knows before it starts: every campaign of the
    * world with its plan's key results, the newest daily briefing and the Strategist's daily lines, read from its repo.
    */
+  /** a world's own layers (its objectives from its own checkout); the home world's are scopeLayers. */
+  const worldLayers = (world: string) => (world === DEFAULT_TENANT ? scopeLayers() : layersOf(worldPursuits(world)));
   const worldCallKnows = (world: string) => {
     const { campaigns, repoDir } = worldCampaigns(world);
     return worldCallContext({ world: store.getTenant(world)?.name || world, campaigns, ...(repoDir ? { repoDir } : {}) });
@@ -4500,6 +4519,8 @@ export function createApp(
         eleven: campaignEleven,
         speakerVoice: (lang) => ((o) => (o ? (voiceOf(managerOfObjective(readManagers(pursuits.homeDir()), o), lang) ?? readManagerVoice(pursuits.homeDir(), lang)?.voice_id) : undefined))(oid()),
         scope: { world, milestoneId: m.id },
+        // built by code, its own objective only (a home campaign), or its own world's objectives (another world's)
+        layers: () => (world === DEFAULT_TENANT ? ((o) => (o ? layersOf(pursuits, (id) => id === o) : scopeLayers()))(oid()) : worldLayers(world)),
         // one of the owner's own milestones (a Team home card's Call) is a milestone, not a campaign.
         instructions: () => {
           const t = store.getMilestone(m.id)?.title ?? m.title;
@@ -4812,6 +4833,8 @@ export function createApp(
       throw new VoiceError(409, "marketing_eleven_only", `The ${socialProduct()} briefer runs on ElevenLabs only, and ElevenLabs calls are off on this console.`);
     },
     scope: { world: DEFAULT_TENANT },
+    // the social briefer opens built by code on the social product's own objectives (docs/totems), no other's
+    layers: () => ((ids: string[]) => layersOf(pursuits, (id) => ids.includes(id)))(totemMaps().products.find((p) => p.name === socialProduct())?.objectives ?? []),
     contextWaitMs: Number(process.env.CONSOLE_MARKETING_CONTEXT_MS) || 15_000, // the numbers wait 8 s inside it
     // the social product's desk partner, an OKR expert, too.
     instructions: () => `${marketingInstructions(readMarketingBrief())}\n${partnerRule("desk", socialProduct())}\n${switchRule(`${socialProduct()} partner`)}\nWhen he asks for the Team desk, his Team desk manager or ${boardManager(readManagers(pursuits.homeDir()))?.name ?? "the board manager"}, hand him over on this same call: switch_to with to "desk". Never say you cannot pass the call.\n${managersLine(false)}`,
@@ -4960,6 +4983,8 @@ export function createApp(
         throw new VoiceError(409, "objective_eleven_only", "An objective's call runs on ElevenLabs only, and ElevenLabs calls are off on this console.");
       },
       scope: { world: DEFAULT_TENANT },
+      // an objective's call opens built by code on that one objective
+      layers: () => layersOf(pursuits, (x) => x === id),
       instructions: () => {
         // its campaign manager's own name, when the team has one for this objective
         const who = managerOfObjective(readManagers(pursuits.homeDir()), id);
