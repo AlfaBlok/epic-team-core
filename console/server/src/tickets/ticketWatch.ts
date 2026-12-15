@@ -526,9 +526,14 @@ export function createTicketWatch(d: TicketWatchDeps) {
         // a row of the team that names a requirement of its own was folded in by its request alone (the index cut its
         // "Req:" off the title, so four follow-up tickets of one card note held their parent's card at "received"
         // and woke a worker for it): it leaves this ticket, and the next pass files it on its requirement's ticket
+        // a requirement's ticket (topic req:<X>) also lets go of a member whose own requirement is not X, or that names
+        // none: a reader row sat on a done R12 ticket by his request id alone and held it "working"
+        const ownReq = /^req:(.+)$/.exec(had.topic ?? "")?.[1];
         for (const m of had.also) {
-          const req = byKey.get(m)?.req;
+          const mt = byKey.get(m);
+          const req = mt?.req;
           if (req && had.topic !== `req:${req}` && byKey.get(had.id)?.req !== req && d.queue.split(had.id, m, `it names ${req}, a requirement of its own`)) swept.split = (swept.split ?? 0) + 1;
+          else if (mt && ownReq && req !== ownReq && d.queue.split(had.id, m, req ? `it names ${req}, not ${ownReq}` : `it names no requirement, this ticket is ${ownReq}`)) swept.split = (swept.split ?? 0) + 1;
         }
         had = d.queue.get(had.id) ?? had;
         // each member row's state now; the ticket stands at the least advanced open one (closed when all are)

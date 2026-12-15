@@ -67,9 +67,9 @@ describe("priority and effort", () => {
   });
 
   it("a rank buys its tier's effort, in plain words; parked buys none", () => {
-    expect(effortOf(1, false, doc.effort)).toMatchObject({ tier: "Top", maxWorkers: 10, wakeFactor: 2, words: "Wakes twice as often, up to 10 workers, nudged after 1 h idle." });
-    expect(effortOf(3, false, doc.effort)).toMatchObject({ tier: "High", maxWorkers: 6, words: "Wakes at the pace set, up to 6 workers, nudged after 2 h idle." });
-    expect(effortOf(4, false, doc.effort)).toMatchObject({ tier: "Low", maxWorkers: 3, words: "Wakes half as often, up to 3 workers, nudged after 6 h idle." });
+    expect(effortOf(1, false, doc.effort)).toMatchObject({ tier: "Top", maxWorkers: 10, wakeFactor: 2, words: "Wakes every 2 h, up to 10 workers, nudged after 1 h idle." });
+    expect(effortOf(3, false, doc.effort)).toMatchObject({ tier: "High", maxWorkers: 6, words: "Wakes every 6 h, up to 6 workers, nudged after 2 h idle." });
+    expect(effortOf(4, false, doc.effort)).toMatchObject({ tier: "Low", maxWorkers: 3, words: "Wakes every 6 h, up to 3 workers, nudged after 6 h idle." });
     expect(effortOf(null, true, doc.effort)).toMatchObject({ tier: "Parked", maxWorkers: 0, wakeFactor: 0 });
     expect(effortOf(500, false, doc.effort).tier).toBe("Low"); // past every tier: the last
   });

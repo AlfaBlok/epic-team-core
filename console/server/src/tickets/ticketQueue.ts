@@ -617,6 +617,11 @@ export function createTicketQueue(db: DB, o: { now?: () => Date; topicOf?: Topic
     return true;
   }
 
+  /** this row was split off that ticket once: a topic join never takes it back. */
+  function splitOff(ticket: string, member: string): boolean {
+    return !!db.prepare("SELECT 1 FROM ticket_queue_events WHERE key = ? AND why LIKE ? LIMIT 1").get(ticket, `split off ${member}:%`);
+  }
+
   /** the ticket a row belongs to: its own, or the open ticket its topic folded it into. */
   function resolve(key: string): string | undefined {
     // a row folded into another ticket (by its topic, or by a judge's fold that kept its own closed row) reads as that ticket
@@ -645,7 +650,8 @@ export function createTicketQueue(db: DB, o: { now?: () => Date; topicOf?: Topic
     if (!r && topic && !i.test) {
       // one topic, one open ticket: only an explicit topic key folds by itself (the suggester only suggests, fold() is a judge's)
       const same = db.prepare("SELECT * FROM ticket_queue WHERE topic = ? AND state != 'closed' AND test = 0 AND key != ? ORDER BY filed_at LIMIT 1").get(topic, key) as Row | undefined;
-      if (same) {
+      // a row split off that ticket never folds straight back into it on its topic: it files on its own
+      if (same && !splitOff(same.key, key)) {
         const had = json<string[]>(same.request_ids, []);
         set(same.key, {
           ...upgrade(same, !!i.urgent, t),

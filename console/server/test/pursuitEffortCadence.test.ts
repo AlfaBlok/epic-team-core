@@ -27,7 +27,14 @@ let cleanup: (() => void) | undefined;
 afterEach(() => cleanup?.());
 const node = (id: string, p: string, children: TreeNode[] = []): TreeNode => ({ key: id, id, kind: "spine", title: id, status: "active", color: "grey", path: p, children, flags: [] });
 
-function setup(effort: { parked: boolean; wakeFactor: number; maxWorkers: number; minWakeMinutes?: number; pursuitName: string } | null) {
+function setupAs(name: string, effort: Parameters<typeof setup>[0]) {
+  const t = setup(effort);
+  const p = t.store.getPersona(t.store.getAssignment(t.a.id)!.personaId)!;
+  t.store.updatePersona(p.id, { name });
+  return t;
+}
+
+function setup(effort: { parked: boolean; wakeFactor: number; everyMinutes?: number; maxWorkers: number; minWakeMinutes?: number; pursuitName: string } | null) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "console-effort-"));
   const repo = path.join(dir, "repo");
   fs.mkdirSync(path.join(repo, "docs"), { recursive: true });
@@ -47,6 +54,22 @@ function setup(effort: { parked: boolean; wakeFactor: number; maxWorkers: number
 }
 
 describe("effort follows priority in the cadence scheduler ", () => {
+  it("a rank-15 objective's 2 h team wakes once a day: due now, next in 24 h", async () => {
+    const t = setup({ parked: false, wakeFactor: 0.5, everyMinutes: 1440, maxWorkers: 3, minWakeMinutes: 15, pursuitName: "Rank 15" });
+    t.store.updateAssignment(t.a.id, { nextRunAt: new Date(Date.now() - 1000).toISOString() });
+    expect(await t.cycle.tickCadence()).toEqual([t.a.id]);
+    const next = Date.parse(t.store.getAssignment(t.a.id)!.nextRunAt!);
+    expect(next).toBeGreaterThan(Date.now() + 1439 * 60_000);
+    expect(next).toBeLessThan(Date.now() + 1441 * 60_000);
+  });
+
+  it("a Publisher keeps its catch-up pace whatever the rank", async () => {
+    const t = setupAs("Publisher", { parked: false, wakeFactor: 0.5, everyMinutes: 1440, maxWorkers: 3, minWakeMinutes: 15, pursuitName: "Rank 15" });
+    t.store.updateAssignment(t.a.id, { nextRunAt: new Date(Date.now() - 1000).toISOString() });
+    await t.cycle.tickCadence();
+    expect(Date.parse(t.store.getAssignment(t.a.id)!.nextRunAt!)).toBeLessThan(Date.now() + 121 * 60_000);
+  });
+
   it("a top pursuit's milestone wakes twice as often: the next wake is 60 min out, not 120", async () => {
     const t = setup({ parked: false, wakeFactor: 2, maxWorkers: 10, minWakeMinutes: 15, pursuitName: "First testers" });
     t.store.updateAssignment(t.a.id, { nextRunAt: new Date(Date.now() - 1000).toISOString() });

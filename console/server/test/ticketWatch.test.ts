@@ -474,4 +474,39 @@ describe("a follow-up row folded in by its request alone is split off", () => {
     expect(r.queue.get(K)).toMatchObject({ state: "in_inbox", also: [] });
     expect(r.queue.get(K)!.comments.some((c) => /Split off OX-S2: it names R12/.test(c.text))).toBe(true);
   });
+
+  it("a requirement's ticket lets go of a row that names no requirement, folded in by its request id alone", async () => {
+    // 15 Dec: a card notes reader row sat on the R12 ticket by his request id and held it "working"
+    // the Librarian: the R12 row by its requirement, the no-req row by the open ticket holding its request
+    const topicOf = (x: { title: string }) => (/vn_0b0b0b03/.test(x.title) ? "req:R12" : "");
+    const r = rig(T0, topicOf);
+    r.s.tickets = [tk({ title: "One measured fact per step (request vn_0b0b0b03)", req: "R12", state: "active", status: "active", his_words: ["vn_0b0b0b03"] })];
+    await r.watch.tick();
+    r.queue.file({ repo: "one-offs", code: "OX-S2", title: "Card notes reader, same note (request vn_0b0b0b03)", urgent: false });
+    expect(r.queue.get(K)!.also).toEqual(["one-offs/OX-S2"]);
+    r.s.tickets.push(tk({ id: "OX-S2", title: "Card notes reader, same note (request vn_0b0b0b03)", state: "active", status: "active", his_words: ["vn_0b0b0b03"] }));
+    // the R12 row is done: its ticket closes once the stray member is gone
+    r.s.tickets[0] = tk({ title: "One measured fact per step (request vn_0b0b0b03)", req: "R12", state: "done", status: "done (approved 2026-12-14)", his_words: ["vn_0b0b0b03"] });
+    r.at(2);
+    const rep = await r.watch.tick();
+    expect(rep.swept?.split).toBe(1);
+    expect(r.queue.get(K)!.also).toEqual([]);
+    expect(r.queue.get(K)!.comments.some((c) => /Split off OX-S2: it names no requirement, this ticket is R12/.test(c.text))).toBe(true);
+    // the next pass files it on its own ticket, never back into the R12 one
+    r.at(3);
+    await r.watch.tick();
+    expect(r.queue.get(K)).toMatchObject({ state: "closed", also: [] });
+    expect(r.queue.get("one-offs/OX-S2")).toMatchObject({ id: "one-offs/OX-S2" });
+  });
+
+  it("a row split off a still open requirement's ticket does not fold straight back on its topic", () => {
+    const r = rig(T0, () => "req:R12");
+    r.queue.file({ repo: "one-offs", code: "OX-S1", title: "One measured fact per step", urgent: false });
+    r.queue.file({ repo: "one-offs", code: "OX-S2", title: "Card notes reader", urgent: false });
+    expect(r.queue.get(K)!.also).toEqual(["one-offs/OX-S2"]);
+    expect(r.queue.split(K, "one-offs/OX-S2", "it names no requirement, this ticket is R12")).toBe(true);
+    const back = r.queue.file({ repo: "one-offs", code: "OX-S2", title: "Card notes reader", urgent: false });
+    expect(back.id).toBe("one-offs/OX-S2");
+    expect(r.queue.get(K)!.also).toEqual([]);
+  });
 });

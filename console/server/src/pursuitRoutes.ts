@@ -6,6 +6,7 @@ import { DEFAULT_TENANT } from "./db.js";
 import type { Cadence } from "./schemas.js";
 import type { Milestone, Store } from "./store.js";
 import { workspaceDataDir } from "./workspaceData.js";
+import { gateKindOf } from "./cycle/gateCore.js";
 import { PURSUITS_FILE, activeText, briefingText, doneText, groupText, isObjectiveGroup, OBJECTIVE_GROUPS, parkText, reorderText, scaleCadence, type PursuitsBody } from "./pursuits.js";
 
 /**
@@ -87,10 +88,12 @@ export function withMilestones(
           const teams = store
             .listAssignments({ milestoneId: hit.m.id })
             .map((a): PursuitTeam | null => {
-              const persona = store.getPersona(a.personaId)?.name;
-              if (!persona) return null;
+              const pp = store.getPersona(a.personaId);
+              const persona = pp?.name;
+              if (!pp || !persona) return null;
               const pace = paceWords(a.cadence);
-              const paceNow = !a.enabled ? "off" : eff?.parked ? "no wakes (parked)" : paceWords(scaleCadence(a.cadence, eff, eff?.minWakeMinutes));
+              // the scheduler's own rule (cycle/service.ts tickCadence): a Publisher keeps its catch-up pace
+              const paceNow = !a.enabled ? "off" : eff?.parked ? "no wakes (parked)" : gateKindOf(pp) === "publisher" ? pace : paceWords(scaleCadence(a.cadence, eff, eff?.minWakeMinutes));
               return { persona, enabled: a.enabled, ...(a.parkedAt && a.parkedReason !== "settled" ? { parked: true } : {}), pace, paceNow };
             })
             .filter((t): t is PursuitTeam => !!t)

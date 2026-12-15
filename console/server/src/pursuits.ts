@@ -110,9 +110,16 @@ export interface EffortTier {
   /** the stall watch nudges an idle epic after this many hours. */
   stallHours: number;
 }
+/** One step of the priority-cadence curve (docs/pursuits.json `effort.curve`): the ranks up to `upToRank` wake every `everyMinutes`. */
+export interface CadenceStep {
+  upToRank: number;
+  everyMinutes: number;
+}
 export interface PursuitEffort {
   tier: string;
   wakeFactor: number;
+  /** the curve's interval for this rank: an interval cadence wakes this often (replaces wakeFactor's pace when set). */
+  everyMinutes?: number;
   maxWorkers: number;
   stallHours: number;
   /** "Wakes twice as often, up to 10 workers, nudged after 1 h idle." / "Parked: no wakes, no workers." */
@@ -120,6 +127,8 @@ export interface PursuitEffort {
 }
 export interface EffortPolicy {
   tiers: EffortTier[];
+  /** rank -> wake interval, his "curve of priority and cadence". */
+  curve: CadenceStep[];
   minWakeMinutes: number;
   /** a milestone in no pursuit keeps the pace it was set to (words for the page). */
   outside: string;
@@ -322,12 +331,31 @@ export function parsePursuits(text: string): PursuitsDoc {
  * at once and how soon the stall watch nudges an idle epic. A parked pursuit gets no cadence wakes, no workers and no
  * nudges; a milestone in no pursuit keeps the pace it was set to. The file is the record (root L-45).
  */
+/**
+ * Wake cadence follows priority (his WhatsApp 23 Nov 15:25Z, Log/2026-11-24.md#^e-8b9fa2): "if something is
+ * priority 10, we don't need anybody waking up every two hours. It can wake up once a day and maybe you can define a
+ * curve of priority and cadence". The one curve, rank -> interval: his top two objectives every 2 h, ranks 3 to 9
+ * every 6 h, rank 10 and below once a day. docs/pursuits.json `effort.curve` may set other steps; this is the default.
+ */
+export const CADENCE_CURVE: CadenceStep[] = [
+  { upToRank: 2, everyMinutes: 120 },
+  { upToRank: 9, everyMinutes: 360 },
+  { upToRank: 1000, everyMinutes: 1440 },
+];
+
+/** The curve's wake interval for a rank (the last step for ranks past every step). */
+export function cadenceForRank(rank: number, curve: CadenceStep[] = CADENCE_CURVE): number {
+  const steps = curve.length ? curve : CADENCE_CURVE;
+  return (steps.find((x) => rank <= x.upToRank) ?? steps[steps.length - 1]).everyMinutes;
+}
+
 export const DEFAULT_EFFORT: EffortPolicy = {
   tiers: [
     { name: "Top", upToRank: 1, wakeFactor: 2, maxWorkers: 10, stallHours: 1 },
     { name: "High", upToRank: 3, wakeFactor: 1, maxWorkers: 6, stallHours: 2 },
     { name: "Low", upToRank: 99, wakeFactor: 0.5, maxWorkers: 3, stallHours: 6 },
   ],
+  curve: CADENCE_CURVE,
   minWakeMinutes: 15,
   outside: "A team in no pursuit keeps the pace it was set to, up to 10 workers.",
 };
@@ -345,8 +373,15 @@ export function parseEffort(v: unknown): EffortPolicy {
     const stallHours = num(x.stallHours, 0.25, 24 * 7);
     return name && upToRank && wakeFactor && maxWorkers !== undefined && stallHours ? [{ name, upToRank: Math.floor(upToRank), wakeFactor, maxWorkers: Math.floor(maxWorkers), stallHours }] : [];
   });
+  const curve = (Array.isArray(o.curve) ? o.curve : []).flatMap((t): CadenceStep[] => {
+    const x = obj(t);
+    const upToRank = num(x.upToRank, 1, 1000);
+    const everyMinutes = num(x.everyMinutes, 1, 60 * 24 * 31);
+    return upToRank && everyMinutes ? [{ upToRank: Math.floor(upToRank), everyMinutes: Math.round(everyMinutes) }] : [];
+  });
   return {
     tiers: tiers.length ? tiers.sort((a, b) => a.upToRank - b.upToRank) : DEFAULT_EFFORT.tiers,
+    curve: curve.length ? curve.sort((a, b) => a.upToRank - b.upToRank) : DEFAULT_EFFORT.curve,
     minWakeMinutes: num(o.minWakeMinutes, 1, 24 * 60) ?? DEFAULT_EFFORT.minWakeMinutes,
     outside: str(o.outside) ?? DEFAULT_EFFORT.outside,
   };
@@ -354,20 +389,20 @@ export function parseEffort(v: unknown): EffortPolicy {
 
 const PARKED_EFFORT: PursuitEffort = { tier: "Parked", wakeFactor: 0, maxWorkers: 0, stallHours: 0, words: "Parked: no wakes, no workers, no nudges." };
 
-const paceWords = (f: number) =>
-  f === 1 ? "Wakes at the pace set" : f === 2 ? "Wakes twice as often" : f > 1 ? `Wakes ${f} times as often` : f === 0.5 ? "Wakes half as often" : `Wakes ${f} times as often`;
-
+const everyWords = (m: number) => (m % 1440 === 0 ? (m === 1440 ? "Wakes once a day" : `Wakes every ${m / 1440} days`) : m % 60 === 0 ? `Wakes every ${m / 60} h` : `Wakes every ${m} min`);
 /** The effort a rank buys (last tier for ranks past every tier); parked: none. */
 export function effortOf(rank: number | null, parked: boolean, policy: EffortPolicy): PursuitEffort {
   if (parked || rank === null) return PARKED_EFFORT;
   const t = policy.tiers.find((x) => rank <= x.upToRank) ?? policy.tiers[policy.tiers.length - 1];
   const hours = t.stallHours === 1 ? "1 h" : `${t.stallHours} h`;
+  const everyMinutes = cadenceForRank(rank, policy.curve);
   return {
     tier: t.name,
     wakeFactor: t.wakeFactor,
+    everyMinutes,
     maxWorkers: t.maxWorkers,
     stallHours: t.stallHours,
-    words: `${paceWords(t.wakeFactor)}, up to ${t.maxWorkers} worker${t.maxWorkers === 1 ? "" : "s"}, nudged after ${hours} idle.`,
+    words: `${everyWords(everyMinutes)}, up to ${t.maxWorkers} worker${t.maxWorkers === 1 ? "" : "s"}, nudged after ${hours} idle.`,
   };
 }
 
@@ -379,9 +414,17 @@ export function ranksOf(doc: Pick<PursuitsDoc, "pursuits">): Map<string, number 
   return out;
 }
 
-/** A cadence scaled by the effort: an interval wakes `wakeFactor` times as often, never under `minWakeMinutes`; a fixed time stays. */
-export function scaleCadence(c: Cadence, e: Pick<PursuitEffort, "wakeFactor"> | null | undefined, minWakeMinutes = DEFAULT_EFFORT.minWakeMinutes): Cadence {
-  if (!e || c.type !== "interval" || e.wakeFactor <= 0 || e.wakeFactor === 1) return c;
+/**
+ * A cadence scaled by the effort: an interval wakes every `everyMinutes` of the priority curve when the effort carries
+ * one, else `wakeFactor` times as often, never under `minWakeMinutes`; a fixed time stays.
+ */
+export function scaleCadence(c: Cadence, e: (Pick<PursuitEffort, "wakeFactor"> & { everyMinutes?: number }) | null | undefined, minWakeMinutes = DEFAULT_EFFORT.minWakeMinutes): Cadence {
+  if (!e || c.type !== "interval") return c;
+  if (e.everyMinutes && e.everyMinutes > 0) {
+    const every = Math.max(minWakeMinutes, Math.min(60 * 24 * 31, Math.round(e.everyMinutes)));
+    return every === c.everyMinutes ? c : { type: "interval", everyMinutes: every };
+  }
+  if (e.wakeFactor <= 0 || e.wakeFactor === 1) return c;
   const every = Math.round(c.everyMinutes / e.wakeFactor);
   const floor = Math.min(minWakeMinutes, c.everyMinutes); // never faster than the floor, never slower because of it
   return { type: "interval", everyMinutes: Math.max(floor, Math.min(60 * 24 * 31, every)) };

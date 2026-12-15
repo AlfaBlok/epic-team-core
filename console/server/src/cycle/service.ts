@@ -124,7 +124,7 @@ export interface CycleOptions {
    * (null = in no pursuit: its cadence and the global ceiling as set). Parked: no cadence wakes, ceiling 0. `priority`
    * = the wake's priority lines (which epics of its repo come first, each one's ceiling).
    */
-  effortFor?: (m: Milestone) => { parked: boolean; wakeFactor: number; maxWorkers: number; minWakeMinutes?: number; pursuitName: string } | null;
+  effortFor?: (m: Milestone) => { parked: boolean; wakeFactor: number; everyMinutes?: number; maxWorkers: number; minWakeMinutes?: number; pursuitName: string } | null;
   priorityFor?: (m: Milestone) => string;
   /** the Delivery Manager's ready rows in his objectives' order (wakePrompt dispatchOrderSection); "" = none. */
   dispatchOrder?: (m: Milestone, rows: { id: string; title: string; path?: string }[]) => string;
@@ -1060,7 +1060,8 @@ export function createCycle(db: DB, store: Store, o: CycleOptions) {
       if (o.wakeHold?.(a.id)) continue; // priority mode: nextRunAt stays, it wakes when the mode ends
       const effort = effortOf(m);
       if (effort?.parked) continue; // its pursuit is parked: no cadence wakes (Run now still wakes it)
-      const cadence = scaleCadence(a.cadence, effort, effort?.minWakeMinutes); // effort follows priority
+      // wake cadence follows priority: the rank's curve interval; a Publisher keeps its catch-up pace (the posts-a-day target drives it)
+      const cadence = gateKindOf(p) === "publisher" ? a.cadence : scaleCadence(a.cadence, effort, effort?.minWakeMinutes);
       if (!a.nextRunAt) {
         store.updateAssignment(a.id, { nextRunAt: nextRunAfter(cadence, now).toISOString() });
         continue;
