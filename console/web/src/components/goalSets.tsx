@@ -1,9 +1,9 @@
 import { whoAnswers } from "@/voice/whoAnswers";
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react";
 import { ObjectiveName, productText, splitObjectiveName } from "@/components/objectiveName";
 import { useCallDock } from "@/voice/CallPanel";
 import { byRingColour } from "@/lib/ringOrder";
-import { ArrowRight, ChevronRight } from "lucide-react";
+import { ArrowDown, ArrowRight, ArrowUp, ChevronRight, GripVertical } from "lucide-react";
 import { Link, NavLink, Navigate, useLocation, useParams, useSearchParams } from "react-router-dom";
 import { api, type ChatRead, type DeskChat, type PendingItem, type ReviewItem } from "@/api";
 import { type PersonaGapsBody, type ScorecardNode, type ScorecardRow, type ScorecardRowState, type ScorecardsBody, type ScorecardWork } from "@/api/pursuit-types";
@@ -14,7 +14,7 @@ import { epicDeckHref } from "@/components/pursuitsMap";
 import { usePursuits } from "@/components/pursuits";
 import { DailyBriefingSwitch, InactiveObjectives, ObjectiveOffButton } from "@/components/objectiveSwitch";
 import { kitPursuitOf } from "@/components/socialKit";
-import { useQuery } from "@/lib/data";
+import { mutate, useQuery } from "@/lib/data";
 import { useObjectiveDesk } from "@/lib/objectiveDesk";
 import { useBlocked, useReviewCards, useStatusBatch } from "@/lib/inbox";
 import { InboxSearchProvider, useInboxSearch } from "@/lib/inboxSearch";
@@ -411,7 +411,7 @@ export function KrStrip({ rows, className, fit }: { rows: Pick<ScorecardRow, "st
   return (
     <span className={cn("flex gap-[3px]", fit ? "min-w-0 flex-nowrap" : "flex-wrap", className)} role="img" aria-label={`${rows.filter((r) => r.state === "green").length} of ${rows.length} key results green`} data-testid="kr-strip">
       {byRingColour(rows).map((r, i) => (
-        <i key={i} className={cn("block h-1.5 rounded-[1px]", fit ? "min-w-[4px] max-w-5 flex-1" : "w-5")} style={{ background: STATE_FILL[r.state] }} title={`${r.label}: ${STATE_WORD[r.state]}`} data-state={r.state} />
+        <i key={i} className={cn("block h-1.5 rounded-[1px]", fit ? "min-w-[2px] max-w-5 flex-1" : "w-5")} style={{ background: STATE_FILL[r.state] }} title={`${r.label}: ${STATE_WORD[r.state]}`} data-state={r.state} />
       ))}
     </span>
   );
@@ -1954,11 +1954,25 @@ const markDeskSeen = () => api.markChatSeen({ chat: "desk" });
  * selected at once"): one row per wheel with its traffic light, a tap opens its key results (the same sheet as inside
  * one wheel: target, status now, each opening the work under it), a tap closes it. All objectives and Pursuits use it.
  */
+/**
+ * His whole order after one listed objective moves from place `from` to place `to` of the list he sees: the objectives
+ * this list hides (another app's, parked ones, the umbrella) keep their slots, the listed ones fill theirs in the new order.
+ */
+export function reorderListed(full: string[], listed: string[], from: number, to: number): string[] {
+  const next = [...listed];
+  const [x] = next.splice(from, 1);
+  next.splice(to, 0, x);
+  const shown = new Set(listed);
+  let k = 0;
+  return full.map((id) => (shown.has(id) ? next[k++] : id));
+}
+
 export function WheelsTable({
   nodes,
   countFor,
   hrefOf = (n) => scorecardHref(n.id),
   lead,
+  reorder,
 }: {
   nodes: ScorecardNode[];
   countFor?: (id: string) => { ask: number; review: number };
@@ -1966,12 +1980,47 @@ export function WheelsTable({
   hrefOf?: (n: ScorecardNode) => string;
   /** the social skin's rows: this at the front (the campaign's number ring), and the whole row opens its page, no fold. */
   lead?: (n: ScorecardNode) => ReactNode;
+  /**
+   * up and down buttons and a drag beside each row move its priority (his voice note 23 Nov: "in the UX I
+   * should be able to drag and drop ... you should also give me, like, increased priority or decreased priority"); each
+   * move is one commit to docs/pursuits.json through POST /api/pursuits/order.
+   */
+  reorder?: boolean;
 }) {
   const [open, setOpen] = useState<Set<string>>(() => new Set());
   const [kr, setKr] = useState<Record<string, string | null>>({});
   // effort follows his order (docs/pursuits.json `effort`): each opened wheel says what its place buys it.
   const { data: pursuitsBody } = usePursuits();
   const effortOf = (id: string) => pursuitsBody?.pursuits.find((p) => p.id === id)?.effort;
+  const full = pursuitsBody?.pursuits.map((p) => p.id) ?? [];
+  // only where his order can be written: the home world's pursuits, every listed row among them, ranks on the server.
+  const canMove = !!reorder && !lead && !!pursuitsBody && pursuitsBody.pursuits.every((p) => p.rank !== undefined) && nodes.every((n) => full.includes(n.id));
+  const [local, setLocal] = useState<string[] | null>(null);
+  const [saving, setSaving] = useState<string | null>(null);
+  const [moveError, setMoveError] = useState<string | null>(null);
+  const [drag, setDrag] = useState<number | null>(null);
+  const serverListed = nodes.map((n) => n.id).join(",");
+  useEffect(() => setLocal(null), [serverListed]);
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  const shown = local ? local.map((id) => byId.get(id)).filter((n): n is ScorecardNode => !!n) : nodes;
+  const moveTo = async (from: number, to: number, what: string) => {
+    if (from === to || to < 0 || to >= shown.length) return;
+    const listed = shown.map((n) => n.id);
+    const next = [...listed];
+    next.splice(to, 0, next.splice(from, 1)[0]);
+    setLocal(next);
+    setSaving(what);
+    setMoveError(null);
+    try {
+      await mutate(() => api.reorderPursuits(reorderListed(full, listed, from, to)), "inbox");
+    } catch (e) {
+      setLocal(null);
+      setMoveError(`Not saved: ${(e as Error).message}`);
+    } finally {
+      setSaving(null);
+    }
+  };
+  const ctl = "grid h-7 w-7 place-items-center rounded-md text-muted-foreground hover:bg-accent/60 hover:text-foreground disabled:opacity-25 disabled:hover:bg-transparent";
   const toggle = (id: string) =>
     setOpen((o) => {
       const next = new Set(o);
@@ -1980,14 +2029,39 @@ export function WheelsTable({
       return next;
     });
   return (
+    <>
+    {canMove && (saving || moveError) && (
+      <p className={cn("text-sm", moveError ? "text-destructive" : "text-muted-foreground")} role="status" data-testid="wheel-move-status">
+        {moveError ?? `${saving}…`}
+      </p>
+    )}
     <ul className="overflow-hidden rounded-xl border bg-card" data-testid="all-sets-table">
-      {nodes.map((n, i) => {
+      {shown.map((n, i) => {
         const krs = keyResultsOf(n);
         const light = lightOf(krs);
         const isOpen = open.has(n.id);
         const c = countFor?.(n.id) ?? { ask: 0, review: 0 };
         return (
-          <li key={n.id} className="border-b last:border-b-0" data-testid="all-sets-row" data-set={n.id} data-state={light}>
+          <li
+            key={n.id}
+            className={cn("border-b last:border-b-0", drag === i && "opacity-50")}
+            data-testid="all-sets-row"
+            data-set={n.id}
+            data-state={light}
+            {...(canMove
+              ? {
+                  draggable: true,
+                  onDragStart: () => setDrag(i),
+                  onDragOver: (e: DragEvent) => e.preventDefault(),
+                  onDrop: (e: DragEvent) => {
+                    e.preventDefault();
+                    if (drag !== null) void moveTo(drag, i, `Moving ${titleOf(n)}`);
+                    setDrag(null);
+                  },
+                  onDragEnd: () => setDrag(null),
+                }
+              : {})}
+          >
             {/* one grid per row (the owner's phone 17 Nov: "Alignment off on the traffic's line"): [chevron][light][number
                 label goal / bars][count][arrow], every cell on the name's first line, the count slot the same width on every
                 row so the name column is too; the hover shade (only where there is a mouse, never stuck after a tap) and the
@@ -2039,6 +2113,17 @@ export function WheelsTable({
                   {c.ask > 0 && <CountPill count={c.ask} tone="needs-you" title={PILL_TITLES["needs-you"](c.ask)} />}
                   {c.review > 0 && <CountPill count={c.review} tone="review" title={PILL_TITLES.review(c.review)} />}
                 </span>
+                {canMove && (
+                  <span className="-my-1.5 flex flex-col items-center sm:flex-row sm:gap-0.5" data-testid="wheel-move">
+                    <GripVertical className="hidden h-4 w-4 cursor-grab text-muted-foreground/60 [@media(hover:hover)_and_(pointer:fine)]:block" aria-hidden />
+                    <button type="button" className={ctl} disabled={i === 0 || !!saving} onClick={() => void moveTo(i, i - 1, `Moving ${titleOf(n)} up`)} aria-label={`Increase the priority of ${titleOf(n)}`} title="Increase priority" data-testid="wheel-up">
+                      <ArrowUp className="h-4 w-4" />
+                    </button>
+                    <button type="button" className={ctl} disabled={i === shown.length - 1 || !!saving} onClick={() => void moveTo(i, i + 1, `Moving ${titleOf(n)} down`)} aria-label={`Decrease the priority of ${titleOf(n)}`} title="Decrease priority" data-testid="wheel-down">
+                      <ArrowDown className="h-4 w-4" />
+                    </button>
+                  </span>
+                )}
                 <Link to={hrefOf(n)} className="-my-2 grid h-10 w-10 place-items-center rounded-md text-muted-foreground hover:bg-accent/60 hover:text-foreground" aria-label={`Open ${titleOf(n)}`} data-testid="wheel-open">
                   <ArrowRight className="h-4 w-4" />
                 </Link>
@@ -2058,6 +2143,7 @@ export function WheelsTable({
         );
       })}
     </ul>
+    </>
   );
 }
 
@@ -2140,7 +2226,7 @@ export function GoalSetsPage() {
       {tab === "table" && <PersonaGapsLine />}
       {tab === "table" && umbrella && <UmbrellaBox n={umbrella.n} countFor={inbox.countFor} />}
       {tab === "table" && (
-        <WheelsTable nodes={listed.map((x) => x.n)} countFor={inbox.countFor} />
+        <WheelsTable nodes={listed.map((x) => x.n)} countFor={inbox.countFor} reorder />
       )}
       {tab === "table" && <InactiveObjectives />}
       {tab === "inbox" && (

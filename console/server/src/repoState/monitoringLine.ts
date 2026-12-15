@@ -28,7 +28,7 @@ export function monitorWhat(summary: string | undefined): string {
  * words (offline, down…) that would turn the line into a monitor alert for the owner; an offline egress is no action of his.
  */
 export const heldWhat = (heldOn: string) =>
-  heldOn === "credits" ? "held until the world has credits again" : `held until the ${heldOn.replace(/^egress:/, "")} egress is back`;
+  heldOn === "credits" ? "held until the workspace has credits again" : `held until the ${heldOn.replace(/^egress:/, "")} egress is back`;
 
 /** `<what> until <ISO> · next check <ISO>` (the grammar parseMonitoring reads). */
 export function monitorValue(r: MonitorReport): string {

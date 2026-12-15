@@ -47,7 +47,7 @@ export function campaignQuickStatus(
   if (as === "milestone") body = body.replace(/Other milestones \(not in focus, after the focus milestones\)/, `Other milestones (in ${ownerName()}'s priority order, focus milestones first)`);
   else
     body = body
-      .replace(/Other milestones \(not in focus, after the focus milestones\)/, "Other campaigns in this world")
+      .replace(/Other milestones \(not in focus, after the focus milestones\)/, "Other campaigns in this workspace")
       .replace(new RegExp(String.raw`Waiting on ${ownerPattern()}`, "g"), "Waiting on you")
       .replace(new RegExp(String.raw`waits on ${ownerPattern()}`, "g"), "waits on you");
   return { text: body, waiting: o.waiting.length, stuck: o.stuck.length, working: o.working.length, milestones: 1 + o.others.length };

@@ -104,7 +104,9 @@ export interface WheelLearnings {
   /** lines with a passing check; with a before and after too */
   passing?: number;
   proven?: number;
-  agents: { agent: string; name: string; kind: "persona" | "voice"; file: string; born: boolean; onWheel: boolean; lines: AgentLearning[] }[];
+  /** `own`: the objective's or campaign's own chapter, first: its spines' Operating Learnings and its
+   * written Learnings chapter; then each agent's. */
+  agents: { agent: string; name: string; kind: "persona" | "voice" | "own"; file: string; born: boolean; onWheel: boolean; lines: AgentLearning[] }[];
 }
 /** GET /api/persona-log/:wheel: every step an agent took on the wheel, what it did and why, asked by him or
  * chosen by the persona, with his label on the chosen ones. */

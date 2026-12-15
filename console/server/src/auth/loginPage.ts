@@ -64,15 +64,15 @@ export const LOGIN_PAGE = (): string => `<!doctype html>
 <body><main>
   <div class="brand"><img src="/favicon.svg" width="32" height="32" alt=""><span data-brand-name>EpicTeam</span></div>
   <section id="oauth" hidden><h1 id="oauthTitle">Log in</h1><p class="note" id="oauthNote" hidden></p><div id="oauthButtons"></div><p class="err" id="errOauth"></p><div class="or">or with email and password</div></section>
-  <form id="pick" hidden><h1>Pick a world</h1><p id="pickWho">You belong to several worlds.</p>
-    <label for="pickTenant">World</label><select id="pickTenant"></select>
+  <form id="pick" hidden><h1>Pick a workspace</h1><p id="pickWho">You belong to several workspaces.</p>
+    <label for="pickTenant">Workspace</label><select id="pickTenant"></select>
     <button type="submit">Continue</button><p class="err" id="err4"></p>
     <p><a href="/login">Sign in again</a></p>
   </form>
   <form id="login"><h1 id="loginTitle">Log in</h1>
     <label for="email">Email</label><input id="email" name="email" type="email" autocomplete="username" required>
     <label for="password">Password</label><input id="password" name="password" type="password" autocomplete="current-password" required>
-    <label for="tenant" hidden id="tenantLabel">World</label><select id="tenant" name="tenant" hidden></select>
+    <label for="tenant" hidden id="tenantLabel">Workspace</label><select id="tenant" name="tenant" hidden></select>
     <button type="submit">Log in</button><p class="err" id="err"></p>
     <p class="links" id="emailLinks" hidden><a href="#" id="toForgot">Forgot your password?</a><a href="#" id="toSignup">New here? Sign up with email</a></p>
   </form>
@@ -100,7 +100,7 @@ export const LOGIN_PAGE = (): string => `<!doctype html>
   <section id="confirm" hidden><h1>Confirming your email</h1><p class="note" id="cfNote">One moment…</p><p class="err" id="errCf"></p>
     <p class="links" id="cfBack" hidden><a href="/login" class="toLogin">Back to log in</a></p>
   </section>
-  <form id="handoff" hidden><h1>Switch world</h1>
+  <form id="handoff" hidden><h1>Switch workspace</h1>
     <p id="hoWho">Checking the switch link…</p>
     <button type="submit" id="hoGo" hidden>Continue</button><p class="err" id="err3"></p>
     <p><a href="/login">Not you? Log in instead</a></p>
@@ -204,7 +204,7 @@ export const LOGIN_PAGE = (): string => `<!doctype html>
     if ($("login").hidden === false) $("oauth").hidden = false;
     if (oauthErr) $("errOauth").textContent = OAUTH_ERRORS[oauthErr] || "Sign-in failed: " + oauthErr;
   }).catch(() => {});
-  // a login in several worlds picks one; the one-time link rides in the fragment, never sent to a server.
+  // a login in several workspaces picks one; the one-time link rides in the fragment, never sent to a server.
   const pickToken = new URLSearchParams(location.hash.slice(1)).get("pick");
   if (pickToken) {
     history.replaceState(null, "", "/login");
@@ -221,8 +221,8 @@ export const LOGIN_PAGE = (): string => `<!doctype html>
         .catch((err) => { $("err4").textContent = err.message; });
     };
   }
-  // a world switch from the other host (the team host <-> the social host) brings a one-time link.
-  // it is only read on load (who, which world); it signs in only when the person clicks Continue.
+  // a workspace switch from the other host (the team host <-> the social host) brings a one-time link.
+  // it is only read on load (who, which workspace); it signs in only when the person clicks Continue.
   // the link carries the token after "#" (never sent to a server, so no proxy log holds it); it leaves the
   // address bar and the history at once. A ?handoff= query link is not read.
   const token = new URLSearchParams(location.hash.slice(1)).get("handoff");
@@ -232,7 +232,7 @@ export const LOGIN_PAGE = (): string => `<!doctype html>
     $("login").hidden = true; $("handoff").hidden = false;
     post("/api/access/handoff/peek", { token })
       .then((j) => {
-        $("hoWho").textContent = "This link signs you in as " + j.email + " into the world " + j.tenantName + ".";
+        $("hoWho").textContent = "This link signs you in as " + j.email + " into the workspace " + j.tenantName + ".";
         $("hoGo").textContent = "Continue as " + j.email + " into " + j.tenantName;
         $("hoGo").hidden = false;
       })
@@ -291,7 +291,7 @@ export const LOGIN_PAGE = (): string => `<!doctype html>
   if (confirmToken) {
     history.replaceState(null, "", "/login");
     show("confirm");
-    // a new world can take a minute or two: the server answers 202 while it is being made, and we ask again
+    // a new workspace can take a minute or two: the server answers 202 while it is being made, and we ask again
     const ask = (n) => fetch("/api/access/email/confirm", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ token: confirmToken }) })
       .then(async (r) => {
         const j = await r.json().catch(() => ({}));
@@ -305,7 +305,7 @@ export const LOGIN_PAGE = (): string => `<!doctype html>
       });
     ask(0).catch((err) => { $("cfNote").hidden = true; $("errCf").textContent = err.message; $("cfBack").hidden = false; });
   }
-  // a Google or GitHub sign-up whose world is still being made waits here; the page asks until it is ready.
+  // a Google or GitHub sign-up whose workspace is still being made waits here; the page asks until it is ready.
   const makingToken = frag.get("making");
   if (makingToken) {
     history.replaceState(null, "", "/login");
@@ -322,7 +322,7 @@ export const LOGIN_PAGE = (): string => `<!doctype html>
         }
         if (!r.ok) throw new Error((j.error && j.error.message) || ("error " + r.status));
         clearInterval(tick);
-        $("mkNote").textContent = "Ready. Opening your world…"; $("mkTime").textContent = "";
+        $("mkNote").textContent = "Ready. Opening your workspace…"; $("mkTime").textContent = "";
         location.replace(okNext(j.next) ? j.next : "/");
       }, () => new Promise((ok) => setTimeout(ok, 3000)).then(() => { if (n > 60) throw new Error("no connection: sign in again in a few minutes, your account is kept"); return ask(n + 1); }));
     ask(0).catch((err) => { clearInterval(tick); $("mkNote").hidden = true; $("mkTime").textContent = ""; $("errMk").textContent = err.message; $("mkBack").hidden = false; });

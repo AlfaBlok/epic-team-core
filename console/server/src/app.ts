@@ -90,7 +90,7 @@ import { readBuilding } from "./building.js";
 import { repoKey } from "./adapters/repoNames.js";
 import { createPursuits, effortForSpine, epicHeading, objectiveIds, priorityLines } from "./pursuits.js";
 import { mapSection, productFor, readMaps, totemView } from "./totemMap.js";
-import { LEARNINGS_DIR, personaAgent, useLearningsHome, voiceAgentsOn, wheelLearnings } from "./learnings.js";
+import { LEARNINGS_DIR, ownLearnings, personaAgent, useLearningsHome, voiceAgentsOn, wheelLearnings, type OwnSource } from "./learnings.js";
 import { createHomeTabs, readHomeFile, readHomeWheels } from "./homeFiles.js";
 import { spawnHostStats } from "./spawnHost.js";
 import { createPlacer } from "./homePlace.js";
@@ -118,7 +118,9 @@ import { ticketIndex } from "./tickets/ticketIndex.js";
 import { anthropicRoundNamer, nameRounds } from "./tickets/roundName.js";
 import { createTicketQueue, MAX_TRIES, requestIdsIn, STEP_MIN, ticketKey, TOTAL_MIN } from "./tickets/ticketQueue.js";
 import { createTicketWatch, heldCards, workerRunOf, type TicketWatchReport } from "./tickets/ticketWatch.js";
-import { createWorkLog, filledFromLog, linksIn, ticketOfRun, WORKER_ROLE, workerRunsEndedSince, workLogPatch } from "./tickets/workLog.js";
+import { createWorkLog, filledFromLog, linksIn, ticketOfRun, WORKER_ROLE, workerRunsEndedSince, workLogPatch, type WorkLogRow } from "./tickets/workLog.js";
+import { fillWhereWeAre, writeEpicState } from "./tickets/fillFromLog.js";
+import { objectiveOfRowOrParent } from "./cycle/agentContext.js";
 import { createLibrarian, scriptJudge, type IntakePoint } from "./tickets/librarian.js";
 import { bootstrapFromFile, createTicketFileSaver, TICKET_FILE_REL, type TicketFileCommitter } from "./tickets/ticketFile.js";
 import { firstReviewStay } from "./review/inboxSince.js";
@@ -3033,7 +3035,28 @@ export function createApp(
     const onIt = (a: { objective?: string | null; milestoneId: string }) => (wheel.startsWith("milestone:") ? a.milestoneId === wheel.slice(10) : a.objective === wheel);
     const people = store.listAssignments().filter(onIt).map((a) => store.getPersona(a.personaId)).filter((p): p is NonNullable<typeof p> => !!p);
     const on = [...new Map(people.map((p) => [personaAgent(p.name), { agent: personaAgent(p.name), name: p.name, kind: "persona" as const }])).values(), ...voiceAgentsOn(wheel, totemHome())];
-    return c.json(wheelLearnings(wheel, on, totemHome() ? path.join(totemHome()!, LEARNINGS_DIR) : undefined));
+    // its own chapter: a campaign's spine, or an objective's epics, its Plan and its written Learnings chapter
+    const spine = (repo: string, file: string): OwnSource => {
+      const r = resolveRepo(read.reposRoot, repo);
+      return { repo: r?.name ?? repo, file, abs: r ? path.join(r.path, file) : undefined, kind: "spine" };
+    };
+    let own: ReturnType<typeof ownLearnings>;
+    if (wheel.startsWith("milestone:")) {
+      const m = store.getMilestone(wheel.slice(10));
+      own = m ? ownLearnings(`This campaign: ${m.title}`, [spine(m.repo, m.path)]) : undefined;
+    } else {
+      const w = wheels().one(wheel);
+      const home = totemHome();
+      const summary = `docs/objective-index/${wheel}/learnings.md`;
+      own = w
+        ? ownLearnings(`This objective: ${w.name}`, [
+            ...(home ? [{ repo: homeRepo(), file: summary, abs: path.join(home, summary), kind: "summary" as const }] : []),
+            ...w.epics.map((e) => spine(e.repo, e.path)),
+            ...(w.plan ? [spine(w.plan.repo, w.plan.path)] : []),
+          ])
+        : undefined;
+    }
+    return c.json(wheelLearnings(wheel, on, totemHome() ? path.join(totemHome()!, LEARNINGS_DIR) : undefined, own));
   });
   api.get("/persona-log/:wheel", (c) => {
     if (!homeOnly() && customerWorld(credentialWorld())) return c.json({ error: { code: "not_found" } }, 404);
@@ -3884,7 +3907,7 @@ export function createApp(
     return briefing([treeBrief(worldTree(b, DEFAULT_TENANT)), root ? bookBrief(root, { level: "the root (the whole team)" }) : null]);
   };
   const milestoneBrief = async (id: string, world: string) => {
-    if (world !== DEFAULT_TENANT) return briefing([treeBrief(worldTree(null, world), { who: "this world's", noun: "campaigns" })], "campaigns");
+    if (world !== DEFAULT_TENANT) return briefing([treeBrief(worldTree(null, world), { who: "this workspace's", noun: "campaigns" })], "campaigns");
     const b = await builtBook();
     const m = store.getMilestone(id);
     const e = m ? epicOf(b, m) : undefined;
@@ -4319,7 +4342,7 @@ export function createApp(
                 ...(ownersWorld(world) ? { lookup: async (callId: string, n: string, args: Record<string, unknown>) => (n === "switch_to" ? switchOn(`${name()} desk line`, callId, args) : noLookup()) } : {}),
                 desk: { send: (t, page, crid) => worldDesks.send(world, t, page, crid), view: () => worldDesks.view(world) },
                 quickStatus: () => worldDeskStatus(world),
-                brief: () => briefing([treeBrief(worldTree(null, world), { who: "this world's", noun: "campaigns" })], "campaigns"),
+                brief: () => briefing([treeBrief(worldTree(null, world), { who: "this workspace's", noun: "campaigns" })], "campaigns"),
                 context: () => (onboardingDue(world) ? deskOnboarding(world).context() : worldCallKnows(world)),
                 // a new team's call: the owner's earlier call asks are not theirs
                 earlier: (w: string) => (onboardingDue(world) ? "" : earlierAsksOf(w)),
@@ -6324,6 +6347,25 @@ export function createApp(
     if (raced) return c.json(withT3(raced), 200);
     return c.json(store.createRun(created), 201);
   });
+  /**
+   * the last two records of a finish: the ticket's epic state (Last attempted, Result) and its objective's
+   * where we are (one What changed line) are filled from the run's one work log row, after the report is answered.
+   */
+  const fillRecordsFromLog = async (e: WorkLogRow, q: { repo: string; spine?: string } | undefined, answer?: string) => {
+    const dir = q ? resolveRepo(read.reposRoot, q.repo)?.path : undefined;
+    try {
+      if (dir && q?.spine) {
+        const w = await writeEpicState({ writer: spine, dir, path: q.spine }, e);
+        if (w.sha) dropSpines(dir);
+        if (w.status === "failed") console.warn(`fill from log: ${e.code} epic state: ${w.reason ?? "failed"}`);
+      }
+      const objective = objectiveOfRowOrParent(dir, e.code);
+      const where = await fillWhereWeAre({ home: pursuits.homeDir(), ...(dir ? { checkout: dir } : {}), ...(objective ? { objective } : {}) }, { ...e, ...(answer ? { answer } : {}) });
+      if (!where.ok) console.warn(`fill from log: ${e.code} where we are: ${where.reason ?? "failed"}`);
+    } catch (err) {
+      console.error("fill from log:", err instanceof Error ? err.message : err); // never fails the report
+    }
+  };
   api.patch("/runs/:id", async (c) => {
     const id = c.req.param("id");
     // `review: {url, title?, ref?, commit?}` from older briefs is only a hint now (the card is the spine row).
@@ -6541,6 +6583,7 @@ export function createApp(
           if (!workLogged.existed) {
             const fill = filledFromLog(workLogged.entry);
             if (q) ticketQueue.comment(q.id, { by: "work log", text: fill.evidence });
+            if (!workLogged.entry.failed) void fillRecordsFromLog(workLogged.entry, q, reportedLog?.answer);
             if (!outcomesToLog?.length && fill.outcomes.length && updated.outcome !== "running") outcomesToLog = fill.outcomes;
           }
         }

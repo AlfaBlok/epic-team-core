@@ -710,6 +710,39 @@ describe("the key-result table of every wheel", () => {
     expect(screen.queryByTestId("wheel-idle")).toBeNull();
   });
 
+  it("up and down buttons and a drag move an objective's priority, hidden objectives keep their slots", async () => {
+    const { WheelsTable, reorderListed } = await import("@/components/goalSets");
+    // the list hides "hidden"; moving vault above launch keeps it in its own slot
+    expect(reorderListed(["launch", "hidden", "vault"], ["launch", "vault"], 1, 0)).toEqual(["vault", "hidden", "launch"]);
+    vi.spyOn(api, "listPursuits").mockResolvedValue({ staleDays: 3, pursuits: [{ id: "launch", name: "Launch", rank: 1 }, { id: "hidden", name: "Hidden", rank: 2 }, { id: "vault", name: "Vault", rank: 3 }] } as never);
+    const order = vi.spyOn(api, "reorderPursuits").mockResolvedValue({ ok: true });
+    const nodes = [BODY.nodes[0], BODY.nodes[2]];
+    render(
+      <MemoryRouter>
+        <WheelsTable nodes={nodes} reorder />
+      </MemoryRouter>,
+    );
+    const ups = await screen.findAllByTestId("wheel-up");
+    const downs = screen.getAllByTestId("wheel-down");
+    expect((ups[0] as HTMLButtonElement).disabled).toBe(true);
+    expect((downs[1] as HTMLButtonElement).disabled).toBe(true);
+    expect(ups[1].getAttribute("aria-label")).toContain("Increase the priority");
+    fireEvent.click(ups[1]);
+    await waitFor(() => expect(order).toHaveBeenCalledWith(["vault", "hidden", "launch"]));
+    // the list shows the new order at once, before the server answers back
+    expect(screen.getAllByTestId("all-sets-row").map((r) => r.dataset.set)).toEqual(["vault", "launch"]);
+    expect(screen.getAllByTestId("all-sets-row")[0].getAttribute("draggable")).toBe("true");
+    cleanup();
+    // another app's list (lead) and a list without reorder show no buttons
+    render(
+      <MemoryRouter>
+        <WheelsTable nodes={nodes} />
+      </MemoryRouter>,
+    );
+    await screen.findAllByTestId("all-sets-row");
+    expect(screen.queryByTestId("wheel-up")).toBeNull();
+  });
+
   it("one row per wheel with its traffic light; a tap opens its key results with target and status, a tap closes it", async () => {
     const { WheelsTable } = await import("@/components/goalSets");
     render(

@@ -69,7 +69,7 @@ describe("T53-S6 Skills page in a world", () => {
 
   it("removes a world skill with the world's words; a non-owner sees no buttons", async () => {
     vi.spyOn(api, "listTeamSkills").mockResolvedValue(WORLD_VIEW);
-    const remove = vi.spyOn(api, "removeTeamSkill").mockResolvedValue({ removed: "pdf", sha: "abc", detachedFrom: [], sync: [{ host: "main", ok: true, note: "linked in 1 checkout of this world" }], syncNote: "" });
+    const remove = vi.spyOn(api, "removeTeamSkill").mockResolvedValue({ removed: "pdf", sha: "abc", detachedFrom: [], sync: [{ host: "main", ok: true, note: "linked in 1 checkout of this workspace" }], syncNote: "" });
     page();
     fireEvent.click(await screen.findByLabelText("Remove pdf"));
     expect(screen.getByText(/It leaves this workspace's skills/)).toBeTruthy();

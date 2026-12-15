@@ -139,7 +139,7 @@ export function BuildingLists({ milestones = [], list }: { milestones?: Mileston
                     </span>
                   );
                 })}
-                {l.world && <span className="text-muted-foreground">· world: {l.world}</span>}
+                {l.world && <span className="text-muted-foreground">· workspace: {l.world}</span>}
               </div>
               <div className="mt-3" data-testid="building-campaigns">
                 <div className="mb-1 text-[13px] font-semibold text-foreground">Campaigns</div>

@@ -25,7 +25,7 @@ export function PursuitsListPage() {
       />
       {loading && !data && <div className="text-sm text-muted-foreground">Reading the objectives…</div>}
       {error && <div className="text-sm text-destructive">Could not read the objectives: {error.message}</div>}
-      {nodes.length > 0 && <WheelsTable nodes={nodes} countFor={inbox.countFor} />}
+      {nodes.length > 0 && <WheelsTable nodes={nodes} countFor={inbox.countFor} reorder />}
       <InactiveObjectives />
     </div>
   );

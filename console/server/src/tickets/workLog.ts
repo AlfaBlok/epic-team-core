@@ -208,6 +208,8 @@ export const workLogPatch = z
     made: z.array(z.string().max(500)).max(20).optional(),
     needsHim: z.string().max(1_000).optional(),
     chapters: z.array(z.string().max(200)).max(20).optional(),
+    /** the answer now on the ticket's objective, when this run changed it: code writes it into where we are. */
+    answer: z.string().max(1_000).optional(),
     continuations: z.array(z.unknown()).max(10).optional(),
     answers: z.array(z.unknown()).max(20).optional(),
   })

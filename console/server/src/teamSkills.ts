@@ -366,7 +366,7 @@ export function mountTeamSkills(api: Hono, o: TeamSkillsOptions) {
     return [
       bad.length
         ? { host: mainHost(), ok: false, note: bad.map((x) => x.why).join("; ") }
-        : { host: mainHost(), ok: true, note: `linked in ${dirs.length} checkout${dirs.length === 1 ? "" : "s"} of this world` },
+        : { host: mainHost(), ok: true, note: `linked in ${dirs.length} checkout${dirs.length === 1 ? "" : "s"} of this workspace` },
       { host: workerHost(), ok: true, note: "linked at the persona's next wake there" },
     ];
   };

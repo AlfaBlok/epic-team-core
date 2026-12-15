@@ -164,6 +164,80 @@ export function readRootLearnings(dir = learningsDir()): AgentLearnings | undefi
   }
 }
 
+/**
+ * An objective's or a campaign's own Learnings chapter. The owner: "where are learnings, man?", and "Show the epic
+ * learnings on the Learnings tab". What the objective learned lives where it is already written and read, never copied:
+ * the Operating Learnings of each spine that runs it (its epics, its campaign Plan; a campaign's own spine) and its
+ * written Learnings chapter (docs/objective-index/<id>/learnings.md, the summary every wake and brief of that objective
+ * reads first). Both line shapes are read: `- L-<n> (<date>) ...: <rule>` and
+ * `- L-<n> | applies when | rule | why | confirmed <date>`, each with its check, before and after under it.
+ */
+const PIPE_LINE = /^- (?:\*\*)?(L-\d+)(?:\*\*)?\s*\|\s*([^|]*)\|\s*([^|]*)(?:\|\s*([^|]*))?(?:\|\s*(.*))?$/;
+const DATE = /\d{4}-\d{2}-\d{2}/;
+export function parseSpineLearnings(text: string, from: string): Learning[] {
+  const ls = text.replace(/\r\n/g, "\n").split("\n");
+  const a = ls.findIndex((l) => l.trim() === "## Operating Learnings");
+  if (a < 0) return [];
+  const out: Learning[] = [];
+  for (let i = a + 1; i < ls.length && !ls[i].startsWith("## "); i++) {
+    const p = PIPE_LINE.exec(ls[i]);
+    const r = p ? undefined : ROOT_LINE.exec(ls[i]);
+    if (p) {
+      const when = p[2].trim();
+      out.push({ at: DATE.exec(p[5] ?? "")?.[0] ?? DATE.exec(ls[i])?.[0] ?? "", text: `${p[1]}: ${when ? `when ${when}, ` : ""}${p[3].trim()}`, from });
+      continue;
+    }
+    if (r) {
+      out.push({ at: DATE.exec(r[2])?.[0] ?? "", text: `${r[1]}: ${r[3].trim()}`, from });
+      continue;
+    }
+    const s = SUB.exec(ls[i]);
+    const last = out[out.length - 1];
+    if (s && last) {
+      if (s[1] === "check") last.check = parseCheck(s[2]);
+      else last[s[1] as "before" | "after"] = parseSeen(s[2]);
+    }
+  }
+  return out;
+}
+
+/** the written chapter summary (objective_index.py summary): a `Rewritten <date> by <run> for <row>` head, `- ` lines. */
+export function parseChapterSummary(text: string): Learning[] {
+  const head = /Rewritten (\d{4}-\d{2}-\d{2})\S* by \S+(?: for (\S+))?/.exec(text);
+  return text
+    .replace(/\r\n/g, "\n")
+    .split("\n")
+    .filter((l) => l.startsWith("- "))
+    .map((l) => ({ at: head?.[1] ?? "", text: l.slice(2).trim(), from: head?.[2] ? `its Learnings chapter, ${head[2]}` : "its Learnings chapter" }));
+}
+
+/** one spine or chapter file the own chapter reads: where it lives (repo and path) and its absolute path on this host. */
+export interface OwnSource {
+  repo: string;
+  file: string;
+  abs?: string;
+  kind: "spine" | "summary";
+}
+/** the objective's (or campaign's) own chapter as one Learnings entry, first on its tab; undefined when it has no source. */
+export function ownLearnings(name: string, sources: OwnSource[]): (AgentLearnings & { name: string; kind: "own"; onWheel: true }) | undefined {
+  if (!sources.length) return undefined;
+  const lines: Learning[] = [];
+  const seen = new Set<string>();
+  for (const s of sources) {
+    if (!s.abs || seen.has(s.abs)) continue;
+    seen.add(s.abs);
+    let text = "";
+    try {
+      text = fs.readFileSync(s.abs, "utf8");
+    } catch {
+      continue;
+    }
+    lines.push(...(s.kind === "summary" ? parseChapterSummary(text) : parseSpineLearnings(text, `${s.repo} ${s.file}`)));
+  }
+  const files = sources.map((s) => `${s.repo} ${s.file}`);
+  return { agent: "own", name, kind: "own", onWheel: true, born: lines.length > 0, file: files.join(" · "), lines: [...lines].reverse() };
+}
+
 /** every agent's chapter in the directory (for the Learnings tab). */
 export function listLearnings(dir = learningsDir()): AgentLearnings[] {
   if (!dir || !fs.existsSync(dir)) return [];
@@ -213,9 +287,9 @@ export function voiceLearningLines(l: AgentLearnings, lang?: string): string[] {
   ];
 }
 
-/** the Learnings tab of one wheel: the chapters of the agents on it first (its personas, its voice agents whose record
+/** the Learnings tab of one wheel: its own chapter (ownLearnings), then the chapters of the agents on it (its personas, its voice agents whose record
  * names this objective), then every other agent's, each with its lines newest first. */
-export function wheelLearnings(wheel: string, onWheel: { agent: string; name: string; kind: "persona" | "voice" }[], dir = learningsDir()) {
+export function wheelLearnings(wheel: string, onWheel: { agent: string; name: string; kind: "persona" | "voice" }[], dir = learningsDir(), own?: ReturnType<typeof ownLearnings>) {
   const all = listLearnings(dir);
   const seen = new Set<string>();
   const mine = onWheel.map((a) => {
@@ -226,7 +300,8 @@ export function wheelLearnings(wheel: string, onWheel: { agent: string; name: st
   const root = readRootLearnings(dir);
   const rootRow = root && root.lines.length ? [{ ...root, name: "Root spine: every agent", kind: "persona" as const, onWheel: false, lines: [...root.lines].reverse() }] : [];
   const rest = all.filter((l) => !seen.has(l.agent)).map((l) => ({ ...l, name: l.agent, kind: (/-(receptionist|boss|ours|sales|setup)$/.test(l.agent) ? "voice" : "persona") as "persona" | "voice", onWheel: false, lines: [...l.lines].reverse() }));
-  const agents = [...mine, ...rest, ...rootRow];
+  // the objective's (or campaign's) own chapter first: what it learned, then what each agent on it learned
+  const agents = [...(own ? [own] : []), ...mine, ...rest, ...rootRow];
   const every = agents.flatMap((a) => a.lines);
   return {
     wheel,

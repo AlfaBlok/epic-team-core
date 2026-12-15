@@ -61,6 +61,7 @@ export function LearningsTab({ wheel }: { wheel: string }) {
   if (error) return <ErrorBox error={error} />;
   if (loading || !data) return <Loading />;
   const mine = data.agents.filter((a) => a.onWheel);
+  const own = data.agents.find((a) => a.kind === "own");
   const shown = all || !mine.length ? data.agents : mine;
   const lessons = shown.reduce((n, a) => n + a.lines.length, 0);
   const every = shown.flatMap((a) => a.lines);
@@ -70,13 +71,15 @@ export function LearningsTab({ wheel }: { wheel: string }) {
     <section className="grid min-w-0 gap-4" data-testid="learnings-tab" data-wheel={wheel} data-agents={shown.length}>
       <div className="grid gap-1 rounded-xl border bg-card p-4" data-testid="learnings-answer">
         <p className="text-lg font-medium">
-          {shown.length} agent{shown.length === 1 ? "" : "s"}, {lessons} learning{lessons === 1 ? "" : "s"}
+          {own
+            ? `${own.lines.length} learned by this one, ${lessons - own.lines.length} by ${shown.length - 1} agent${shown.length - 1 === 1 ? "" : "s"}`
+            : `${shown.length} agent${shown.length === 1 ? "" : "s"}, ${lessons} learning${lessons === 1 ? "" : "s"}`}
         </p>
         <p className="text-sm" data-testid="learnings-proven">
           {proven} proven: a passing check and a before and after. {passing} of {lessons} have a passing check.
         </p>
         <p className="text-sm text-muted-foreground">
-          Every agent is born with this chapter. Each wake, and each voice call's build, reads its newest lines first.
+          {own ? "First what this one learned, then each agent. " : ""}Every agent is born with this chapter. Each wake, and each voice call's build, reads its newest lines first.
         </p>
       </div>
       {mine.length > 0 && (
@@ -90,7 +93,13 @@ export function LearningsTab({ wheel }: { wheel: string }) {
             <div className="flex flex-wrap items-baseline justify-between gap-2">
               <p className="font-medium">{a.name}</p>
               <p className="text-xs text-muted-foreground">
-                {a.kind === "voice" ? "Voice agent" : "Persona"} · <code className="break-all">{a.file}</code>
+                {a.kind === "own" ? (
+                  <span title={a.file}>Its own learnings · read from {a.file.split(" · ").length} file{a.file.split(" · ").length === 1 ? "" : "s"}</span>
+                ) : (
+                  <>
+                    {a.kind === "voice" ? "Voice agent" : "Persona"} · <code className="break-all">{a.file}</code>
+                  </>
+                )}
               </p>
             </div>
             {a.lines.length ? (

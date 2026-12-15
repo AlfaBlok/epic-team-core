@@ -137,7 +137,7 @@ describe("T53-S6 a world's own skills", () => {
 
     const a = await t.call("POST", "/api/team-skills", t.who.tOwner, { url, commit: SHA2 });
     expect(a.status).toBe(201);
-    expect(a.json).toMatchObject({ action: "added", push: "pushed", sync: [{ host: "main", ok: true, note: "linked in 1 checkout of this world" }, { host: "worker" }] });
+    expect(a.json).toMatchObject({ action: "added", push: "pushed", sync: [{ host: "main", ok: true, note: "linked in 1 checkout of this workspace" }, { host: "worker" }] });
     expect(t.worldManifest(T).skills.map((s: TeamSkill) => s.name)).toEqual(["pdf"]);
     expect(git(t.origin, "log", "--format=%s", "main").split("\n")[0]).toBe(`World skills: add pdf @ ${SHA2.slice(0, 12)} (owner, via console)`);
     expect(JSON.parse(fs.readFileSync(path.join(t.lib, "skills/team-skills.json"), "utf8")).skills).toHaveLength(1);
