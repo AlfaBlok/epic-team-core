@@ -628,6 +628,17 @@ export function createTicketWatch(d: TicketWatchDeps) {
         err("work log", e);
       }
     }
+    // a ticket whose own row closed while a row folded into it (by his request id) stays open: its retry works that open
+    // row, never the closed one (15 Dec: four workers launched on a closed row because a ready row quoting the same
+    // grant of his was folded into its ticket)
+    const isClosed = (t: Ticket) => CLOSED.test((t.state || t.status || "").trim());
+    const openMemberOf = (q: QueueTicket): QueueTicket => {
+      const own = byKey.get(q.id);
+      if (!own || !isClosed(own)) return q;
+      const open = q.also.map((m) => byKey.get(m)).filter((t): t is Ticket => !!t && !isClosed(t));
+      const pick = open.find((t) => observedState(t, undefined, undefined, at.getTime()) === "received") ?? open[0];
+      return pick ? { ...q, repo: pick.repo, code: pick.id, spine: pick.spine ?? undefined, title: pick.title ?? q.title } : q;
+    };
     // b. the deadlines: urgent first. The pass only decides; the action itself (a worker launch, a git pull, a wake)
     // runs behind it, one at a time (after a restart these waited inside the pass, 7 s on average)
     for (const q of d.queue.due(at)) {
@@ -642,14 +653,14 @@ export function createTicketWatch(d: TicketWatchDeps) {
         }
         // a retry is briefed only with his words still open: a request whose card already reached him never restarts a round
         const words = openWords(x.row, at.getTime());
-        const row = words === x.row.hisWords ? x.row : { ...x.row, hisWords: words };
+        const row = openMemberOf(words === x.row.hisWords ? x.row : { ...x.row, hisWords: words });
         if (q.state === "received") later(q.id, () => d.queueRow(row));
         else if (q.state === "working") {
-          const t = byKey.get(q.id);
+          const t = byKey.get(ticketKey(row.repo, row.code));
           const waits = t ? stageOfTicket(t) === "stuck" : false; // it waits on an answer: the retries count, no new worker
           // a lease still running on the row: a run the console did not launch (a thread, a manager) may hold it
           const leased = q.leaseUntil ? Date.parse(/T\d\d:\d\d$/.test(q.leaseUntil) ? `${q.leaseUntil}Z` : q.leaseUntil) > at.getTime() : false;
-          if (!waits && !leased && !d.runOf(q.repo, q.code)?.alive) later(q.id, () => d.queueRow(row));
+          if (!waits && !leased && !d.runOf(row.repo, row.code)?.alive) later(q.id, () => d.queueRow(row));
         } else if (q.state === "answer_ready" && heldNow.has(q.id)) later(q.id, () => d.queueRow(row)); // the held card is fixed by its worker
         else if (q.state === "answer_ready") later(q.id, () => d.refresh(x.row));
       } catch (e) {

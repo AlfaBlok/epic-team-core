@@ -354,6 +354,33 @@ describe("the ticket watcher (E948-S294)", () => {
     expect(r.queue.get(K)!.state).toBe("closed");
   });
 
+  it("a deadline retry on a ticket whose own row closed works its open folded row, never the closed one", async () => {
+    const r = rig(T0, (x) => (/phone/i.test(x.title) ? "phone" : ""));
+    const codes: string[] = [];
+    const w = createTicketWatch({ queue: r.queue, tickets: () => r.s.tickets, cards: async () => new Map(), runOf: () => undefined, queueRow: async (t) => void codes.push(t.code), refresh: async () => {}, wake: async () => {}, now: () => new Date(Date.now()) });
+    r.s.tickets = [tk({ title: "URGENT: phone list", state: "review", status: "review" })];
+    await r.watch.tick();
+    r.s.cards.set(K, { id: "rv_1", inInbox: true });
+    r.s.tickets.push(tk({ id: "OX-S2", title: "URGENT: phone stock", made: "2026-12-07T20:01Z" }));
+    r.at(2);
+    await r.watch.tick();
+    r.s.tickets[0] = tk({ title: "URGENT: phone list", state: "done (no confirm: moved)", status: "done (no confirm: moved)" });
+    r.s.cards.clear();
+    r.at(3);
+    await r.watch.tick();
+    expect(r.queue.get(K)).toMatchObject({ state: "received", also: ["one-offs/OX-S2"] });
+    const due = Date.parse(r.queue.get(K)!.deadlineAt ?? r.queue.get(K)!.dueAt) + 60_000;
+    const vi = await import("vitest");
+    vi.vi.useFakeTimers({ now: due, toFake: ["Date"] });
+    try {
+      await w.tick();
+      await w.settled();
+    } finally {
+      vi.vi.useRealTimers();
+    }
+    expect(codes).toEqual(["OX-S2"]);
+  });
+
   it("follow-up rows are never folded by the watcher: each keeps its ticket until a judge folds it", async () => {
     const r = rig();
     r.s.tickets = [
