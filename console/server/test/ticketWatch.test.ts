@@ -217,6 +217,18 @@ describe("the ticket watcher (E948-S294)", () => {
     }
   });
 
+  it("a plain waits word takes its ask code from Depends On", () => {
+    // Status plain `blocked`, its ask only in Depends On (the index keeps a JSON list)
+    expect(waitsOnHimOf({ state: "blocked", status: "blocked", deps: '["EPIC-907-A1"]' })).toBe("EPIC-907-A1");
+    expect(waitsOnHimOf({ state: "blocked", status: "blocked", deps: "EPIC-907-A1" })).toBe("EPIC-907-A1");
+    // a row, not an ask, waits on the team
+    expect(waitsOnHimOf({ state: "blocked", status: "blocked", deps: '["E907-S3"]' })).toBeUndefined();
+    // the status's own ask code still wins, and a row not waiting never reads deps
+    expect(waitsOnHimOf({ state: "waiting", status: "waiting (waits on E907-A2)", deps: '["EPIC-907-A1"]' })).toBe("E907-A2");
+    expect(waitsOnHimOf({ state: "ready", status: "ready", deps: '["EPIC-907-A1"]' })).toBeUndefined();
+    expect(waitsOnHimOf({ state: "blocked", status: "blocked", deps: null })).toBeUndefined();
+  });
+
   it("answer_ready past 4 minutes refreshes its checkout; in_inbox stops the clock and stamps inbox_at once", async () => {
     const r = rig();
     r.s.tickets = [tk({ state: "review", status: "review" })];

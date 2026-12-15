@@ -256,10 +256,12 @@ const namesOwner = (s: string): boolean => {
   const first = /^the\b/i.test(name) ? "" : name.split(/\s+/)[0];
   return !!first && first.length > 2 && new RegExp(`\\b${first.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(s);
 };
-export function waitsOnHimOf(t: Pick<Ticket, "state" | "status"> | undefined): string | undefined {
+export function waitsOnHimOf(t: (Pick<Ticket, "state" | "status"> & { deps?: string | null }) | undefined): string | undefined {
   const s = (t?.status || t?.state || "").trim();
   if (!WAITS_WORD.test(s)) return undefined;
-  const code = ASK_CODE.exec(s)?.[0];
+  // a plain `blocked` whose ask sits only in Depends On waits on that ask too (15 Dec: such a row held its ticket
+  // working through 3 missed deadlines, re-woken as stuck)
+  const code = ASK_CODE.exec(s)?.[0] ?? ASK_CODE.exec(t?.deps || "")?.[0];
   if (code) return code;
   return HIS.test(s) || namesOwner(s) ? "his answer" : undefined;
 }
