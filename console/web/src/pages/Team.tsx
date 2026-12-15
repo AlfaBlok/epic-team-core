@@ -25,7 +25,7 @@ import { Empty, ErrorBox, Loading, OutcomeBadge, PageHeader, PHONE_TAP, RelTime 
 import { WaitingOnYou } from "@/components/waiting";
 import { ClosedGoalsFold, InboxDecisions, InboxDoneForReview, InboxSnoozedReviews, InboxUrgent } from "@/components/review";
 import { InboxInProgress } from "@/components/inProgress";
-import { FoldSection, InboxPlace, LandFolded, useSectionOpen } from "@/components/homeSection";
+import { FoldSection, InboxPlace, InboxSortScope, LandFolded, useSectionOpen } from "@/components/homeSection";
 import { useInboxPlace } from "@/lib/inboxPlace";
 import { InboxNewLine } from "@/components/InboxNewLine";
 import { SavedCopyLine } from "@/components/SavedCopyLine";
@@ -432,9 +432,11 @@ export function TeamPage({
           {/* (the owner 16 Nov 20:27Z: "I don't want to add more sections!!! It should just be at the top on blocked
               waiting for me or top done waiting for your review"): a ready or deadline card leads its own section, a
               question on what comes first leads Blocked on you; no section of their own, every section folds alike. */}
-          {only !== "goals" && <InboxShowFilter show={show} onChange={setShow} />}
+          {/* the owner 15 Dec: one sort for every section, its picker on the Show line */}
+          {only !== "goals" && <InboxSortScope>
+          <InboxShowFilter show={show} onChange={setShow} />
           {/* the owner: the same few sections as EpicTeam's Inbox, all folded when it opens. */}
-          {only !== "goals" && <InboxPlace.Provider value={only === "inbox" ? inboxPlace.place : undefined} key={only === "inbox" ? inboxPlace.visit : undefined}><LandFolded.Provider value={only === "inbox"}><SlotStack name="social-inbox">
+          <InboxPlace.Provider value={only === "inbox" ? inboxPlace.place : undefined} key={only === "inbox" ? inboxPlace.visit : undefined}><LandFolded.Provider value={only === "inbox"}><SlotStack name="social-inbox">
             {/* E948-S132 (vn_a80780bd): Urgent, the very top of his inbox, above every section; not drawn when empty. */}
             {(keeps.blocked || keeps.review) && (
               <Slot name="social-urgent" fallback={0}>
@@ -493,7 +495,8 @@ export function TeamPage({
                 <InboxSnoozedReviews />
               </Slot>
             )}
-          </SlotStack></LandFolded.Provider></InboxPlace.Provider>}
+          </SlotStack></LandFolded.Provider></InboxPlace.Provider>
+          </InboxSortScope>}
           {only !== "goals" && !inboxPage && <ChatsWaitingLine className="mb-3 rounded-lg border bg-card px-3 py-2 text-sm" />}
           {only !== "inbox" && only !== "goals" && <NewApplications />}
           {/* the phone Home (the owner, "on the mobile, it's just a total mess"): Home is the
@@ -521,6 +524,8 @@ export function TeamPage({
           {/* every section fetches at once and shows top to bottom (each once it and all above it are in, the
               next one holding its place with a shimmer), so one that lands late never pushes what is on screen. */}
           <InboxSearchProvider>
+          {/* (the owner 15 Dec, vn_6d4ca1f6, "Can the sorting apply to all sections?"): one sort, its picker on the Show line */}
+          <InboxSortScope>
           {/* the owner ("land with everything collapsed, and then I expand where I want to look at"). */}
           <InboxPlace.Provider value={inboxPlace.place} key={inboxPlace.visit}>
           <LandFolded.Provider value>
@@ -600,6 +605,7 @@ export function TeamPage({
           </SlotStack>
           </LandFolded.Provider>
           </InboxPlace.Provider>
+          </InboxSortScope>
           </InboxSearchProvider>
         </>
       ) : (

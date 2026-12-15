@@ -55,14 +55,21 @@ export function useSectionOpen(key: string | undefined, byDefault = true, lead =
 }
 
 /**
- * each Team home section's own sort: highest priority (the server's milestone order; the
- * default), most recent (newest first) or longest standing (oldest first). Kept per section in localStorage.
+ * the Inbox's one sort (the owner 15 Dec, vn_6d4ca1f6: "Can the sorting apply to all sections? ... I put most
+ * recent ... I want the latest at the top"): highest priority (the server's milestone order; the default), most recent
+ * (newest first) or longest standing (oldest first). One choice for every section, kept in localStorage as
+ * `teamHome.sort.inbox`; inside InboxSortScope every section's useSectionSort reads and sets that one choice and the
+ * sections draw no picker of their own (the one picker sits on the Show line). Outside it a list keeps its own.
+ *
+ *   Show  All Blocked Review …                 Sort [Most recent ▾]
+ *   ▸ Urgent  ▸ Blocked on you  ▸ Decisions  ▸ Done …   ← every one newest first
  */
 export type SectionSort = "priority" | "recent" | "oldest";
 export const SORT_LABELS: Record<SectionSort, string> = { priority: "Highest priority", recent: "Most recent", oldest: "Longest standing" };
 const SORT_STORE = "teamHome.sort.";
+export const INBOX_SORT_KEY = "inbox";
 const isSort = (v: unknown): v is SectionSort => v === "priority" || v === "recent" || v === "oldest";
-export function useSectionSort(key: string | undefined): [SectionSort, (s: SectionSort) => void] {
+function useStoredSort(key: string | undefined): [SectionSort, (s: SectionSort) => void] {
   const [sort, setSort] = useState<SectionSort>(() => {
     if (!key) return "priority";
     try {
@@ -83,19 +90,47 @@ export function useSectionSort(key: string | undefined): [SectionSort, (s: Secti
   };
   return [sort, set];
 }
+const InboxSortContext = createContext<[SectionSort, (s: SectionSort) => void] | undefined>(undefined);
+/** every section inside shares one sort, the one picker on the Show line (InboxSortControl). */
+export function InboxSortScope({ children }: { children: ReactNode }) {
+  const value = useStoredSort(INBOX_SORT_KEY);
+  return <InboxSortContext.Provider value={value}>{children}</InboxSortContext.Provider>;
+}
+/** the Inbox's one sort, undefined outside InboxSortScope. */
+export const useInboxSort = () => useContext(InboxSortContext);
+export function useSectionSort(key: string | undefined): [SectionSort, (s: SectionSort) => void] {
+  const shared = useContext(InboxSortContext);
+  const own = useStoredSort(shared ? undefined : key);
+  return shared ?? own;
+}
 
-/** Stable sort by `sort`: priority keeps the given (server) order; dated sorts put undated items last, ties in given order. */
-export function sortSection<T>(items: T[], sort: SectionSort, dateOf: (i: T) => string | undefined): T[] {
+/**
+ * Stable sort by `sort`: priority keeps the given (server) order; dated sorts put undated items last, ties in given
+ * order. `dateOf` gives an ISO time or a number (ms), so a card can rank by the very age it shows.
+ */
+export function sortSection<T>(items: T[], sort: SectionSort, dateOf: (i: T) => string | number | null | undefined): T[] {
   if (sort === "priority") return items;
   const dir = sort === "recent" ? -1 : 1;
+  const at = (v: string | number | null | undefined) => (typeof v === "number" ? v : v ? Date.parse(v) : NaN);
   return items
-    .map((it, i) => ({ it, i, t: dateOf(it) ? Date.parse(dateOf(it)!) : NaN }))
+    .map((it, i) => ({ it, i, t: at(dateOf(it)) }))
     .sort((a, b) => (isNaN(a.t) ? (isNaN(b.t) ? a.i - b.i : 1) : isNaN(b.t) ? -1 : dir * (a.t - b.t) || a.i - b.i))
     .map((x) => x.it);
 }
 
 /** The section's sort picker (a native select: the phone's own picker). */
 export function SortControl({ value, onChange, testId }: { value: SectionSort; onChange: (s: SectionSort) => void; testId: string }) {
+  // inside the Inbox's one sort a section draws no picker of its own: the one on the Show line sorts them all
+  if (useContext(InboxSortContext)) return null;
+  return <SortPicker value={value} onChange={onChange} testId={testId} />;
+}
+/** the Inbox's one picker, for every section at once; nothing outside InboxSortScope. */
+export function InboxSortControl() {
+  const shared = useContext(InboxSortContext);
+  if (!shared) return null;
+  return <SortPicker value={shared[0]} onChange={shared[1]} testId="inbox" />;
+}
+function SortPicker({ value, onChange, testId }: { value: SectionSort; onChange: (s: SectionSort) => void; testId: string }) {
   return (
     <label className="ml-auto flex items-center gap-1 text-xs text-muted-foreground">
       <span className="sr-only sm:not-sr-only">Sort</span>

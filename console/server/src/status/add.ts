@@ -215,6 +215,13 @@ export interface AddOptions {
   deskAsk?: (chat: string) => Promise<{ text: string; at: string; request?: string } | string>;
   /** a milestone chat's Add (its X-Console-Run header) passing the owner's words from ITS thread: true (or his message's request id) when they are his. */
   chatSaid?: (header: string | undefined, chat: string) => Promise<boolean | string>;
+  /**
+   * a world's own desk (X-Console-Run `world-desk:<w>`, with w's own token) passing the owner's words from ITS thread, for a
+   * milestone of world w: undefined when the caller is no world desk, else whether the words are his (or his message's
+   * request id). The owner's words, left on a world's own desk: "I can really leave like a lot of work, ideas, and possibilities,
+   * and that the thing goes towards it." The same Add, ready row and queued worker as the Team desk's; only the thread his words are checked in differs.
+   */
+  worldDeskSaid?: (header: (name: string) => string | undefined, milestoneId: string, chat: string) => Promise<{ world: string; said: boolean | string } | undefined>;
   /** wake the milestone's Delivery manager after a ready Add (approvals.ts wakeDeliveryManager). */
   wake?: (m: Milestone, instructions: string) => Promise<{ runId: string } | { error: string } | undefined>;
   /** how long the Add's answer waits for that wake (default 3 s): past it the wake goes on in the background and the
@@ -342,8 +349,16 @@ export const treeAddsBusy = (): number => addsInFlight;
 
 export function mountTreeAdd(api: Hono, o: AddOptions) {
   /** the owner's page (the Mark wall), or the Team desk with his words from his newest desk message; else an agent's draft. */
-  const askerOf = async (header: (name: string) => string | undefined, input: AddInput): Promise<Asker> => {
+  const askerOf = async (header: (name: string) => string | undefined, input: AddInput, milestoneId: string): Promise<Asker> => {
     if (!notJordi(header)) return { owner: true, via: "console page" };
+    // a world's own desk: his words from ITS thread make the row ready, like the Team desk's Add
+    const world = o.worldDeskSaid && !header("x-run-id") ? await o.worldDeskSaid(header, milestoneId, input.chat ?? "") : undefined;
+    if (world) {
+      if (!world.said) return { owner: false, why: `not ${ownerName()}'s own words in the ${world.world} desk chat: only his own ask is ready (L-37)` };
+      return choosesDraft(input.chat!)
+        ? { owner: false, why: `${ownerName()} said to just register it` }
+        : { owner: true, via: `${world.world} desk`, quote: deskQuote(input.chat!), ...(typeof world.said === "string" ? { request: world.said } : {}) };
+    }
     if (deskOnly(header)) {
       // A milestone chat passes his words from its own thread (the same check as an answer it registers).
       const said = input.chat && !header("authorization") && !header("x-run-id") && o.chatSaid ? await o.chatSaid(header("x-console-run"), input.chat) : false;
@@ -388,7 +403,7 @@ export function mountTreeAdd(api: Hono, o: AddOptions) {
     // the Team desk filing his words as a new row or epic says first that no ticket we have holds them.
     const header = (n: string) => c.req.header(n);
     const needsMatch = !!input.chat && input.kind !== "done_means" && notJordi(header) && !deskOnly(header);
-    const asker = await askerOf(header, input);
+    const asker = await askerOf(header, input, m.id);
     const ready = asker.owner && !input.draft;
     const draftWhy = !asker.owner ? asker.why : input.draft ? `${ownerName()} chose “just register it”` : undefined;
     const after = async (ids: string, where: string, row?: { ref: string; why: "added" | "placed"; sha?: string }) => {

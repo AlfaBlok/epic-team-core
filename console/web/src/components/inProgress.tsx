@@ -7,7 +7,7 @@ import { ChevronRight } from "lucide-react";
 import { RelTime } from "@/components/common";
 import { cn } from "@/lib/utils";
 import { ThoughtBox } from "@/components/afterClose";
-import { FoldSection, useSectionOpen } from "@/components/homeSection";
+import { FoldSection, sortSection, useSectionOpen, useSectionSort } from "@/components/homeSection";
 import { useSlotReady } from "@/components/slot";
 import { saysNeedle, useSearchNeedle } from "@/lib/inboxSearch";
 import { stillInWork, workerName } from "@/components/urgentInWork";
@@ -96,7 +96,9 @@ export function InboxInProgress() {
   const needle = useSearchNeedle();
   const [open, setOpen] = useSectionOpen("in-progress", false);
   const all = q.error ? [] : inProgressRows(q.data?.rows, reviews.data ?? [], sent.data);
-  const rows = needle ? all.filter((r) => saysNeedle(needle, r.name, r.code)) : all;
+  // the owner 15 Dec: the Inbox's one sort, by the age each line shows (when he asked, else when it was filed)
+  const [sort] = useSectionSort("in-progress");
+  const rows = sortSection(needle ? all.filter((r) => saysNeedle(needle, r.name, r.code)) : all, sort, (r) => r.askedAt ?? r.filedAt);
   if (!rows.length) return null;
   return (
     <FoldSection title={IN_PROGRESS_SECTION} count={rows.length} tone="info" testId="in-progress" bodyTestId="in-progress-section" open={open || !!needle} onToggle={setOpen}>

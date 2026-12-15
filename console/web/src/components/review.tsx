@@ -53,7 +53,7 @@ import { keepPlace } from "@/lib/keepPlace";
 import { unmarkSent, useKeepSent, useSent } from "@/lib/sentRows";
 import { SentOr, SentRow } from "@/components/sentRow";
 import { FoldChevron } from "@/components/foldChevron";
-import { reviewAge, type Seeable } from "@/lib/cardSeen";
+import { reviewAge, shownAgeAt, type Seeable } from "@/lib/cardSeen";
 
 /** first sight: a review card's age: "new" until he first sees it, then counted from that first sight. */
 const ageProps = (i: Seeable) => {
@@ -153,7 +153,10 @@ export function WaitingForReview({
   // and only the cards of the goals he shows (the goal labels above the Inbox).
   const shown = hits || search.goals ? (cards as Listed[] | undefined)?.filter(search.keeps) : (cards as Listed[] | undefined);
   // E948-S244: the cards of one topic sit beside each other under one line (lib/compactGroups); Urgent keeps its own order
-  const data = shown && (order ? order(shown) : besideTheirTopic(leadsFirst(sortSection(shown, sort, (i) => i.createdAt || undefined))));
+  // (the owner 15 Dec, vn_6d4ca1f6, "I want the latest at the top"): Most recent and Longest standing order every card by the age
+  // it shows, nothing ahead of it (no ready card, deadline, topic group or the section's own order); Highest priority
+  // keeps the section's order, ready and deadline cards first, a topic's cards beside each other.
+  const data = shown && (sort !== "priority" ? sortSection(shown, sort, shownAgeAt) : order ? order(shown) : besideTheirTopic(leadsFirst(shown)));
   const snoozedFrom = snoozedList === "all" ? fetchedAll?.filter((i) => project.keep(i.milestoneId)) : fetched;
   const snoozedAll = snoozedList === "none" ? [] : [
     ...(snoozedFrom ?? []).filter((i) => snoozing.has(i.id)).map((i) => ({ ...i, snoozedUntil: snoozing.get(i.id)!.until })),
@@ -213,7 +216,7 @@ export function WaitingForReview({
         testId={testId}
         open={open || !!hits}
         onToggle={fold ? setOpen : undefined}
-        actions={fold && !order && <SortControl value={sort} onChange={setSort} testId={testId} />}
+        actions={fold && <SortControl value={sort} onChange={setSort} testId={testId} />}
       >
         <SnoozingLinesFor items={[...(fetched ?? []), ...(fetchedSnoozed ?? []).filter((i) => !fetched?.some((x) => x.id === i.id))].map((i) => ({ id: i.id, label: i.face?.title ?? i.title }))} />
         {error && <ErrorBox error={error} muted />}
@@ -240,7 +243,8 @@ export function WaitingForReview({
                 data-lead={leadsSection(i.face) ? "yes" : undefined}
               >
                 {(() => {
-                  const line = topicLineAt(rowCards, n);
+                  // a topic's line only where its cards sit together (Highest priority), never over one card of a dated list
+                  const line = sort === "priority" ? topicLineAt(rowCards, n) : undefined;
                   return line ? (
                     <p className="mb-2 text-sm text-muted-foreground" data-testid="compact-topic" data-focus={`compact-${line.id}`}>
                       {line.count} cards on {line.topic}
@@ -331,10 +335,10 @@ export function InboxUrgent() {
   const project = useProject();
   const { entries: snoozes } = useSnoozes();
   const search = useInboxSearch();
-  const asks = urgentOrder(
-    (withSnoozes(fetched, snoozes) ?? []).filter((i) => isUrgentAsk(i) && project.keep(i.milestoneId) && search.keeps(i)),
-    (i: WaitingItem) => !!i.urgent,
-  );
+  // the owner 15 Dec: the Inbox's one sort orders Urgent too; Highest priority keeps the one he asked first leading
+  const [sort] = useSectionSort("urgent");
+  const urgentAsks = (withSnoozes(fetched, snoozes) ?? []).filter((i) => isUrgentAsk(i) && project.keep(i.milestoneId) && search.keeps(i));
+  const asks = sort === "priority" ? urgentOrder(urgentAsks, (i: WaitingItem) => !!i.urgent) : sortSection(urgentAsks, sort, (i) => i.since);
   const open = stillOpen(asks, (i) => `ask:${i.id}`);
   // E948-S289: a request filed URGENT shows here at once, its stage and last step, until its result card replaces it
   const inWork = useUrgentInWork();

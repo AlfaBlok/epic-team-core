@@ -16,7 +16,7 @@ const personas = [
   { id: "pe_dm", name: "Delivery Manager" },
   { id: "pe_ing", name: "Ingestion manager" },
 ];
-const store = (o: { assignments: { id: string; milestoneId: string; personaId: string; enabled: boolean }[]; milestones?: { id: string; repo: string; path: string }[] }) =>
+const store = (o: { assignments: { id: string; milestoneId: string; personaId: string; enabled: boolean }[]; milestones?: { id: string; repo: string; path: string; paused?: boolean }[] }) =>
   ({
     listPersonas: () => personas,
     listAssignments: (q: { milestoneId?: string }) => o.assignments.filter((a) => a.milestoneId === q.milestoneId),
@@ -178,5 +178,22 @@ describe("a ready Add of his: queued at once, no manager wake in between", () =>
     const b = queueBrief({ ref: "E907-S3", title: "x", path: "p.md", repo: "r", why: "retry", words: "vn_28d7b08a" });
     expect(b).toMatch(/missed its step deadline/);
     expect(b).not.toMatch(/moment he pressed|sent this card back/);
+  });
+
+  it("a paused goal or paused epic gets no retry worker; his own Add still queues one", async () => {
+    const calls: string[] = [];
+    const launch = async (a: string) => (calls.push(a), { run: { id: "run_p" }, replayed: false });
+    const s = store({
+      assignments: [{ id: "as_dm", milestoneId: "ms_p", personaId: "pe_dm", enabled: false }, { id: "as_k", milestoneId: "ms_k", personaId: "pe_dm", enabled: true }],
+      milestones: [{ id: "ms_p", repo: "acme/house", path: "EPIC.md", paused: true }, { id: "ms_k", repo: "acme/team", path: "docs/spines/root.md" }],
+    });
+    const row = { ref: "E907-S7", title: "x", path: "EPIC.md", repo: "acme/house", why: "retry" as const };
+    expect(await queueNow({ store: s, launch }, { id: "ms_p" }, row)).toEqual({ error: "paused: E907-S7 waits, its goal is paused" });
+    const spineText = (_r: string, p: string) => (p.includes("paused-epic") ? "## Current State\n\nStatus: paused (his word)\n" : "Status: active\n");
+    const epicRow = { ref: "E907-S8", title: "x", path: "docs/spines/paused-epic.md", repo: "acme/team", why: "retry" as const };
+    expect(await queueNow({ store: s, launch, spineText }, { id: "ms_k" }, epicRow)).toEqual({ error: "paused: E907-S8 waits, its epic is paused" });
+    expect(await queueNow({ store: s, launch, spineText }, { id: "ms_k" }, { ...epicRow, path: "docs/spines/kernel.md" })).toMatchObject({ runId: "run_p" });
+    expect(await queueNow({ store: s, launch, spineText }, { id: "ms_p" }, { ...row, why: "added" })).toMatchObject({ runId: "run_p" });
+    expect(calls).toEqual(["as_k", "as_dm"]);
   });
 });

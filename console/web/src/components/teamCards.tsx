@@ -14,7 +14,7 @@ import { SentOr, SentRow } from "@/components/sentRow";
 import { markSent, useKeepSent, useSentVersion } from "@/lib/sentRows";
 import { openCards } from "@/lib/inbox";
 import { CARD_LINK, CardButton } from "@/components/ui/cardButton";
-import { FoldSection, useSectionOpen } from "@/components/homeSection";
+import { FoldSection, InboxSortControl, sortSection, useSectionOpen, useSectionSort } from "@/components/homeSection";
 import { useSlotReady } from "@/components/slot";
 import { useGoalTalk } from "@/components/campaignGoals";
 import { cn } from "@/lib/utils";
@@ -730,7 +730,8 @@ export function InboxGoalsToSet({ scorecard }: { scorecard?: string }) {
   const q = search.active ? search.q.trim().toLowerCase() : "";
   useSentVersion();
   // E948-S141: the count is the open cards drawn here: one he answered (a Sent mark) is out of it at once
-  const cards = openCards((data?.open ?? []).filter((c) => c.kind === "goal" && !gone.has(c.id) && (!q || teamCardText(c).includes(q))), teamSlot);
+  const [sort] = useSectionSort("inbox-goals-to-set");
+  const cards = sortSection(openCards((data?.open ?? []).filter((c) => c.kind === "goal" && !gone.has(c.id) && (!q || teamCardText(c).includes(q))), teamSlot), sort, (c) => c.at);
   // a goal set's own inbox (scorecard) is that set's cards only: the campaigns' questions belong to the whole Inbox.
   const lines = scorecard ? [] : talk;
   const count = cards.length + lines.length;
@@ -787,7 +788,9 @@ export function InboxIdeasAndDigests({ kinds = TEAM_GROUP_KINDS, scorecard }: { 
   useSentVersion();
   const all = openCards((data?.open ?? []).filter((c) => kinds.includes(c.kind) && !gone.has(c.id) && (!q || teamCardText(c).includes(q))), teamSlot);
   // his old order inside the one list: the Senior advisor's suggestions, then ideas, then digests.
-  const cards = kinds.flatMap((k) => all.filter((c) => c.kind === k));
+  // the owner 15 Dec: under Most recent or Longest standing the whole list by each card's age instead
+  const [sort] = useSectionSort("inbox-team-cards");
+  const cards = sortSection(kinds.flatMap((k) => all.filter((c) => c.kind === k)), sort, (c) => c.at);
   const rows = useKeepSent(cards, teamSlot, "inbox-team");
   if (!rows.length) return null;
   return (
@@ -847,6 +850,8 @@ export function InboxShowFilter({ show, onChange, counts }: { show: InboxShow; o
           {counts?.[s] ? <span className="ml-1 tabular-nums text-muted-foreground">{counts[s]}</span> : null}
         </button>
       ))}
+      {/* the owner 15 Dec: the one sort for every section, at the line's right end */}
+      <InboxSortControl />
     </nav>
   );
 }

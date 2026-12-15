@@ -7,7 +7,7 @@ import { useProject } from "@/lib/project";
 import { CardFeedback } from "@/components/cardFeedback";
 import { CardMeta, CardShell, CARD_TITLE } from "@/components/cardShell";
 import { CardButton } from "@/components/ui/cardButton";
-import { FoldSection, useSectionOpen } from "@/components/homeSection";
+import { FoldSection, sortSection, useSectionOpen, useSectionSort } from "@/components/homeSection";
 import { saysNeedle, useSearchNeedle } from "@/lib/inboxSearch";
 import { useSlotReady } from "@/components/slot";
 import { aboutFrom } from "@/lib/about";
@@ -177,7 +177,8 @@ export function InboxSentBack() {
     });
   // only work truly in progress: a worker on it now. Waiting and closed ones are the console's to start, not his to look at.
   const all = (data ?? []).filter((c) => c.state === "in_progress" && !gone.includes(goneId(c)) && project.keep(c.milestoneId));
-  const cards = q ? all.filter((c) => saysNeedle(q, c.title, c.ref, c.words)) : all;
+  const [sort] = useSectionSort("sent-back");
+  const cards = sortSection(q ? all.filter((c) => saysNeedle(q, c.title, c.ref, c.words)) : all, sort, (c) => c.since);
   // E948-S208 (the owner 25 Nov, vn_7a378324): the section starts folded, its count on the heading line, everywhere and
   // on every visit (a card he just sent back no longer opens it by itself); his own tap opens it, kept per viewer.
   const [open, setOpen] = useSectionOpen("sent-back", false);

@@ -198,13 +198,13 @@ export interface CycleOptions {
   /** the objective an assignment names (docs/pursuits.json id): its name and epic spines, for the wake's own section. */
   objectiveOf?: (id: string) => Promise<{ name: string; epics: string[] } | undefined>;
   /** the milestone's product map (totemMap.ts, root L-77): its totems to read first and write back last; "" = no map. */
-  totemMap?: (m: Milestone) => Promise<string | undefined>;
+  totemMap?: (m: Milestone, objective?: string) => Promise<string | undefined>;
   /** this persona's part on its wheel (yourPart.ts): the chapters it reads and writes, the plot, the objective and its key results; every world. */
-  yourPart?: (m: Milestone, p: Persona) => Promise<string | undefined>;
+  yourPart?: (m: Milestone, p: Persona, objective?: string) => Promise<string | undefined>;
   /** the persona's line on naming its row in every commit (status/personaRows.ts); undefined = none. */
   commitRow?: (p: Persona, m: Milestone) => string | undefined;
   /** a few lines for the wake message itself: where the objective stands and the owner's newest word on it. */
-  wakeFirst?: (m: Milestone) => string;
+  wakeFirst?: (m: Milestone, objective?: string) => string;
   /** the owner's goal for today (dayGoal.ts), the first lines of every wake message and prompt; "" = none. */
   dayGoal?: (m: Milestone) => string;
   /** the repo's open desk-to-desk notes from other worlds (desk/inbox.ts; undefined = none, or not the repo's home milestone). */
@@ -2029,10 +2029,11 @@ export function createCycle(db: DB, store: Store, o: CycleOptions) {
     }
   }
 
-  function firstFor(m: Milestone): string | undefined {
+  // the Read first lines come from the assignment's own objective; the milestone's only when it names none.
+  function firstFor(m: Milestone, objective?: string): string | undefined {
     try {
       // today's goal first, then the Read first lines
-      return [dayFor(m), o.wakeFirst?.(m)].filter((x) => !!x?.trim()).join("\n\n") || undefined;
+      return [dayFor(m), o.wakeFirst?.(m, objective)].filter((x) => !!x?.trim()).join("\n\n") || undefined;
     } catch {
       return undefined;
     }
@@ -2041,7 +2042,7 @@ export function createCycle(db: DB, store: Store, o: CycleOptions) {
   function startJob(a: Assignment, m: Milestone, p: Persona, run: Run, world: string): Run {
     const route = jobRoute!;
     const stub = hooks.worldPrompt(
-      wakeStub(route.base, a.id, { note: run.instructions ?? undefined, noteBy: run.instructionsBy ?? undefined, clientRequestId: run.id, first: firstFor(m) }),
+      wakeStub(route.base, a.id, { note: run.instructions ?? undefined, noteBy: run.instructionsBy ?? undefined, clientRequestId: run.id, first: firstFor(m, a.objective) }),
       { tenant: world, personaId: p.id, consoleUrl: route.base, job: true },
     );
     const box = boxOf(m, world);
@@ -2172,7 +2173,7 @@ export function createCycle(db: DB, store: Store, o: CycleOptions) {
     return maxT > 0 && Number.isFinite(t) && t >= maxT ? `home thread too long (${t} turns, ${maxT} or more)` : undefined;
   }
   async function sendWakeNow(id: string, runId: string, opts: { fresh?: string }): Promise<void> {
-    const { m, p } = ctx(id);
+    const { a, m, p } = ctx(id);
     refuseHeld(m); // backstop: retries and deferred wakes reach here without runNow
     const host = p.host;
     const link = linkFor(id, host);
@@ -2195,7 +2196,7 @@ export function createCycle(db: DB, store: Store, o: CycleOptions) {
     // a persona of another world calls with its world's token (the home world: unchanged).
     const stubFor = (h: Host) =>
       hooks.worldPrompt(
-        wakeStub(baseFor(h), id, { note: run?.instructions, noteBy: run?.instructionsBy, preWake: store.getRun(runId)?.preWake, clientRequestId: runId, first: firstFor(m) }),
+        wakeStub(baseFor(h), id, { note: run?.instructions, noteBy: run?.instructionsBy, preWake: store.getRun(runId)?.preWake, clientRequestId: runId, first: firstFor(m, a.objective) }),
         { tenant: milestoneWorld(db, m.id), personaId: p.id, consoleUrl: baseFor(h) },
       );
     if (link?.threadId && !stale) {
@@ -2467,8 +2468,8 @@ export function createCycle(db: DB, store: Store, o: CycleOptions) {
     const objectives = isDeliveryManager(p.name) && o.objectives ? (await o.objectives(m).catch(() => undefined))?.section : undefined;
     const services = o.teamServices ? await o.teamServices(p, run.id).catch(() => undefined) : undefined;
     const owned = o.ownerObjectives ? await o.ownerObjectives(m).catch(() => undefined) : undefined;
-    const map = o.totemMap ? await o.totemMap(m).catch(() => undefined) : undefined;
-    const part = o.yourPart ? await o.yourPart(m, p).catch(() => undefined) : undefined;
+    const map = o.totemMap ? await o.totemMap(m, a.objective).catch(() => undefined) : undefined;
+    const part = o.yourPart ? await o.yourPart(m, p, a.objective).catch(() => undefined) : undefined;
     const commitRow = (() => { try { return o.commitRow?.(p, m); } catch { return undefined; } })();
     const deckUrl = deckUrlOf(m);
     const mine = a.objective && o.objectiveOf ? await o.objectiveOf(a.objective).catch(() => undefined) : undefined;
@@ -2548,7 +2549,7 @@ export function createCycle(db: DB, store: Store, o: CycleOptions) {
         const crid = `${run.id}-full`;
         fullPrompts.set(`${a.id}\u0000${crid}`, { at: Date.now(), prompt: message, runId: run.id });
         message = hooks.worldPrompt(
-          wakeStub(baseFor(at), a.id, { note: run.instructions ?? undefined, noteBy: run.instructionsBy ?? undefined, clientRequestId: crid, first: firstFor(m) }),
+          wakeStub(baseFor(at), a.id, { note: run.instructions ?? undefined, noteBy: run.instructionsBy ?? undefined, clientRequestId: crid, first: firstFor(m, a.objective) }),
           { tenant: milestoneWorld(db, m.id), personaId: p.id, consoleUrl: baseFor(at) },
         );
         byFetch = true;

@@ -1906,15 +1906,15 @@ export function WaitingOnYou({
   // your objectives?", vn_cdcf1208) and an account to connect lead this section, never loose above every section;
   // while a priority ask is here the section opens by itself (an account to connect waits folded, as before).
   // E948-S141: an answered priority ask is out of the count and the list at once, like every card
+  const [sort, setSort] = useSectionSort(fold);
+  const bySort = <T extends { since?: string }>(list: T[]) => sortSection(list, sort, (i) => i.since);
   const leadsHere = (i: WaitingItem) => isPinnedPriority(i) && !(urgentApart && isUrgentAsk(i));
-  const pinnedFirst = part !== "rest" && !milestoneId && !spine ? stillOpen((data ?? []).filter(leadsHere).sort((a, b) => Number(leadsFirst(b)) - Number(leadsFirst(a))), (i) => `ask:${i.id}`) : [];
+  const pinnedFirst = part !== "rest" && !milestoneId && !spine ? stillOpen(sortSection((data ?? []).filter(leadsHere), sort, (i) => i.since).sort((a, b) => Number(leadsFirst(b)) - Number(leadsFirst(a))), (i) => `ask:${i.id}`) : [];
   const connectList = useConnects("inbox", connects && part !== "rest");
   const connectFirst = connects && part !== "rest" ? connectList : [];
   const [sectionOpen, setSectionOpen] = useSectionOpen(fold, true, pinnedFirst.length > 0);
   // on the Team home (fold set) the section's own sort, remembered; it orders each group (blocking now,
   // status rows, asks, decided for you) by the asks' age, the groups keep their place. Elsewhere the server's order.
-  const [sort, setSort] = useSectionSort(fold);
-  const bySort = <T extends { since?: string }>(list: T[]) => sortSection(list, sort, (i) => i.since);
   // superseded Needs the owner rows are history: out of the list and the count, shown collapsed at the end.
   const superseded = (data ?? []).filter((i) => i.state === "superseded");
   // snoozed asks are out of every list and count (the server's too); a "n snoozed" toggle shows them with Unsnooze.
@@ -1945,12 +1945,16 @@ export function WaitingOnYou({
   const blocking = bySort(openCards.filter(blocksRun));
   const open = bySort(openCards.filter((i) => !blocksRun(i)));
   // under "Highest priority" the status-only rows and open cards are one list by milestone priority (both
-  // lists come sorted by it); within one milestone the status rows lead, as before. One milestone's page, or another
-  // sort: status rows, then cards.
+  // lists come sorted by it); within one milestone the status rows lead, as before. (the owner 15 Dec, vn_6d4ca1f6, "I want the
+  // latest at the top"): Most recent and Longest standing make them one list by each one's age, status rows among the
+  // cards. One milestone's page under Highest priority: status rows, then cards.
+  const bothRows = [...statusOnly.map((st): PriorityRow => ({ status: st })), ...open.map((card): PriorityRow => ({ card }))];
   const openRows =
-    sort === "priority" && !milestoneId && !spine
-      ? mergeByPriority(statusOnly, open)
-      : [...statusOnly.map((st): PriorityRow => ({ status: st })), ...open.map((card): PriorityRow => ({ card }))];
+    sort !== "priority"
+      ? sortSection(bothRows, sort, (r) => (r.status ?? r.card)?.since)
+      : !milestoneId && !spine
+        ? mergeByPriority(statusOnly, open)
+        : bothRows;
   const fyi = bySort(items.filter((i) => isStructured(i) && i.decidedBy));
   // the first draw has only the open asks; until the whole list is in (about 1.5 s later) the history folds
   // (Decided for you, Answered, Superseded) show "…", never a smaller number, and opening one asks for it at once.

@@ -48,6 +48,21 @@ export interface QueueDeps {
   /** cycle.launchPickup: one worker run for the assignment into the work queue. */
   launch?: (assignmentId: string, i: WorkerLaunchInput) => Promise<{ run: { id: string }; replayed: boolean }>;
   now?: () => Date;
+  /** the row's spine text (repo, repo-relative path), to read its epic's `Status:` line; absent = not read. */
+  spineText?: (repo: string, path: string) => string | undefined;
+}
+
+/**
+ * The owner, 15 Dec: "put everything else on pause". A paused goal (its milestone
+ * switched to paused) or a paused epic (`Status: paused` in its Current State) gets no automatic retry worker; his own
+ * Add, press or follow-up still queues one (his newer word). The reason, or undefined when it may run.
+ */
+export function pausedFor(d: Pick<QueueDeps, "store" | "spineText">, m: Pick<Milestone, "id">, r: Pick<QueueRow, "repo" | "path">): string | undefined {
+  const goal = m.id ? d.store.listMilestones({ includeSettled: false }).find((x) => x.id === m.id) : undefined;
+  if (goal?.paused) return "its goal is paused";
+  const text = r.path ? d.spineText?.(r.repo, r.path) : undefined;
+  if (text && /^Status:\s*paused\b/im.test(text)) return "its epic is paused";
+  return undefined;
 }
 
 /** a TEST row (a test repo, a T9xx row or a TEST title): queued like his, with a brief that only proves the queue. */
@@ -148,6 +163,8 @@ export function goalOf(store: QueueDeps["store"], repo: string, spine: string): 
 /** queue one worker for the row now. undefined = the cycle is off here (nothing to queue with). */
 export async function queueNow(d: QueueDeps, m: Pick<Milestone, "id">, r: QueueRow): Promise<Queued | undefined> {
   if (!d.launch) return undefined;
+  const held = r.why === "retry" ? pausedFor(d, m, r) : undefined;
+  if (held) return { error: `paused: ${r.ref} waits, ${held}` };
   const assignmentId = queueAssignment(d.store, m);
   if (!assignmentId) return { error: `no assignment on this goal or the home world to hang ${r.ref}'s worker under` };
   const key = `${r.ref}-now-${(r.sha ?? "").slice(0, 12) || minute(d.now?.() ?? new Date())}`.slice(0, 120);

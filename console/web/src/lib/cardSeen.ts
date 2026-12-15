@@ -22,6 +22,23 @@ export function reviewAge(i: Seeable): { since?: string; fresh: boolean } {
   return { since: i.seenAt ?? i.inboxAt ?? i.inboxSince ?? i.createdAt, fresh: false };
 }
 
+/**
+ * (the owner 15 Dec, vn_6d4ca1f6: "I put most recent, and I don't think it's actually sorting by most recent"):
+ * the time a review card ranks by under Most recent and Longest standing is the very age it shows, so the ages read in
+ * order down the list. A "new" card (not seen yet) is the newest of all, among themselves by when they reached the inbox.
+ */
+const NEW_AHEAD = 1e14;
+export function shownAgeAt(i: Seeable): number | undefined {
+  const a = reviewAge(i);
+  const at = (v?: string) => (v ? Date.parse(v) : NaN);
+  if (a.fresh) {
+    const t = at(i.inboxAt ?? i.inboxSince ?? i.createdAt);
+    return NEW_AHEAD + (Number.isNaN(t) ? 0 : t);
+  }
+  const t = at(a.since);
+  return Number.isNaN(t) ? undefined : t;
+}
+
 const queued = new Set<string>();
 const sent = new Set<string>();
 let timer: ReturnType<typeof setTimeout> | undefined;

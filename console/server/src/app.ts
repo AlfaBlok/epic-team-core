@@ -82,7 +82,7 @@ import { DEFAULT_MAX_WORKERS, NOTE_ACK_RULE, dispatchOrderSection, hasStandingDu
 import { roomyMaxFromEnv } from "./cycle/workerRoom.js";
 import { getWorkerLaunch } from "./cycle/workerLaunch.js";
 import { readyRows } from "./adapters/nightQueue.js";
-import { mountInbox } from "./inbox/routes.js";
+import { deskCaller, mountInbox } from "./inbox/routes.js";
 import { mountBriefing } from "./briefing.js";
 import { anthropicReworder, mountRedLineEdit, openAiReworder, type Reworder } from "./inbox/redLineEdit.js";
 import { withCounts, objectiveOf, worldObjectiveDefs, worldObjectives, worldPriorities, worldRedLines } from "./inbox/jordiPriority.js";
@@ -1233,16 +1233,20 @@ export function createApp(
   const objectiveOfMilestone = (m: { repo?: string; path: string }): string | undefined =>
     wheelReader(totemHome()).ofSpine(m.repo, m.path) ?? campaignObjective(readPursuits(pursuits.homeDir()), m.repo, m.path);
   const liveObjective = (id: string) => !!pursuits.doc()?.pursuits.some((p) => p.id === id && (p as { active?: boolean }).active !== false && !(p as { done?: boolean }).done);
-  /** the milestone's objective; one under none (a campaign) takes its product's first live objective. */
-  const objectiveFor = (m: { repo?: string; path: string }) => {
+  /**
+   * the wake's objective: the assignment's own when it names a known one (a watch
+   * on one objective once opened on another, read from the milestone), else the milestone's; one under none (a campaign) takes its product's first live objective.
+   */
+  const objectiveFor = (m: { repo?: string; path: string }, assigned?: string) => {
     const maps = totemMaps();
-    const own = objectiveOfMilestone(m);
+    const known = assigned && pursuits.doc()?.pursuits.some((p) => p.id === assigned) ? assigned : undefined;
+    const own = known ?? objectiveOfMilestone(m);
     const product = productFor(maps, { objective: own, repo: m.repo });
     return { maps, own, product, objective: own ?? product?.objectives.find(liveObjective) };
   };
   /** the wake message's own lines: where the objective stands (its answer now) and the owner's newest word on it. */
-  const wakeFirst = (m: { repo?: string; path: string }): string => {
-    const { objective } = objectiveFor(m);
+  const wakeFirst = (m: { repo?: string; path: string }, assigned?: string): string => {
+    const { objective } = objectiveFor(m, assigned);
     if (!objective) return "";
     const name = pursuits.doc()?.pursuits.find((p) => p.id === objective)?.name ?? objective;
     const answer = readWhereWeAre(pursuits.homeDir(), objective)?.answer?.replace(/\s+/g, " ").slice(0, 300);
@@ -1258,8 +1262,8 @@ export function createApp(
     if (index) out.push("", index.trim());
     return out.length > 1 ? out.join("\n") : "";
   };
-  const totemMapFor = (m: { repo?: string; path: string }): string => {
-    const { maps, own, product, objective } = objectiveFor(m);
+  const totemMapFor = (m: { repo?: string; path: string }, assigned?: string): string => {
+    const { maps, own, product, objective } = objectiveFor(m, assigned);
     const live = liveObjective;
     // a wake whose spine sits under no objective (a campaign) reads its product's first live objective's where-we-are,
     // and the owner's newest words on its objectives (the Chat tab).
@@ -1427,17 +1431,17 @@ export function createApp(
     notesDue: async () => deskHomes().flatMap(([dir, h]) => wakingNotes(dir).map((n) => ({ milestoneId: h.id, file: n.file, at: n.at, urgent: n.urgent }))),
     launchDrafts: launchDraftsOf, // launch board reds with no owner row
     objectives: async (m) => (objectivesOf ? objectivesOf(m) : { idle: [] }), // its objectives below green; an idle one is news
-    totemMap: async (m) => totemMapFor(m),
+    totemMap: async (m, objective) => totemMapFor(m, objective),
     // every persona of every world is told its chapters (the ones it reads and writes), the plot and its objective with its key results.
-    yourPart: async (m, p) => {
-      const { maps, product, objective, own } = objectiveFor(m);
+    yourPart: async (m, p, assigned) => {
+      const { maps, product, objective, own } = objectiveFor(m, assigned);
       // a wheel of the social world is that product's campaign, whichever product it talks about
       const social = worldOf(m.id) === socialWorld();
       const of = social ? maps.products.find((x) => [x.name, x.product].some((n) => n.toLowerCase() === socialProduct().toLowerCase())) : product;
       const wheel = readWheel(totemHome(), of?.product ?? (social ? socialProduct() : undefined));
       const raw = objective ? readPursuits(pursuits.homeDir()).find((x) => x.id === objective) : undefined;
       const node = objective ? (await ownerObjectivesInput?.().catch(() => undefined))?.nodes.find((n) => n.id === objective) : undefined;
-      const how = own ? "it names this campaign or its repo" : "no objective names this campaign: its product's first live objective";
+      const how = assigned && objective === assigned ? "the assignment names it" : own ? "it names this campaign or its repo" : "no objective names this campaign: its product's first live objective";
       return yourPartSection({
         persona: p.name,
         milestone: m.title,
@@ -1455,7 +1459,7 @@ export function createApp(
       const ours = w === DEFAULT_TENANT || (db.prepare("SELECT plan FROM tenants WHERE id = ?").get(w) as { plan?: string } | undefined)?.plan === "internal";
       return ours && personaRows(pursuits.homeDir()).size ? standingRowSection(p.name, standingRow(pursuits.homeDir(), p.name), m.path) : undefined;
     },
-    wakeFirst: (m) => wakeFirst(m), // the product's map: read its totems first, write back last (root L-77)
+    wakeFirst: (m, objective) => wakeFirst(m, objective), // the product's map: read its totems first, write back last (root L-77)
     dayGoal: (m) => (worldOf(m.id) === DEFAULT_TENANT ? dayGoal.block() : ""), // his goal for today, first of all
     ownerObjectives: async (m) => (ownerObjectivesNow && worldOf(m.id) === DEFAULT_TENANT ? ownerObjectivesNow() : undefined), // his objectives open every wake and brief
     // a persona that names an objective works its epics only
@@ -2266,7 +2270,15 @@ export function createApp(
       if (!queueHis) return;
       const all = createStore(db);
       const m = goalOf(all, t.repo, t.spine ?? "") ?? { id: "" };
-      return queueNow({ store: all, launch: (aid, i) => cycle.launchPickup(aid, i) }, m, { ref: t.code, title: t.title, path: t.spine ?? "", repo: t.repo, why: "retry", urgent: t.urgency === "urgent", dueBy: t.dueAt, ...(t.hisWords ? { words: t.hisWords } : {}) });
+      const spineText = (repo: string, rel: string) => {
+        const dir = resolveRepo(read.reposRoot, repo)?.path;
+        try {
+          return dir ? fs.readFileSync(path.join(dir, rel), "utf8") : undefined;
+        } catch {
+          return undefined;
+        }
+      };
+      return queueNow({ store: all, launch: (aid, i) => cycle.launchPickup(aid, i), spineText }, m, { ref: t.code, title: t.title, path: t.spine ?? "", repo: t.repo, why: "retry", urgent: t.urgency === "urgent", dueBy: t.dueAt, ...(t.hisWords ? { words: t.hisWords } : {}) });
     },
     refresh: async (t) => {
       const dir = resolveRepo(read.reposRoot, t.repo)?.path;
@@ -5296,6 +5308,19 @@ export function createApp(
       const callerId = chatScope.caller(header);
       if (!callerId || saidWords(chat).length < 8) return false;
       return saidRequest(await milestoneChats.chatFor(callerId).jordiMessages(), chat);
+    },
+    // a world's own desk files his words as a ready row of its own world, checked in ITS thread
+    // (the same deskCaller rule as an answer it registers: world w's header needs w's own token, or none on the console host)
+    worldDeskSaid: async (header, milestoneId, chat) => {
+      const desker = deskCaller(header("x-console-run"), credentialWorld(), DEFAULT_TENANT);
+      if (!/^\s*world-desk:/i.test(header("x-console-run") ?? "")) return undefined;
+      if (!desker || typeof desker === "string") return { world: "this", said: false };
+      if ((store.worldOfMilestone?.(milestoneId) ?? DEFAULT_TENANT) !== desker.world || saidWords(chat).length < 8) return { world: desker.world, said: false };
+      try {
+        return { world: desker.world, said: saidRequest(await worldDesks.chatFor(desker.world).jordiMessages(), chat) };
+      } catch {
+        return { world: desker.world, said: false };
+      }
     },
     wake: (m, instructions) => wakeDeliveryManager({ store, cycle, homeThread: (id) => cycle.getLink(id)?.threadId }, m, instructions),
     // the same ask on a ticket in work goes to its running worker and onto the ticket's comments
