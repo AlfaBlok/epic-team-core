@@ -43,9 +43,10 @@ describe("prepared call openings ", () => {
 
   it("the board counts green, names his top five in his order by full name, and starts with the first", () => {
     const o = boardOpening([{ name: "House: Buy a house", light: "red" }, { name: "Acme: Launch Acme", light: "red" }, { name: "Cars: Launch the car bots", light: "green" }, { name: "X: Y", light: "red" }], "Team desk manager");
-    expect(o).toContain("your Team desk manager here. What's on your mind? ||held|| He has 4 objectives");
+    // his vn_edf2a6fd, 15 Dec: "launch on the top objective at this moment": his number one is named first
+    expect(o).toContain("your Team desk manager here. Your number one right now is House: Buy a house: start there, or what's on your mind? ||held|| He has 4 live objectives");
     expect(o).toContain("1 green. His top 4, in his order: House: Buy a house, Acme: Launch Acme, Cars: Launch the car bots and X: Y; red among them: House: Buy a house and Acme: Launch Acme and X: Y");
-    expect(o).toMatch(/starting with House: Buy a house\.$/);
+    expect(o).toMatch(/we start with his number one, House: Buy a house, agree its step for this week, then go down his order\.$/);
   });
 
   it("the prepared line replaces the call's greeting, read back as the greeting", () => {
@@ -61,7 +62,7 @@ describe("prepared call openings ", () => {
 
   it("a manager with its own name greets by it", () => {
     expect(objectiveOpening(card(), { person: "Ana" })).toMatch(/^Hi \w+, Ana here, the manager of Acme: Launch Acme\. What's on your mind\?/);
-    expect(boardOpening([{ name: "A: B", light: "red" }], "Team desk manager", "Lea")).toMatch(/^Hi \w+, Lea here, your Team desk manager\. What's on your mind\? \|\|held\|\| He has 1 objectives/);
+    expect(boardOpening([{ name: "A: B", light: "red" }], "Team desk manager", "Lea")).toMatch(/^Hi \w+, Lea here, your Team desk manager\. Your number one right now is A: B: start there, or what's on your mind\? \|\|held\|\| He has 1 live objectives/);
   });
 
   it("the folded objectives are not in the manager's name", () => {

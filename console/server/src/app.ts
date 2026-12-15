@@ -88,7 +88,7 @@ import { anthropicReworder, mountRedLineEdit, openAiReworder, type Reworder } fr
 import { withCounts, objectiveOf, worldObjectiveDefs, worldObjectives, worldPriorities, worldRedLines } from "./inbox/jordiPriority.js";
 import { readBuilding } from "./building.js";
 import { repoKey } from "./adapters/repoNames.js";
-import { createPursuits, effortForSpine, epicHeading, objectiveIds, priorityLines } from "./pursuits.js";
+import { createPursuits, effortForSpine, epicHeading, liveOrderNow, objectiveIds, priorityLines } from "./pursuits.js";
 import { mapSection, productFor, readMaps, totemView } from "./totemMap.js";
 import { LEARNINGS_DIR, ownLearnings, personaAgent, useLearningsHome, voiceAgentsOn, wheelLearnings, type OwnSource } from "./learnings.js";
 import { createHomeTabs, readHomeFile, readHomeWheels } from "./homeFiles.js";
@@ -120,7 +120,7 @@ import { createTicketQueue, MAX_TRIES, requestIdsIn, STEP_MIN, ticketKey, TOTAL_
 import { createTicketWatch, heldCards, workerRunOf, type TicketWatchReport } from "./tickets/ticketWatch.js";
 import { createWorkLog, filledFromLog, linksIn, ticketOfRun, WORKER_ROLE, workerRunsEndedSince, workLogPatch, type WorkLogRow } from "./tickets/workLog.js";
 import { fillWhereWeAre, writeEpicState } from "./tickets/fillFromLog.js";
-import { objectiveOfRowOrParent } from "./cycle/agentContext.js";
+import { objectiveOfRowOrParent, type ScopeObjective } from "./cycle/agentContext.js";
 import { createLibrarian, scriptJudge, type IntakePoint } from "./tickets/librarian.js";
 import { bootstrapFromFile, createTicketFileSaver, TICKET_FILE_REL, type TicketFileCommitter } from "./tickets/ticketFile.js";
 import { firstReviewStay } from "./review/inboxSince.js";
@@ -283,7 +283,7 @@ import { isDesk, SWITCH_TOOL, switchAnswer, switchRule } from "./voice/switchTo.
 import { CHANGE_TOOLS, changeRule, createLineHolders, createObjectiveChanges, isChangeTool, screenObjectives, scriptRunner, type ScreenObjectiveInput } from "./voice/objectiveChange.js";
 import { boardManager, callVoices, faceUrl, facePath, managerByName, managerOfObjective, readManagers, readManagerVoice, readPlainVoice, teamLine, voiceLabel, voiceOf, voiceRule } from "./voice/managers.js";
 import { asksOf, campaignGreeting, levelFullName, levelKnows, levelName, objectiveCallInstructions, objectiveNoteText, partnerRule, spineState, type LevelCard } from "./voice/levelCall.js";
-import { boardOpening, campaignOpening, objectiveOpening, objectiveRule, PREPARED_RULE } from "./voice/prepared.js";
+import { boardOpening, callCards, campaignOpening, LIVE_OBJECTIVES_RULE, objectiveOpening, objectiveRule, PREPARED_RULE } from "./voice/prepared.js";
 import { elevenlabsTranscriber, localTranscriber, mountTranscription, pickedTranscriber } from "./voice/transcription.js";
 import { elevenCalls, elevenTranscript, ELEVEN_AGENT_NAME, OBJECTIVE_AGENT_NAME, type ElevenCalls } from "./voice/elevenAgent.js";
 import { deskChapters, objectiveChapters } from "./voice/callChapters.js";
@@ -1253,14 +1253,39 @@ export function createApp(
     const w = inForceWords(readHisWords(read.reposRoot, homeRepo())?.objectives?.find((e) => e.id === objective));
     const out = [`Read first (${name}):`];
     if (answer) out.push(`- Where we are now: ${answer}`);
-    if (w?.words) out.push(`- ${ownerName()}'s newest word on it${w.said ? ` (${w.said.slice(0, 10)})` : ""}: "${w.words.replace(/\s+/g, " ").slice(0, 240)}"`);
+    // his newest word and the objective's index open the message as its question and department (wakeLayers)
     const card = objectiveCardText(pursuits.homeDir(), objective) ?? null;
     const red = redFirstLine(objective, card);
     if (red) out.push(red);
-    // then what we already know on it: the objective's index, this objective's only.
-    const index = readObjectiveIndex(pursuits.homeDir(), objective);
-    if (index) out.push("", index.trim());
     return out.length > 1 ? out.join("\n") : "";
+  };
+  /**
+   * the desk's and the call voice's layers (cycle/agentContext.ts): they serve every objective, so the department is
+   * his live objectives in his order with each one's answer now, and the question is his newest word on any of them.
+   */
+  const scopeLayers = (): { question?: string; objectives: ScopeObjective[] } => {
+    const home = pursuits.homeDir();
+    const live = (pursuits.doc()?.pursuits ?? []).filter((p) => liveObjective(p.id));
+    const objectives = live.map((p) => {
+      const answer = readWhereWeAre(home, p.id)?.answer?.replace(/\s+/g, " ").trim();
+      return { id: p.id, name: p.name ?? p.id, ...(answer ? { answer } : {}) };
+    });
+    const names = new Map(live.map((p) => [p.id, p.name ?? p.id]));
+    let newest: { words: string; said: string; on: string } | undefined;
+    for (const e of readHisWords(read.reposRoot, homeRepo())?.objectives ?? []) {
+      const w = inForceWords(e);
+      if (w?.words && names.has(e.id) && (w.said ?? "") > (newest?.said ?? "")) newest = { words: w.words, said: w.said ?? "", on: names.get(e.id)! };
+    }
+    const question = newest ? `"${newest.words.replace(/\s+/g, " ").slice(0, 600)}" (${ownerName()}, ${newest.said.slice(0, 10)}, his newest word, on ${newest.on})` : undefined;
+    return { question, objectives };
+  };
+  /** the layers every wake opens with (cycle/agentContext.ts): its objective, his newest word on it, its index. */
+  const wakeLayers = (m: { repo?: string; path: string }, assigned?: string): { objective?: string; question?: string; index?: string } => {
+    const { objective } = objectiveFor(m, assigned);
+    if (!objective) return {};
+    const w = inForceWords(readHisWords(read.reposRoot, homeRepo())?.objectives?.find((e) => e.id === objective));
+    const question = w?.words ? `"${w.words.replace(/\s+/g, " ").slice(0, 600)}"${w.said ? ` (${ownerName()}, ${w.said.slice(0, 10)}, his newest word on it)` : ""}` : undefined;
+    return { objective, question, index: readObjectiveIndex(pursuits.homeDir(), objective) };
   };
   const totemMapFor = (m: { repo?: string; path: string }, assigned?: string): string => {
     const { maps, own, product, objective } = objectiveFor(m, assigned);
@@ -1460,6 +1485,7 @@ export function createApp(
       return ours && personaRows(pursuits.homeDir()).size ? standingRowSection(p.name, standingRow(pursuits.homeDir(), p.name), m.path) : undefined;
     },
     wakeFirst: (m, objective) => wakeFirst(m, objective), // the product's map: read its totems first, write back last (root L-77)
+    wakeLayers: (m, objective) => wakeLayers(m, objective),
     dayGoal: (m) => (worldOf(m.id) === DEFAULT_TENANT ? dayGoal.block() : ""), // his goal for today, first of all
     ownerObjectives: async (m) => (ownerObjectivesNow && worldOf(m.id) === DEFAULT_TENANT ? ownerObjectivesNow() : undefined), // his objectives open every wake and brief
     // a persona that names an objective works its epics only
@@ -1636,6 +1662,7 @@ export function createApp(
   const desk = createDesk({
     db,
     store,
+    layers: scopeLayers,
     partsOf: passesPartsOf({ reposRoot: () => read.reposRoot, homeRepo: homeRepo(), teamRepo: process.env.CONSOLE_TEAM_REPO || "team" }),
     // every request the desk answered and placed goes to the Librarian (desk/toLibrarian.ts); declared below, called on the tick
     toLibrarian: (req, rows) => {
@@ -4030,6 +4057,11 @@ export function createApp(
     const fresh = readObjectiveCards();
     return lastObjectiveCards.length ? lastObjectiveCards : fresh;
   };
+  // the Team desk manager's call (his vn_edf2a6fd: "launch on the top objective at this moment"): his live
+  // objectives only, never the umbrella over them, sorted by his order as the file holds it now, so a reorder written a
+  // moment ago (his drag, a reorder on a call, the miner) is the order the very next call opens on.
+  const callObjectiveCards = async () => callCards(await voiceObjectiveCards(), liveOrderNow(pursuits.homeDir()));
+  const callTopNow = () => callCards(lastObjectiveCards, liveOrderNow(pursuits.homeDir()))[0]?.name;
   // the marketing call reads every live objective, the social app's board too (its marketing ones are not on his
   // console board): read fresh, the call is rare.
   const everyObjectiveCard = async (): Promise<ObjectiveCard[]> => {
@@ -4041,7 +4073,7 @@ export function createApp(
   // the Team desk manager's brief: every objective in his order, his top five, and each objective's chapters, filled or
   // empty (his call_f096e9a9: "Chapters aren't on my board"). Its own chapters' content is read where each tab reads it.
   const deskKnows = async () => {
-    const cards = await voiceObjectiveCards();
+    const cards = await callObjectiveCards();
     const home = pursuits.homeDir();
     const chapters = deskChapters(home, cards, (o, chapter) => {
       try {
@@ -4272,6 +4304,7 @@ export function createApp(
   const voice = createVoice({
     // every call hands over to the Team desk manager on the same line
     instructions: () => `${voiceInstructions()}\n${handoverLine()}\n${changeRule()}`,
+    layers: scopeLayers,
     tools: () => [...VOICE_TOOLS, SWITCH_TOOL, ...CHANGE_TOOLS] as any,
     lookup: async (callId, name, args) => (name === "switch_to" ? switchOn("Team desk line", callId, args) : isChangeTool(name) ? objectiveChanges.handle(callId, name, args, lineHolders.as(callId, { by: TEAM_DESK_MANAGER })) : noLookup()),
     // a Spanish call with no person speaks in the plain voice (28 Nov: "una voz así como de película"), never one woman's voice for all
@@ -4340,7 +4373,7 @@ export function createApp(
         world,
         (v =
           world === DEFAULT_TENANT
-            ? createVoice({ ...voiceBase, scope: { world }, quickStatus: noStatus })
+            ? createVoice({ ...voiceBase, layers: scopeLayers, scope: { world }, quickStatus: noStatus })
             : createVoice({
                 ...voiceBase,
                 scope: { world },
@@ -4522,7 +4555,7 @@ export function createApp(
           key: elevenKey,
           prompt: coachInstructions,
           firstMessage: COACH_GREETING,
-          tools: () => [...COACH_TOOLS, SWITCH_TOOL, ...INBOX_TOOLS, PRESS_TOOL, SHOW_TOOL] as any,
+          tools: () => [...COACH_TOOLS, SWITCH_TOOL, ...INBOX_TOOLS, PRESS_TOOL, SHOW_TOOL, ...CHANGE_TOOLS] as any,
           known: {
             get: () => (db.prepare("SELECT value FROM voice_settings WHERE key = 'eleven_coach_agent_id'").get() as { value: string } | undefined)?.value,
             set: (id) => void db.prepare("INSERT INTO voice_settings (key, value) VALUES ('eleven_coach_agent_id', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(id),
@@ -4531,6 +4564,7 @@ export function createApp(
   let coachRelays = 0;
   const coachVoice = createVoice({
     ...voiceBase,
+    layers: scopeLayers,
     eleven: coachEleven,
     // "you are coming in my phone as Marcus. So Marcus sounds very feminine": the board manager's own voice.
     speakerVoice: (lang) => voiceOf(boardManager(readManagers(pursuits.homeDir())), lang),
@@ -4545,18 +4579,26 @@ export function createApp(
       const board = boardManager(readManagers(pursuits.homeDir()));
       const base = board ? coachInstructions().replace(COACH_GREETING(), COACH_GREETING().replace(/your (.+?) here,/, `${board.name} here, your $1,`)) : coachInstructions();
       const me = board ? `\nYour own name is ${board.name}, the board manager: when he asks who he is talking to, say "${board.name}, your ${TEAM_DESK_MANAGER}".` : "";
-      return `${base}${me}\n${switchRule(TEAM_DESK_MANAGER)}\n${managersLine(true)}\n${PREPARED_RULE}`;
+      return `${base}${me}\n${switchRule(TEAM_DESK_MANAGER)}\n${managersLine(true)}\n${PREPARED_RULE}\n${LIVE_OBJECTIVES_RULE(callTopNow())}`;
     },
-    // prepared (voice/prepared.ts): the board's status and our proposal, greeted by the board manager's own name.
-    opening: async () => boardOpening(await voiceObjectiveCards(), TEAM_DESK_MANAGER, boardManager(readManagers(pursuits.homeDir()))?.name),
-    tools: () => [...COACH_TOOLS, SWITCH_TOOL, SHOW_TOOL] as any,
+    // prepared (voice/prepared.ts): his number one live objective by name, greeted by the board manager's own name.
+    opening: async () => boardOpening(await callObjectiveCards(), TEAM_DESK_MANAGER, boardManager(readManagers(pursuits.homeDir()))?.name),
+    tools: () => [...COACH_TOOLS, SWITCH_TOOL, SHOW_TOOL, ...CHANGE_TOOLS] as any,
     // call first (his 28 Nov: "Having my phone in my pocket and being able to talk ... Why are we not call first?"): the top
     // call holds his inbox, so a question waiting there is asked and answered on the call (the desk line's walk and press).
     inbox: voiceInbox,
-    lookup: async (callId, name, args) => (name === "switch_to" ? switchOn(TEAM_DESK_MANAGER, callId, args, deskKnows) : noLookup()),
+    // his order is the one change this call makes itself: every other change goes to the desk with relay_to_desk
+    lookup: async (callId, name, args) =>
+      name === "switch_to"
+        ? switchOn(TEAM_DESK_MANAGER, callId, args, deskKnows)
+        : name === "propose_objective_change" && args.kind !== "move_objective"
+          ? "On this call only his order changes here: pass this change with relay_to_desk, his words as he said them."
+          : isChangeTool(name)
+            ? objectiveChanges.handle(callId, name, args, { by: TEAM_DESK_MANAGER })
+            : noLookup(),
     desk: { send: (t, page, crid) => desk.send(t, page, crid), view: () => desk.view() },
     quickStatus: noStatus,
-    objectiveCards: voiceObjectiveCards,
+    objectiveCards: callObjectiveCards,
     context: deskKnows,
     walkRule: () => "",
     relay: async (callId, args, seq) => {
@@ -4642,6 +4684,7 @@ export function createApp(
     // a Spanish call with no person speaks in the plain voice (28 Nov: "una voz así como de película"), never one woman's voice for all
     speakerVoice: (lang) => readPlainVoice(pursuits.homeDir(), lang),
     ...voiceBase,
+    layers: scopeLayers,
     eleven: briefingEleven,
     // where the next briefing starts: this call's start and what it showed, once the call lasted a minute (a press
     // he hung up at once does not hide what moved).
@@ -4855,6 +4898,7 @@ export function createApp(
     // a Spanish call with no person speaks in the plain voice (28 Nov: "una voz así como de película"), never one woman's voice for all
     speakerVoice: (lang) => readPlainVoice(pursuits.homeDir(), lang),
     ...voiceBase,
+    layers: scopeLayers,
     eleven: strategyEleven,
     mint: async () => {
       throw new VoiceError(409, "strategy_eleven_only", "The strategy call runs on ElevenLabs only, and ElevenLabs calls are off on this console.");

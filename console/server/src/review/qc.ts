@@ -379,7 +379,7 @@ export const OBJECTIVE_CHANGES_SCHEMA = {
         properties: {
           kind: {
             type: "string",
-            enum: ["new_objective", "rename_objective", "rename_key_result", "add_key_result", "remove_key_result", "set_target", "move_key_result", "park_objective", "unpark_objective"],
+            enum: ["new_objective", "rename_objective", "rename_key_result", "add_key_result", "remove_key_result", "set_target", "move_key_result", "park_objective", "unpark_objective", "move_objective"],
           },
           objective: { type: "string" },
           keyResult: { type: "string" },

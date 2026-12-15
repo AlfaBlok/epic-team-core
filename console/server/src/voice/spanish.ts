@@ -27,7 +27,11 @@ const GREETINGS: [RegExp, (m: RegExpExecArray) => string][] = [
   ],
   [/^Hi (.+?), (?:(.+?) here, the manager of (.+?)|the manager of (.+?) here)\. What's on your mind\?$/, (m) => `Hola ${m[1]}, ${whoEs(m[2], m[3] ?? m[4] ?? "")}. ¿Qué tienes en mente?`],
   [/^Hi (.+?), the manager of (.+?) here\. Shall I start with what is ready for you today\?$/, (m) => `Hola ${m[1]}, ${whoEs(undefined, m[2]!)}. ¿Empiezo por lo que tengo listo para ti hoy?`],
-  // the board (prepared.ts boardOpening): Marcus, the Team desk manager, says who he is, then asks
+  // the board (prepared.ts boardOpening): Marcus, the Team desk manager, says who he is and his number one, then asks
+  [
+    /^Hi (.+?), (?:(.+?) here, your (.+?)|your (.+?) here)\. Your number one right now is (.+?): start there, or what's on your mind\?$/,
+    (m) => `Hola ${m[1]}, ${m[2] ? `soy ${m[2]}, tu ${m[3]}` : `soy tu ${m[4]}`}. Tu número uno ahora mismo es ${m[5]}: ¿empezamos por ahí, o qué tienes en mente?`,
+  ],
   [/^Hi (.+?), (?:(.+?) here, your (.+?)|your (.+?) here)\. What's on your mind\?$/, (m) => `Hola ${m[1]}, ${m[2] ? `soy ${m[2]}, tu ${m[3]}` : `soy tu ${m[4]}`}. ¿Qué tienes en mente?`],
   // a campaign manager (prepared.ts campaignOpening)
   [/^Hi (.+?), the (.+?) here\. What's on your mind\?$/, (m) => `Hola ${m[1]}, aquí el ${m[2]}. ¿Qué tienes en mente?`],

@@ -22,7 +22,8 @@ import { ownerName } from "../identity.js";
  */
 
 // add_objective: the one way a new objective is made, the same writer the desk's card and the miner call
-export const CHANGE_KINDS = ["add_objective", "rename_objective", "rename_key_result", "add_key_result", "remove_key_result", "set_target", "move_key_result", "park_objective", "unpark_objective"] as const;
+// move_objective: an objective up or down his order, `to` its new place ("1", "above <objective>"); the next call opens on it
+export const CHANGE_KINDS = ["add_objective", "rename_objective", "rename_key_result", "add_key_result", "remove_key_result", "set_target", "move_key_result", "park_objective", "unpark_objective", "move_objective"] as const;
 export const CHANGE_TOOL_NAMES = ["propose_objective_change", "confirm_objective_change"] as const;
 export const isChangeTool = (name: string) => (CHANGE_TOOL_NAMES as readonly string[]).includes(name);
 
@@ -37,7 +38,7 @@ export const CHANGE_TOOLS = [
         kind: { type: "string", description: `One of: ${CHANGE_KINDS.join(", ")}.` },
         objective: { type: "string", description: "The objective it is about, by its name as he says it (add_objective: its product, like EpicTeam)." },
         key_result: { type: "string", description: "The key result it is about, in his words (not for rename_objective, add_key_result, park or unpark)." },
-        to: { type: "string", description: "The new name (add_objective: the new objective's name, Product: goal), the new key result's words, the new target, or for move_key_result the objective it goes to. His words only." },
+        to: { type: "string", description: "The new name (add_objective: the new objective's name, Product: goal), the new key result's words, the new target, for move_key_result the objective it goes to, or for move_objective its new place in his order (a number like 1, or above or below another objective). His words only." },
         key_results: { type: "array", items: { type: "string" }, description: "add_objective only: its key results, each one sentence in his words (one at least)." },
         target: { type: "string", description: "add_key_result only: its target when he said one." },
         words: { type: "string", description: "His exact words asking for it, as he said them, never your summary." },
@@ -66,7 +67,7 @@ export const CHANGE_TOOLS = [
 export function changeRule(scope: { objective?: string } = {}): string {
   const who = scope.objective
     ? `You can change this objective, ${scope.objective}, and its key results: rename it or a key result, add or remove a key result, change a target. Moving a key result to another objective and parking or bringing back an objective are the Team desk manager's: offer to switch him to it.`
-    : "You can change any of his objectives and key results: add a new objective with its key results, rename, add or remove a key result, change a target, move a key result to another objective, park or bring back an objective.";
+    : "You can change any of his objectives and key results: add a new objective with its key results, rename, add or remove a key result, change a target, move a key result to another objective, park or bring back an objective, and move an objective up or down his order (move_objective: the next call opens on his new number one).";
   return [
     `Changing his objectives on this call: ${who}`,
     `When he asks for a change, call propose_objective_change with his exact words. Then read its read-back to him, that one sentence, and wait. Only when he says yes, call confirm_objective_change with the change id and his yes words, then tell him in one line it is written and shows on his objectives page within a minute. If he says no or changes it, propose again with his new words. If it is refused, say the reason in one line and ask him. Never say it is changed before confirm_objective_change answers that it is written. Never pass a change of his objectives to the desk as a note: write it here.`,

@@ -44,8 +44,9 @@ describe("calls slow down, let him finish and answer his long questions", () => 
   it("a prepared call greets in two short sentences and holds the status back until he asks", () => {
     const b = boardOpening([{ name: "House: Buy a house", light: "red" }, { name: "Acme: Launch Acme", light: "green" }], "Team desk manager", "Marcus");
     const [say, held] = b.split(HELD);
-    expect(say).toMatch(/^Hi \w+, Marcus here, your Team desk manager\. What's on your mind\?$/);
-    expect(held).toContain("He has 2 objectives, 1 green. His top 2, in his order: House: Buy a house and Acme: Launch Acme; red among them: House: Buy a house");
+    // his vn_edf2a6fd, 15 Dec: the second sentence names his number one, still two short sentences
+    expect(say).toMatch(/^Hi \w+, Marcus here, your Team desk manager\. Your number one right now is House: Buy a house: start there, or what's on your mind\?$/);
+    expect(held).toContain("He has 2 live objectives, 1 green. His top 2, in his order: House: Buy a house and Acme: Launch Acme; red among them: House: Buy a house");
     const c = campaignOpening("Acme testers", ["Status: 3 testers.", "Next action: mail the 16."]);
     expect(c.split(HELD)[0]).toMatch(/^Hi \w+, the Acme testers manager here\. What's on your mind\?$/);
   });

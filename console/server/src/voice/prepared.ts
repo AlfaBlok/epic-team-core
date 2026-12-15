@@ -142,11 +142,36 @@ export function campaignOpening(title: string, state: string[], card?: LevelCard
   return `Hi ${ownerName()}, the ${levelName(title)} here. ${ON_YOUR_MIND}${HELD}Where we stand: ${stand}. Our proposal: ${end(prop)}`;
 }
 
-/** the board's first words (his Team desk manager, over every objective): how many are green, the reddest two, our order. */
-export function boardOpening(cards: Pick<LevelCard, "name" | "light">[], role: string, person?: string): string {
+/**
+ * the objectives a call talks about (his vn_edf2a6fd of 15 Dec: "The phone is about the other guys ... You're
+ * talking about the live objectives. It's not talking about itself"): the umbrella over his list (objective zero) is never
+ * one of them, and when the file's live order now is known (pursuits.ts liveOrderNow) the cards follow it, so his newest
+ * reorder opens the next call even before the scorecards' slower rebuild has caught up. A card the order no longer
+ * holds (switched off or parked since) is left out; with no order read, the cards keep theirs.
+ */
+export function callCards<T extends { id: string; umbrella?: boolean }>(cards: T[], order?: string[]): T[] {
+  const live = cards.filter((c) => !c.umbrella);
+  if (!order?.length) return live;
+  const at = new Map(order.map((id, i) => [id, i]));
+  const held = live.filter((c) => at.has(c.id));
+  return held.length ? held.sort((a, b) => at.get(a.id)! - at.get(b.id)!) : live;
+}
+
+/** the call's one rule on what it talks about: his live objectives from his number one, never itself. */
+export const LIVE_OBJECTIVES_RULE = (top?: string) =>
+  [
+    `This call is about his live objectives, in his order${top ? `, and his number one right now is ${top}: when you lead, start there` : ""}. His order is his newest word: when he moved an objective up or down, the list below already shows it, so never open on an older order.`,
+    "Never talk about yourself, this call, the desk or how his priorities are kept (a list of objectives that makes sense, an order, an objective zero) unless he asks about that himself: talk about the objectives, their key results and what moves them.",
+  ].join("\n");
+
+/** the board's first words (his Team desk manager, over every objective): his number one by name, then what is on his mind. */
+export function boardOpening(cards: (Pick<LevelCard, "name" | "light"> & { umbrella?: boolean })[], role: string, person?: string): string {
   const who = person ? `${sayable(person)} here, your ${role}` : `your ${role} here`;
-  const hi = `Hi ${ownerName()}, ${who}. ${ON_YOUR_MIND}`;
-  if (!cards.length) return `${hi}${HELD}Our proposal: we go through his objectives in his order, top five first.`;
+  // never objective zero (his step note of 15 Dec: "it normally starts with the objective zero thing, and I always struggle
+  // to understand what is he really talking about"): the first words name his number one live objective, by full name.
+  cards = cards.filter((c) => !c.umbrella);
+  if (!cards.length) return `Hi ${ownerName()}, ${who}. ${ON_YOUR_MIND}${HELD}Our proposal: we go through his objectives in his order, top five first.`;
+  const hi = `Hi ${ownerName()}, ${who}. Your number one right now is ${cut(cards[0]!.name, 60)}: start there, or what's on your mind?`;
   const green = cards.filter((c) => c.light === "green").length;
   // his order is his priority (call_f096e9a9: "we can have 15, so long as we know which are the top five"): the top five by
   // full name (several share a goal: "Get to MVP"), never a pick of the reddest across the whole list.
@@ -154,7 +179,7 @@ export function boardOpening(cards: Pick<LevelCard, "name" | "light">[], role: s
   const red = cards.slice(0, 5).filter((c) => c.light === "red").map((c) => cut(c.name, 60));
   const list = top.length > 1 ? `${top.slice(0, -1).join(", ")} and ${top[top.length - 1]}` : top[0];
   const reds = red.length ? `; red among them: ${red.join(" and ")}` : "";
-  return `${hi}${HELD}He has ${cards.length} objectives, ${green} green. His top ${top.length}, in his order: ${list}${reds}. Our proposal: we go through them in his order, top five first, and agree each one's step for this week, starting with ${top[0]}.`;
+  return `${hi}${HELD}He has ${cards.length} live objectives, ${green} green. His top ${top.length}, in his order: ${list}${reds}. Our proposal: we start with his number one, ${top[0]}, agree its step for this week, then go down his order.`;
 }
 
 /** the rule every prepared call adds: lead, never re-ask what his recorded answers settle. */

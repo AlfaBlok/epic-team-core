@@ -68,6 +68,8 @@ export function citedAskCodes(text: string): string[] {
 
 /** The persona that triages its subtree's open asks; matched by name, like the owner routing in waiting.ts. */
 export const isDeliveryManager = (name?: string) => !!name && /delivery[\s-]*manager/i.test(name);
+/** Blueprint step 8 (R21): the objective's own manager persona. It owns the key results and the plan, never starts a worker. */
+export const isObjectiveManager = (name?: string) => !!name && /objective[\s-]*manager/i.test(name);
 
 /**
  * is a goal's own Delivery Manager on? One answer for every place that asks (the held-asks route, the desk's

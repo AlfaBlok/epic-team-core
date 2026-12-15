@@ -300,6 +300,8 @@ export interface ObjectiveCard {
   keyResults: { label: string; state?: string; value?: string; target?: string; evidence?: string; waits?: string[]; read?: string; reading?: string; now?: string[] }[];
   /** where it stands: moved today, or what moves it next (a worker, his answer, a check). */
   stands: string;
+  /** objective zero, the umbrella over his list (docs/pursuits.json `umbrella`): never one of the objectives a call talks about. */
+  umbrella?: boolean;
   /** his newest words on it, whole, and when he said them. */
   words?: string;
   said?: string;

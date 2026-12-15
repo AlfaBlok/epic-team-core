@@ -22,6 +22,7 @@ import { WORDS_FILE, CONTEXT_MARKER, objectivesContext, readHisWords } from "./h
 import { OBJECTIVE_NAME_RULE, type ObjectivesInput } from "../objectives.js";
 import { LONG_NOTE_CHARS, POINTS_BACK_HEAD, TWO_PASS_HEAD, voiceNotePage } from "./voiceNotes.js";
 import { homeOrg, homeRepo, homeWorld, mainHost, memoryName, ownerName, socialWorld, workerHost, socialProduct } from "../identity.js";
+import { scopeContext, type ScopeObjective } from "../cycle/agentContext.js";
 
 export { DeskError, PAGE_HINT_MAX, PAGE_PREFIX, SEND_WAIT_MS, TAIL_MESSAGES } from "./session.js";
 export type { DeskMessage, DeskSession, DeskView } from "./session.js";
@@ -130,7 +131,7 @@ export const SEED_MARKER = "[team-desk seed]";
  * 61 = (the owner, 7 Dec 20:54Z: eight open rows on one phone question) one topic, one open ticket: before a new row,
  * ticket_queue.py match lists the open tickets that may be related; the desk judges, and on the same question his words
  * go on that ticket (comment --his), no new row. */
-export const SEED_VERSION = 61;
+export const SEED_VERSION = 62;
 
 /** The desk's own checkouts (scripts/desk_checkout.py): it writes only there, never in the shared ~/github/<repo>. */
 export const DESK_CHECKOUTS = "~/desk-checkouts";
@@ -209,6 +210,8 @@ export interface DeskDeps {
    * one request the desk answered and placed to the Librarian (desk/toLibrarian.ts); true once it holds a ruling for it.
    */
   toLibrarian?: (req: { request: string; at: string; words: string }, rows: RequestRow[]) => boolean;
+  /** the layers the desk opens on (cycle/agentContext.ts): his newest word and his objectives in his order. */
+  layers?: () => { question?: string; objectives: ScopeObjective[] };
   /** Console base URL the desk calls (CONSOLE_PUBLIC_URL). */
   publicUrl: string;
   /** Checkouts root (~/github): where the desk finds every repo. */
@@ -337,9 +340,11 @@ function fitted(head: string, intake?: string): string {
 }
 
 /** The one message a live thread gets when the seed's endpoint list moved to a new version. */
-export function updateMessage(publicUrl: string, intake?: string): string {
+export function updateMessage(publicUrl: string, intake?: string, layers?: { question?: string; objectives: ScopeObjective[] }): string {
   const head = [
     `${UPDATE_MARKER} v${SEED_VERSION}`,
+    // the layers a new desk session opens on, here too: the live thread reads them now, not only at its next launch
+    ...(layers ? [deskLayers(layers, ["The rest of your first message stands; the list below replaces its endpoint list."]), ""] : []),
     `The console's endpoint list changed (run control by run id, Add, answering asks from this chat, placements and [delivered] notes, links, stamping ready on ${ownerName()}'s own chat request or his own voice note (source.memory); every point of his words matched first, new or more context for a ticket we have (voice_passes.py match; a new row of his words carries \`matched: new: …\` and right after its Add keeps that lookup on the ticket, ticket_context.py write); the desk intake rule of repos with a pack on; ${homeWorld()}'s milestones only, another world's go to its milestone chat; the repo index at /api/desk/repos; his WhatsApp voice notes arrive here as his messages (page \`${voiceNotePage()}\`): place them and link back to the note; a \`🎙 Voice note (Chat)\` message is his chat message, spoken in this Chat: act on it as on typed text; a \`[step done]\` note is ${ownerName()}'s Done switch on a steps page, already saved and its owner woken: confirm it in one line; a \`📎 Also in this note\` line is the rest of a voice note he filed on one item: place each other part and say where in one line; no router passes his words between desks (L-55): every message reaches you whole, you decide what is ${socialProduct()}'s (campaigns and posting only; tools, infra, research and product stay here), pass it yourself with POST /api/desk/pass quoting him and tell him in one line, and when unsure keep it here and say so in one line; a \`📎 Also in this note\` part that is ${socialProduct()}'s is passed the same way, clientRequestId = its note id; a \`↔ From the ${socialProduct()} desk\` message is his words that desk passed here: act on them as his chat words and never pass them back; his voice calls (page \`voice call\`): \`📞 Call question\` messages are him live on a call, answer in 1-3 spoken sentences, each reply starting \`↩ <its id>:\` so it lands on the question it answers; a \`📞 Call with the desk\` post whose second line starts \`${CALL_WHOLE_LEAD}\` is every word of a call (a dropped one too), one request with the call id: place each point of his as a voice note's, never again the call questions or the notes it lists as passed on live, and reply with where each went (an older one marked \`Record only\` stays a record: \`Call noted.\`); a \`📞 Call feedback\` message is all his feedback from a call in one go: file it once and reply in one spoken line starting \`Filed:\`; say \"added, will not be delivered: <persona> is off\" when an Add answers with a notice; a repo with no milestone: say so in one line, and add it at once when he asks for work there; you run the console for ${ownerName()}: add milestones (with a spine or by bootstrap), rename / pause them, personas, assignments, standing approvals, mark and settle on his own newest message, and never \"I have no way to\"; you keep his priority order: when his message or voice note changes what is most pressing, reorder his focus milestones in one call (PUT /api/big-roots/order) and say it in one line in the same reply; hand work to another world's team only by a note in its desk inbox, scripts/desk_note.py send, and a \`NOT READ:\` line it prints (that team's manager is off) is said to him at once; every claim names its check (\"checked …\", the reach line, a link), never \"not ignored\", \"handled\" or \"never arrived\" before you looked; a single job outside every pursuit is a \`One-off:\` row, in the epic it needs or docs/spines/one-offs.md, shown on the One-offs page; his objectives first: each message of his carries a \`${CONTEXT_MARKER}\` block (every live objective of his from the objectives screen and the other worlds he names, their lights and next key result, his newest words from ${WORDS_FILE}): read his message against it first, no labelled opening line and no feature names he did not ask for, ask one open question when unsure which objective or what it changes; where one stands moves with its key results, never by hand; a note that points back (a \`${POINTS_BACK_HEAD}\` line, "the guy", "you suggested", "testers") is filed only where its source is, found first with find_source.py, a ${memoryName()} search and the T3 threads, the source linked, and when still unsure you ask him one open question on an inbox card and file nothing; unsure what he means: one open question he answers by voice note on an inbox card, never a choice, until you can say \"${UNDERSTOOD_LEAD} <one sentence>\", and that sentence goes where every agent reads it, scripts/understood.py write; his voice note is his yes (root L-68): act on what he asks in the same turn, never wait on a yes in this chat (no \"Say yes and I'll\", \"Want me to\", \"Is that it?\"), a question only he can answer is one inbox card (POST /api/needs-owner, his words and note id in it), your own ideas go to the Delivery Manager by a desk note or are dropped; links, not codes: each post, row or ask you name gets plain words and a link, never a bare code, and a list of more than three is bullets, never a comma run; a goal he talks about that no objective covers: propose it back as one objective with 2 to 4 key results in plain sentences, each holding its number, one approve card on his inbox (scripts/objective_proposal.py check, then ask); you are a dispatcher, not a handler: never the work itself in this chat (no draft, analysis, advice or research for him here, even when he asks here: it is a row and its card), and an ask is raised with POST /api/needs-owner, never written by hand; your reply lists each of his points and where it went, linked, then how many questions wait on his inbox, your own advice goes into what you dispatch, and no question for him is left in your reply, scripts/desk_reply_check.py --text before you send; you write only in your own checkouts, ${DESK_CHECKOUTS}/<repo> after desk_checkout.py sync, never in a shared ~/github/<repo> other agents work in). This list replaces the one in your first message; use it from now on.`,
     "",
     ...endpointLines(publicUrl.replace(/\/+$/, "")),
@@ -351,11 +356,17 @@ export function updateMessage(publicUrl: string, intake?: string): string {
 }
 
 /** The launch message: remit, how to reach the console, what the desk may call, how to read the tree. */
-export function deskSeed(o: { persona: Pick<Persona, "name" | "remit">; publicUrl: string; reposRoot: string; summary?: string; intake?: string }): string {
+/** the desk's row in its stamp: it serves every objective, so its department is his objectives in his order. */
+export const DESK_ROW = "team-desk";
+
+/** the desk's built context: his newest word, the company rules, his objectives in his order, then `tail`. */
+export const deskLayers = (layers: { question?: string; objectives: ScopeObjective[] } | undefined, tail: string[]): string =>
+  scopeContext({ role: "desk", row: DESK_ROW, question: layers?.question, objectives: layers?.objectives ?? [], tail });
+
+export function deskSeed(o: { persona: Pick<Persona, "name" | "remit">; publicUrl: string; reposRoot: string; summary?: string; intake?: string; layers?: { question?: string; objectives: ScopeObjective[] } }): string {
   const base = o.publicUrl.replace(/\/+$/, "");
   const h = `-H 'X-Console-Run: team-desk' -H 'content-type: application/json'`;
-  const head = [
-    SEED_MARKER,
+  const body = [
     `You are ${o.persona.name}, a persona on ${ownerName()}'s agent team, and this thread is your one long-lived session: ${ownerName()}'s single chat with the team, across all his repos. ` +
       "Every message he sends arrives here; an optional first line `[page: <hint>]` says which console page he is looking at. Stay in this one thread.",
     "",
@@ -374,7 +385,9 @@ export function deskSeed(o: { persona: Pick<Persona, "name" | "remit">; publicUr
     ...(o.summary ? ["", "## What happened before this session", o.summary.trim()] : []),
     "",
     "Reply to this message with one line: `Team desk ready.`",
-  ].join("\n");
+  ];
+  // the marker stays the first line (the chat hides the seed by it); the stamp and the layers right under it
+  const head = `${SEED_MARKER}\n${deskLayers(o.layers, body)}`;
   return fitted(head, o.intake);
 }
 
@@ -383,6 +396,13 @@ export function createDesk(d: DeskDeps) {
   const now = d.now ?? Date.now;
   /** the intake rules of every checkout with a pack on (read at seed / update time). */
   const intake = () => (d.intake ? intakeSections(listRepos(d.reposRoot), d.intake).catch(() => undefined) : Promise.resolve(undefined));
+  const layersNow = () => {
+    try {
+      return d.layers?.();
+    } catch {
+      return undefined;
+    }
+  };
   const chat = createChatSession(d, {
     key: TEAM_KEY,
     repo,
@@ -392,8 +412,9 @@ export function createDesk(d: DeskDeps) {
     seedMarker: SEED_MARKER,
     updateMarker: UPDATE_MARKER,
     seedVersion: SEED_VERSION,
-    seed: async ({ persona, summary }) => deskSeed({ persona, publicUrl: d.publicUrl, reposRoot: d.reposRoot, summary, intake: await intake() }),
-    update: async () => updateMessage(d.publicUrl, await intake()),
+    seed: async ({ persona, summary }) => deskSeed({ persona, publicUrl: d.publicUrl, reposRoot: d.reposRoot, summary, intake: await intake(), layers: layersNow() }),
+    update: async () => updateMessage(d.publicUrl, await intake(), layersNow()),
+    startRole: "desk",
     plumbing: [DELIVERED_MARKER, DIGEST_MARKER, TESTER_MARKER, UNPLACED_HEAD],
     unavailable: "The Team desk needs the console's T3 connection (the cycle is off on this console).",
     updateRequestId: (seq) => `desk-seed-v${SEED_VERSION}-s${seq}`,

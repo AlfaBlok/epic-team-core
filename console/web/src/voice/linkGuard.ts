@@ -63,8 +63,12 @@ export function hookLinks(win: Window, d: LinkGuardDeps): () => void {
     e.preventDefault();
     if (r.kind === "window") return open(r.url.href);
     // react-router's BrowserRouter follows popstate: the app page changes, the tab (and its note) stays
-    win.history.pushState({}, "", r.url.pathname + r.url.search + r.url.hash);
-    win.dispatchEvent(new PopStateEvent("popstate", { state: {} }));
+    // the step carries the router's count (idx + 1) and a key, as react-router's own push does: a bare {} read as step 0,
+    // and the top bar's back arrow went missing (vn_350b3c30)
+    const idx = (win.history.state as { idx?: unknown } | null)?.idx;
+    const state = { usr: null, key: Math.random().toString(36).slice(2, 10), idx: (typeof idx === "number" ? idx : 0) + 1 };
+    win.history.pushState(state, "", r.url.pathname + r.url.search + r.url.hash);
+    win.dispatchEvent(new PopStateEvent("popstate", { state }));
   };
   // a reload or a typed address while a note is on: the browser asks first (the parts kept on the device still go if he leaves)
   const unload = (e: BeforeUnloadEvent) => {

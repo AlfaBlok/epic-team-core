@@ -11,6 +11,7 @@ import { splitSince } from "./since.js";
 import { forTenant } from "../store.js";
 import type { StartGate } from "../cycle/startGate.js";
 import { type HostId, mainHost, ownerName, workerHost, hostReposRoot } from "../identity.js";
+import { refuseUnbuilt } from "../cycle/agentContext.js";
 
 /**
  * The desk's replies once opened with a `Plot: …` line, a name the owner never asked for ("I never asked you for any
@@ -416,6 +417,8 @@ export interface ChatProfile {
   updateRequestId?: (seq: number) => string;
   /** this chat (the Team desk) runs on the seat kept for the owner whenever that seat can take a turn. */
   preferOwnerSeat?: boolean;
+  /** the role its seed is stamped for (cycle/agentContext.ts): a launch whose seed has no such stamp is refused. */
+  startRole?: string;
 }
 
 const rowTo = (r: any): DeskSession => ({
@@ -657,6 +660,7 @@ export function createChatSession(d: SessionDeps, profile: ChatProfile) {
     await dispatcher.done(pick.seat).catch(() => undefined);
     if (only && pick.seat !== only) throw new DeskError(503, "no_seat", `the seat kept for ${ownerName()} (${only}) was not given (${pick.seat})`);
     const message = await p.seed({ persona: per, summary: old ? await summaryOf(old) : undefined });
+    if (p.startRole) refuseUnbuilt(message, p.startRole);
     let threadId: string;
     try {
       ({ threadId } = await c.launchThread({

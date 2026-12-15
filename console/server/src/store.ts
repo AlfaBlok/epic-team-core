@@ -112,6 +112,8 @@ export interface Run {
   reportedOutcome?: string;
   /** ended monitoring because this egress was offline (`egress:laptop`); its online event wakes the assignment. */
   heldOn?: string;
+  /** the stamp line its first message opened with: it started on context built by code (cycle/agentContext.ts). */
+  contextStamp?: string;
   /** the wake fingerprint's parts at this wake (refreshed with askFingerprint). */
   wakeParts?: WakeParts;
   /** why this real cadence wake ran (the fingerprint part that changed, or the skip rule that did not hold). */
@@ -376,6 +378,7 @@ const toRun = (r: Row): Run => ({
   ...(r.monitor_until ? { until: r.monitor_until } : {}),
   ...(r.reported_outcome ? { reportedOutcome: r.reported_outcome } : {}),
   ...(r.held_on ? { heldOn: r.held_on } : {}),
+  ...(r.context_stamp ? { contextStamp: r.context_stamp } : {}),
   ...(parseWakeParts(r.wake_parts) ? { wakeParts: parseWakeParts(r.wake_parts) } : {}),
   ...(r.woke_because ? { wokeBecause: r.woke_because } : {}),
   ...(r.start_fingerprint ? { startFingerprint: r.start_fingerprint } : {}),

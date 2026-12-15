@@ -311,6 +311,8 @@ export function migrate(db: DB): void {
  * sandbox on that host); NULL = a T3 thread on a shared host (or an older row).
  * jordi_responses.settles = JSON of the other open asks the same answer closed (written in their spines) and the
  * maybes (inbox/settles.ts), once per answer; NULL = not run (off, or the answer was not an ask).
+ * runs.context_stamp = the stamp line its first message opened with (cycle/agentContext.ts): the agent started on
+ * context built by code; NULL = a start on typed text (or an older row).
  * assignments.objective = the objective (docs/pursuits.json id) the assignment works; its Personas tab lists it.
  */
 const COLUMNS: [table: string, column: string, type: string][] = [
@@ -342,6 +344,7 @@ const COLUMNS: [table: string, column: string, type: string][] = [
   ["runs", "usage_live", "TEXT"],
   ["runs", "host", "TEXT"],
   ["runs", "route", "TEXT"],
+  ["runs", "context_stamp", "TEXT"],
   ["jordi_responses", "settles", "TEXT"],
 ];
 function ensureColumns(db: DB) {

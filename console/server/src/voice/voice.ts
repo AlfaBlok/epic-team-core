@@ -15,6 +15,7 @@ import { ELEVEN_MODEL_LABEL, ELEVEN_CHECK_IN_S, type CallLang, type ElevenCalls 
 import { spanishGreeting, spanishInstructions } from "./spanish.js";
 import { HELD } from "./prepared.js";
 import { teamLink } from "../notify/notice.js";
+import { refuseUnbuilt, scopeContext, type ScopeObjective } from "../cycle/agentContext.js";
 
 /**
  * "Call the desk". the owner talks to OpenAI's realtime voice model straight from his browser (WebRTC);
@@ -77,6 +78,8 @@ export const ENDED_ELSEWHERE = "ended_elsewhere";
 export const MIN_LEFT_USD = 0.5;
 /** Page hint of the call's desk messages (questions and the transcript). */
 export const CALL_PAGE = "voice call";
+/** a call's row in its stamp line (cycle/agentContext.ts). */
+export const CALL_ROW = "call";
 export const CALL_QUESTION_HEAD = "📞 Call question";
 export const CALL_TRANSCRIPT_HEAD = "📞 Call with the desk";
 /** the one message listen mode sends when he says "done": all his feedback, to be filed once. */
@@ -579,6 +582,11 @@ export interface VoiceDeps {
   scope?: VoiceScope;
   /** The session's standing instructions (default: the Team desk's voiceInstructions). */
   instructions?: () => string;
+  /**
+   * the layers a call opens on (cycle/agentContext.ts): his newest word and his objectives in his order, under a stamp
+   * line, the pace and tool rules kept first beneath it. Unset (another world's call): the instructions as before.
+   */
+  layers?: () => { question?: string; objectives: ScopeObjective[] };
   /** The voice's tools (default: VOICE_TOOLS, the Team desk's). */
   tools?: () => typeof VOICE_TOOLS;
   /** who is who on this call (default: teamRoster, his own team's calls); a customer's call names its own. */
@@ -1113,7 +1121,19 @@ export function createVoice(d: VoiceDeps) {
     const pack = focus && walkCards ? focusPack({ section: focus.section, cards: walkCards }, objectives) : walkCards ? inboxPack(walkCards, objectives) : "";
     // a call that holds his objectives walks them one by one too (the briefing), on the whole-inbox call and a section's.
     const briefing = objectiveCards.length ? (d.walkRule ?? briefingRule)(objectiveCards.length) : "";
-    const instructionsEn = `${PACE_FIRST}\n\n` + (resume ? `${resumeBlock(resume)}\n\n` : "") + withGreeting((d.instructions ?? voiceInstructions)(), opening) + `\n${CALL_FLOW_RULE}\n${(d.roster ?? teamRoster)()}` + (pack ? `\n\n${pack}` : "") + (briefing ? `\n\n${briefing}` : "") + (context ? `\n\n${context}` : "") + (brief ? `\n\n${brief}` : "") + (earlier ? `\n\n${earlier}` : "") + (recall ? `\n\n${recall}` : "") + (resume ? `\n\n${resumeBlock(resume)}` : "");
+    const rest = (resume ? `${resumeBlock(resume)}\n\n` : "") + withGreeting((d.instructions ?? voiceInstructions)(), opening) + `\n${CALL_FLOW_RULE}\n${(d.roster ?? teamRoster)()}` + (pack ? `\n\n${pack}` : "") + (briefing ? `\n\n${briefing}` : "") + (context ? `\n\n${context}` : "") + (brief ? `\n\n${brief}` : "") + (earlier ? `\n\n${earlier}` : "") + (recall ? `\n\n${recall}` : "") + (resume ? `\n\n${resumeBlock(resume)}` : "");
+    let layers: { question?: string; objectives: ScopeObjective[] } | undefined;
+    try {
+      layers = d.layers?.();
+    } catch {
+      layers = undefined;
+    }
+    // built by code: the stamp, the first rules where his calls tested them, his newest word, the company rules, his
+    // objectives in his order (each answer short: every turn carries them), then the call's own instructions
+    const instructionsEn = layers
+      ? scopeContext({ role: "voice", row: CALL_ROW, question: layers.question, objectives: layers.objectives, lead: [PACE_FIRST], open: () => "", answerMax: 120, tail: [rest] })
+      : `${PACE_FIRST}\n\n${rest}`;
+    if (layers) refuseUnbuilt(instructionsEn, "voice");
     const tools = d.tools?.() ?? VOICE_TOOLS;
     // the voice presses his button on every card it walks, the whole inbox's as a section's.
     const walkTools = [...(walkCards ? [...INBOX_TOOLS, PRESS_TOOL] : []), ...(objectiveCards.length && !d.walkRule ? OBJECTIVE_TOOLS : [])];

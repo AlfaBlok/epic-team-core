@@ -135,7 +135,8 @@ const stampOf = (role: string, row: string, objective: string, body: string): st
 
 /** the stamp a message opens with, read back; undefined for a message no code built. */
 export function builtByCode(message: string): { role: string; row: string; objective: string } | undefined {
-  const m = message.match(new RegExp(`^${BUILT_BY_CODE}: role (\\S+), row (\\S+), objective (\\S+), layers`));
+  // a chat session's seed keeps its one marker line first (`[team-desk seed]`): the stamp is the line right under it
+  const m = message.match(new RegExp(`^(?:\\[[^\\]\\n]{1,40}\\]\\n)?${BUILT_BY_CODE}: role (\\S+), row (\\S+), objective (\\S+), layers`));
   return m ? { role: m[1], row: m[2], objective: m[3] } : undefined;
 }
 
@@ -144,8 +145,8 @@ export function builtByCode(message: string): { role: string; row: string; objec
  * `ticket` is the ticket layer's parts in order (context to read first, his newest words, the manager's brief); the department may be given (a test, a caller that read
  * it) or is read from the row's objective.
  */
-export function buildAgentContext(o: { role: string; row: string; repoDir?: string; brief: string; department?: { objective?: string; text: string }; ticket: string[]; lead?: string[] }): string {
-  const question = questionOf(o.repoDir, o.row, o.brief);
+export function buildAgentContext(o: { role: string; row: string; repoDir?: string; brief: string; question?: string; department?: { objective?: string; text: string }; ticket: string[]; lead?: string[] }): string {
+  const question = o.question?.trim() || questionOf(o.repoDir, o.row, o.brief);
   const dept = o.department ?? departmentOf(o.repoDir, o.row);
   const body = [
     // what opens every message of its goal, right under the stamp (the milestone's deck)
@@ -165,6 +166,80 @@ export function buildAgentContext(o: { role: string; row: string; repoDir?: stri
   return `${stampOf(o.role, o.row, dept.objective ?? "none", body)}\n\n${body}`;
 }
 
+
+/**
+ * a persona's wake (an objective manager, a whole-team persona): the same four layers. Its row is the assignment, his
+ * question is his newest word on the objective, the department is the objective's index, and the ticket is the wake
+ * itself (the stub that fetches the full prompt, or the full prompt of a fresh thread).
+ */
+export function buildWakeContext(o: { assignmentId: string; objective?: string; question?: string; index?: string; wake: string[] }): string {
+  const objective = o.objective?.trim() || undefined;
+  const text =
+    o.index?.trim() ||
+    (objective
+      ? `The objective ${objective} has no index yet: build it with \`python3 ~/github/${homeRepo()}/scripts/objective_index.py build ${objective}\` and read it before you act.`
+      : "This wake names no objective: read the milestone's spine and its Current State instead.");
+  return buildAgentContext({
+    role: "manager",
+    row: o.assignmentId,
+    brief: "",
+    question: o.question?.trim() || `No word of his on ${objective ?? "this milestone"} is kept yet: read the note below, if any, and the spine.`,
+    department: { objective, text },
+    ticket: o.wake,
+  });
+}
+
+export type ScopeObjective = { id: string; name: string; answer?: string };
+
+/**
+ * the desk and the call voice serve every objective: their department is his objectives in his order, each with its
+ * answer now and the one command that opens its index. `tail` is the role's own text (its seed or instructions).
+ */
+export function scopeContext(o: {
+  role: string;
+  row: string;
+  question?: string;
+  objectives: ScopeObjective[];
+  tail: string[];
+  /** right under the stamp (the call voice's first rules, tested there on his real calls). */
+  lead?: string[];
+  /** how this role opens one objective's whole index (default: the chapter command); "" = no pointer. */
+  open?: (id: string) => string;
+  /** the longest answer-now kept per objective. */
+  answerMax?: number;
+}): string {
+  const open = o.open ?? ((id: string) => `\`objective_index.py chapter ${id} "<chapter>"\``);
+  const lines = o.objectives.map((x, i) => {
+    const how = open(x.id);
+    return `${i + 1}. ${x.name}${x.answer ? `: ${x.answer.replace(/\s+/g, " ").slice(0, o.answerMax ?? 200)}` : ""}${how ? ` (${how})` : ""}`;
+  });
+  const department = {
+    objective: "all",
+    text: [
+      `${ownerName()}'s objectives, in his order: open one's index only when his words touch it.`,
+      ...(lines.length ? lines : ["No objective is listed yet."]),
+    ].join("\n"),
+  };
+  return buildAgentContext({
+    role: o.role,
+    row: o.row,
+    brief: "",
+    question: o.question?.trim() || "Nothing he said is waiting: answer his next message.",
+    department,
+    ticket: o.tail,
+    lead: o.lead,
+  });
+}
+
+/** the stamp line a message opens with (kept on its run), undefined for a message no code built. */
+export const stampLine = (message: string): string | undefined =>
+  builtByCode(message) ? message.split("\n", 3).find((l) => l.startsWith(BUILT_BY_CODE)) : undefined;
+
+/** keep a run's stamp line: the step-3 count reads it (a start on typed text keeps none). */
+export function stampContext(db: { prepare(sql: string): { run(...a: unknown[]): unknown } }, runId: string | undefined, message: string): void {
+  const line = stampLine(message);
+  if (runId && line) db.prepare("UPDATE runs SET context_stamp = ? WHERE id = ?").run(line, runId);
+}
 
 /** the start gate: an agent starts only on a message code built. A text no code built is refused, never launched. */
 export function refuseUnbuilt(message: string, role: string): void {

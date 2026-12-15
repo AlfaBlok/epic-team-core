@@ -593,6 +593,22 @@ export function objectiveIds(homeDir: string | undefined): { live: string[]; off
   }
 }
 
+/**
+ * his live order now, read from the file at the moment of asking (his vn_edf2a6fd of 15 Dec: "if I said something is a
+ * higher priority, next time he starts with that automatically"): active, unparked objectives in file order, the umbrella
+ * over his list (objective zero) left out. A call sorts its cards by it, so an order written a second ago (his drag, a
+ * reorder on a call, the miner) opens the very next call, whatever the scorecards' slower rebuild still holds.
+ */
+export function liveOrderNow(homeDir: string | undefined): string[] | undefined {
+  if (!homeDir) return undefined;
+  try {
+    const doc = parsePursuits(fs.readFileSync(path.join(homeDir, PURSUITS_FILE), "utf8"));
+    return doc.pursuits.filter((p) => !p.parked && !p.umbrella).map((p) => p.id);
+  } catch {
+    return undefined;
+  }
+}
+
 /** `# EPIC-946: Social launch` → code and title. */
 export function epicHeading(markdown: string): { code?: string; title?: string } {
   const h = /^#\s+(.+)$/m.exec(markdown)?.[1]?.trim();

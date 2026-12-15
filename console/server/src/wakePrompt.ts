@@ -1,7 +1,7 @@
 import { autonomyLine } from "./autonomy.js";
 import { wakeRulePointer } from "./wakeRules.js";
 import { effectiveWrite, type Assignment, type Milestone, type Persona } from "./store.js";
-import { ASK_WHEN_UNSURE_RULE, FINISH_THE_JOB_RULE, NO_COPY_PASTE_RULE, VISUAL_FIRST_RULE, isDeliveryManager } from "./inbox/asks.js";
+import { ASK_WHEN_UNSURE_RULE, FINISH_THE_JOB_RULE, NO_COPY_PASTE_RULE, VISUAL_FIRST_RULE, isDeliveryManager, isObjectiveManager } from "./inbox/asks.js";
 import { LEFT_READY_RULE } from "./cycle/followUp.js";
 import { childVerdict, type ChildEpic } from "./cycle/children.js";
 import { BLOCKER_RULE, READY_ACCOUNT_RULE } from "./cycle/movement.js";
@@ -306,7 +306,8 @@ export function buildWakePrompt(
   /** `learnings`: the persona's Learnings chapter (learnings.ts); unset reads its file, missing is an empty chapter. */
   persona: Pick<Persona, "name" | "remit" | "skills"> & Partial<Pick<Persona, "mayWrite">> & { learnings?: AgentLearnings },
   milestone: Pick<Milestone, "title" | "repo" | "path" | "owner">,
-  assignment?: Pick<Assignment, "writeEnabled" | "writeScope"> & { objective?: string | null },
+  /** `managerOn`: an Objective manager persona is switched on for this objective: it owns the key results, so the Delivery Manager only starts workers. */
+  assignment?: Pick<Assignment, "writeEnabled" | "writeScope"> & { objective?: string | null; managerOn?: boolean },
   instructions?: string,
   instructionsBy?: string,
   maxWorkers = DEFAULT_MAX_WORKERS,
@@ -328,8 +329,10 @@ export function buildWakePrompt(
       `(launch them diagnose-only). For each such action, stop and raise it as a coded ask in the spine (\`[ask <CODE>: approve @${ownerName()} …]\` ` +
       `with the exact proposed action; a Needs ${ownerName()} item only if you cannot write the spine), then continue with what you can do read-only.`;
   // only the Delivery Manager steers children and dispatches; a pack-role persona does its standing duty.
-  const ownWork = !isDeliveryManager(persona.name) && (!!children?.length || PACK_ROLE_LINE.test(persona.remit));
-  const steer = !ownWork && !!children?.length;
+  // the Objective manager owns key results and plan and never starts a worker: it has its own steps.
+  const manager = isObjectiveManager(persona.name);
+  const ownWork = !manager && !isDeliveryManager(persona.name) && (!!children?.length || PACK_ROLE_LINE.test(persona.remit));
+  const steer = !manager && !ownWork && !!children?.length;
   const lines = [
     ...(instructions?.trim() ? [instructionsSection(instructions, instructionsBy), ""] : []),
     `You are ${persona.name}, a persona on ${ownerName()}'s agent team, waking on your cadence for one milestone.`,
@@ -363,10 +366,12 @@ export function buildWakePrompt(
     "## This wake",
     RUNNABLE_RULE,
     // an objective manager moves its red key results first: alerts and desk notes come after (the owner: "Get it done.")
-    ...(!ownWork && assignment?.objective && isDeliveryManager(persona.name)
-      ? [`0. First, before alerts, desk notes or anything else: run \`python3 ~/github/${homeRepo()}/scripts/kr_orphans.py --objective ${assignment.objective}\` and act on each ORPHAN and STARTABLE line's \`do now\` in this wake (write and start its plan ticket, restart its row, or one ask; see Your objective; STARTABLE: every row under it only waits on him, so the plan's next team step starts now). Your report's first line: \`red with nothing moving it: <n at start> -> <n at end>\`.`]
+    ...(!ownWork && assignment?.objective && (manager || (isDeliveryManager(persona.name) && !assignment.managerOn))
+      ? [`0. First, before alerts, desk notes or anything else: run \`python3 ~/github/${homeRepo()}/scripts/kr_orphans.py --objective ${assignment.objective}\` and act on each ORPHAN and STARTABLE line's \`do now\` in this wake (${manager ? "write its plan ticket ready for the Delivery Manager to start, set its row ready" : "write and start its plan ticket, restart its row"}, or one ask; see Your objective; STARTABLE: every row under it only waits on him, so the plan's next team step starts now). Your report's first line: \`red with nothing moving it: <n at start> -> <n at end>\`.`]
       : []),
-    ...(ownWork
+    ...(manager
+      ? objectiveManagerSteps()
+      : ownWork
       ? ownWorkSteps(children)
       : steer
       ? parentWakeSteps(children!, maxWorkers, dispatch)
@@ -392,6 +397,33 @@ export function buildWakePrompt(
     "- If your remit or write rule does not let you edit the spine, put these same lines in your run summary instead.",
   ];
   return lines.join("\n");
+}
+
+/** The Objective manager's own steps (blueprint step 8,): it keeps the key results and the plan, the Delivery Manager starts the workers. */
+export function objectiveManagerSteps(): string[] {
+  return [
+    "1. Read your objective's key results and plan (see Your objective). For each key result not green, find the next open station of its plan and the ticket that is that station.",
+    "2. Make the next station a ready ticket: write it (`kr_orphans.py write`), restart it (set it `ready`), or write the next station on the Plan tab first. Never start a worker yourself: the objective's Delivery Manager starts every ready ticket on its next wake. A step only the owner can take is one coded ask, the same wake.",
+  ];
+}
+
+/** A Delivery Manager whose objective has its own Objective manager switched on: it delivers, the manager owns key results and plan. */
+export function deliverySection(id: string, o?: { name: string; epics: string[] }): string {
+  const what = `${o ? `${o.name} (\`${id}\` in docs/pursuits.json)` : `\`${id}\` in docs/pursuits.json`}`;
+  return [
+    "## Your objective: you deliver it, its Objective manager owns it",
+    `- ${what}: you work this objective only, never the milestone's other objectives.`,
+    ...(o?.epics.length ? [`- Its epics (bind and dispatch from these): ${o.epics.join(" · ")}`] : []),
+    "- Its Objective manager (its own persona) owns its key results and plan and writes the plan's tickets ready. You start a worker on every ready ticket and follow its deadline; never write a key result, a plan station or a plan ticket yourself (a gap you see goes to the Objective manager as a desk note).",
+  ].join("\n");
+}
+
+/**
+ * the one line a Delivery Manager wake on its own objective gets in place of the milestone-wide chores
+ * (other objectives below green, roll-ups, the desk inbox, launch board reds), which its general Delivery Manager has.
+ */
+export function scopedLine(id: string): string {
+  return `## Not in this wake\n- This wake is on \`${id}\` only. The milestone's other objectives, spine roll-ups, the desk inbox and launch board reds go to its general Delivery Manager wake; do not work them here.`;
 }
 
 /**

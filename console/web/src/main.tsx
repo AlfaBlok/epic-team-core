@@ -7,6 +7,7 @@ import "./polish.css"; // the approved polish layer (both skins)
 import { installKeepPlace } from "./lib/keepPlace";
 import { standalone } from "./lib/inPlaceLinks";
 import { installDeepFocus } from "./lib/deepFocus";
+import { installHosted } from "./lib/hostedPlug";
 import { installChunkReload } from "./lib/lazyPage";
 import "./lib/countCheck"; // E948-S141: window.inboxCountCheck(), read by the live inbox count check after each release
 import "./lib/inboxOnly"; // root L-87: window.inboxOnlyCheck(), read by the live inbox load check after each release
@@ -33,6 +34,9 @@ installKeepPlace();
 
 // E948-S180: a link with ?focus= or #<id> lands on that one thing, scrolled to and glowing briefly.
 installDeepFocus();
+
+// the hosted layer's start hook, when it is there
+installHosted();
 
 // a screen's script gone after a release (screens load on first open): reload once onto the new build.
 if (import.meta.env.PROD) installChunkReload();

@@ -35,6 +35,8 @@ export interface ObjectiveNode {
   foldedInto?: string;
   /** the screen's own colour (the worst key result); read first. */
   state?: string;
+  /** objective zero, the umbrella over his list (docs/pursuits.json `umbrella`): a call never opens on it. */
+  umbrella?: boolean;
   /** the apps whose board lists it (docs/pursuits.json `apps`); none = the console's. */
   apps?: string[];
   idle?: { idle: boolean; reason?: string };
@@ -313,6 +315,7 @@ export function objectiveCards(input: ObjectivesInput | undefined, plot?: HisWor
   stands: string;
   words?: string;
   said?: string;
+  umbrella?: boolean;
 }[] {
   const nodes = new Map((input?.nodes ?? []).map((n) => [n.id, n]));
   const said = new Map<string, { words: string; said?: string }>();
@@ -347,6 +350,7 @@ export function objectiveCards(input: ObjectivesInput | undefined, plot?: HisWor
       keyResults,
       stands,
       ...(w ? { words: w.words, ...(w.said ? { said: w.said } : {}) } : {}),
+      ...(n?.umbrella ? { umbrella: true } : {}),
     };
   });
 }

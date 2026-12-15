@@ -11,3 +11,13 @@ export type ScreenRoute = { screen: ScreenId; path: string; element: JSX.Element
 const plugs = import.meta.glob<{ HOSTED_ROUTES?: ScreenRoute[] }>("../../../../../hosted/console/web/src/hosted/routes.tsx", { eager: true });
 
 export const HOSTED_ROUTES: ScreenRoute[] = Object.values(plugs).flatMap((m) => m.HOSTED_ROUTES ?? []);
+
+/**
+ * The hosted layer's start hook: `src/hosted/boot.ts` may export `installHosted()`, run once before the first paint
+ * (for example how its links open). Optional like the routes: a build without src/hosted runs nothing.
+ */
+const boots = import.meta.glob<{ installHosted?: () => void }>("../../../../../hosted/console/web/src/hosted/boot.ts", { eager: true });
+
+export function installHosted(): void {
+  for (const m of Object.values(boots)) m.installHosted?.();
+}

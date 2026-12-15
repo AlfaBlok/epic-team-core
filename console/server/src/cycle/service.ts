@@ -1,5 +1,5 @@
 import { workerHold } from "../autonomy.js";
-import { refuseUnbuilt } from "./agentContext.js";
+import { buildWakeContext, refuseUnbuilt, stampContext } from "./agentContext.js";
 import { pickArgsFor, pickWith, rememberThread, stampFromThread, stampHost, stampRun } from "../providers/pick.js";
 import { ensureProviders } from "../providers/schema.js";
 import { createHash, randomUUID } from "node:crypto";
@@ -7,7 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { DEFAULT_TENANT, type DB } from "../db.js";
 import type { Assignment, Milestone, OpenAsk, Persona, Run, StartGuard, Store } from "../store.js";
-import { buildWakePrompt, DEFAULT_MAX_WORKERS, milestoneDeckUrl, objectiveSection } from "../wakePrompt.js";
+import { buildWakePrompt, DEFAULT_MAX_WORKERS, milestoneDeckUrl, objectiveSection, deliverySection, scopedLine } from "../wakePrompt.js";
 import { teamLink } from "../notify/notice.js";
 import type { WakeLink, WakeSkills } from "../teamSkills.js";
 import { ruleBrokenSection } from "./gateCore.js";
@@ -27,7 +27,7 @@ import { scaleCadence } from "../pursuits.js";
 import { cadenceAfterTimedWake, timedCheckReplaces, timedReplacesSummary } from "./timedCheck.js";
 import { readSeats, seatBlockerFor } from "../adapters/seats.js";
 import type { Tree, TreeNode } from "../adapters/tree.js";
-import { isDeliveryManager, isUnblocker } from "../inbox/asks.js";
+import { isDeliveryManager, isObjectiveManager, isUnblocker } from "../inbox/asks.js";
 import { heldRelease, releasedWhy } from "./held.js";
 import { gateKindOf, gateSkipSummary, lastRealWake, staleRunMsFor, type GateDecision } from "./gateCore.js";
 import type { Grant } from "./grants.js";
@@ -205,6 +205,8 @@ export interface CycleOptions {
   commitRow?: (p: Persona, m: Milestone) => string | undefined;
   /** a few lines for the wake message itself: where the objective stands and the owner's newest word on it. */
   wakeFirst?: (m: Milestone, objective?: string) => string;
+  /** the layers a wake opens with (cycle/agentContext.ts): its objective, his newest word on it, the objective's index. */
+  wakeLayers?: (m: Milestone, objective?: string) => { objective?: string; question?: string; index?: string };
   /** the owner's goal for today (dayGoal.ts), the first lines of every wake message and prompt; "" = none. */
   dayGoal?: (m: Milestone) => string;
   /** the repo's open desk-to-desk notes from other worlds (desk/inbox.ts; undefined = none, or not the repo's home milestone). */
@@ -1488,6 +1490,16 @@ export function createCycle(db: DB, store: Store, o: CycleOptions) {
     return t ? rollupSection(await lagsOf(t), m.path) : undefined;
   }
 
+  /**
+   * a Delivery Manager wake that names its own objective leaves the
+   * milestone-wide chores (other objectives below green, spine roll-ups, the desk inbox, launch board reds) to the
+   * milestone's general Delivery Manager, one with no objective, when one is switched on; with none, it keeps them,
+   * so no note or roll-up is lost.
+   */
+  const objectiveScoped = (a: Assignment): boolean =>
+    !!a.objective &&
+    store.listAssignments({ milestoneId: a.milestoneId }).some((y) => y.id !== a.id && y.enabled && !y.objective && isDeliveryManager(store.getPersona(y.personaId)?.name));
+
   async function wakeState(a: Assignment, m: Milestone): Promise<{ fingerprint: string; readyAndSeatFree: boolean; parts: WakeState; readyIds: string[] } | undefined> {
     const t = await treeFiles(m);
     if (!t || !t.files.size) return undefined;
@@ -1499,6 +1511,7 @@ export function createCycle(db: DB, store: Store, o: CycleOptions) {
     const readyIds = readyNodes.map((n) => n.id);
     // ready rows count only for a persona that dispatches (the Delivery Manager); the others never start them.
     const dispatches = isDeliveryManager(store.getPersona(a.personaId)?.name);
+    const wide = dispatches && !objectiveScoped(a); // the milestone-wide chores are news only where they are shown
     const readyIdle = dispatches && readyIds.length > 0; // the seat is only looked up when there are ready rows
     const seatFree = readyIdle && o.dispatcher?.status ? await o.dispatcher.status().then((s) => s.available > 0, () => false) : false;
     const answer = db.prepare("SELECT id FROM jordi_responses WHERE milestone_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1").get(m.id) as { id: string } | undefined;
@@ -1510,9 +1523,9 @@ export function createCycle(db: DB, store: Store, o: CycleOptions) {
     const prompt = [todo ?? "", JSON.stringify(grants), flagged].join("\n");
     // a parent's Current State lagging its children is news for the Delivery Manager (bookkeeping-only child
     // commits do not move the spines part), and stays news while the children keep moving.
-    const rollup = dispatches ? rollupPart(await lagsOf(t)) : "";
+    const rollup = wide ? rollupPart(await lagsOf(t)) : "";
     // open faults outside the repo (a red server-wheel key result, a failing check, a channel down, an open desk note) are news too.
-    const news = dispatches && o.wakeNews ? await o.wakeNews(m).catch(() => [] as string[]) : [];
+    const news = wide && o.wakeNews ? await o.wakeNews(m).catch(() => [] as string[]) : [];
     // the ready rows themselves (tree keys: unique even when every Issue cell reads `draft`) are a part, so the same set is not news.
     const parts: WakeState = { spines: spinesHash(files), running, readyAndSeatFree, ...(readyIdle ? { ready: readyNodes.map((n) => n.key) } : {}), answer: answer?.id ?? "", prompt, data: await dataHashAsync(dir), ...(rollup ? { rollup } : {}), ...(news.length ? { news } : {}) };
     return { fingerprint: wakeFingerprint(parts), readyAndSeatFree, parts, readyIds };
@@ -1547,8 +1560,10 @@ export function createCycle(db: DB, store: Store, o: CycleOptions) {
   const withNews = (why: string, news: string[] | undefined) => (news?.length && why.includes("open faults changed") ? `${why}: ${news.join("; ").slice(0, 600)}` : why);
   const skipsGeneral = (p: Persona) => p.skipUnchanged && !isUnblocker(p.name);
   /** the milestone's idle objectives, for its Delivery Manager only (the persona that owns them); [] for the others. */
-  const idleObjectivesOf = async (m: Milestone, p: Persona): Promise<string[]> =>
-    isDeliveryManager(p.name) && o.objectives ? (await o.objectives(m).catch(() => ({ idle: [] as string[] }))).idle : [];
+  const idleObjectivesOf = async (m: Milestone, p: Persona, a?: Assignment): Promise<string[]> => {
+    const idle = isDeliveryManager(p.name) && o.objectives ? (await o.objectives(m).catch(() => ({ idle: [] as string[] }))).idle : [];
+    return a && objectiveScoped(a) ? idle.filter((id) => id === a.objective) : idle; // a wake on its own objective: only its own is news
+  };
   const idleWhy = (ids: string[]) => `objective${ids.length === 1 ? "" : "s"} below green with nothing moving: ${ids.join(", ")}`;
 
   /**
@@ -1561,7 +1576,7 @@ export function createCycle(db: DB, store: Store, o: CycleOptions) {
   async function unchangedSkip(a: Assignment, m: Milestone, p: Persona, threadId: string | null, seat: string | null): Promise<{ skipped?: Run; why?: string }> {
     if (!p.skipUnchanged) return { why: "skipping is off for this persona" };
     if (a.retryAt && Date.parse(a.retryAt) <= Date.now()) return { why: "its next check is due" }; // a due next check is news, never "nothing new"
-    const idleObjectives = await idleObjectivesOf(m, p);
+    const idleObjectives = await idleObjectivesOf(m, p, a);
     if (idleObjectives.length) return { why: idleWhy(idleObjectives) }; // an objective below green with nothing moving is news
     if (!isUnblocker(p.name)) {
       const s = await wakeState(a, m);
@@ -1607,7 +1622,7 @@ export function createCycle(db: DB, store: Store, o: CycleOptions) {
       return { ...base, unblocker: true, asks, wouldSkip: p.skipUnchanged && d.skip, ...(d.skip ? {} : { why: d.why }) };
     }
     const s = await wakeState(a, m);
-    const idleObjectives = await idleObjectivesOf(m, p);
+    const idleObjectives = await idleObjectivesOf(m, p, a);
     const d = s && !idleObjectives.length ? cadenceSkipDecision(runs, s.fingerprint, undefined, undefined, readyPart(s.parts)) : { skip: false as const };
     // a Publisher's no-model pre-check verdict (its own campaign's posts only) and its wake brief, read-only (no run).
     const pub = gateKindOf(p) === "publisher";
@@ -2039,11 +2054,29 @@ export function createCycle(db: DB, store: Store, o: CycleOptions) {
     }
   }
 
+  /**
+   * a wake's first message, built by code: the stamp, his newest word, the company rules, the objective's index, then
+   * the wake itself. Refused when it does not open with the stamp, kept on the run when it does.
+   */
+  function wakeMessage(a: Assignment, m: Milestone, runId: string, wake: string, world: (text: string) => string): string {
+    let layers: { objective?: string; question?: string; index?: string } = {};
+    try {
+      layers = o.wakeLayers?.(m, a.objective) ?? {};
+    } catch {
+      layers = {};
+    }
+    const message = world(buildWakeContext({ assignmentId: a.id, objective: layers.objective ?? (a.objective || undefined), question: layers.question, index: layers.index, wake: [wake] }));
+    refuseUnbuilt(message, "manager");
+    stampContext(db, runId, message);
+    return message;
+  }
+
   function startJob(a: Assignment, m: Milestone, p: Persona, run: Run, world: string): Run {
     const route = jobRoute!;
-    const stub = hooks.worldPrompt(
+    const stub = wakeMessage(
+      a, m, run.id,
       wakeStub(route.base, a.id, { note: run.instructions ?? undefined, noteBy: run.instructionsBy ?? undefined, clientRequestId: run.id, first: firstFor(m, a.objective) }),
-      { tenant: world, personaId: p.id, consoleUrl: route.base, job: true },
+      (text) => hooks.worldPrompt(text, { tenant: world, personaId: p.id, consoleUrl: route.base, job: true }),
     );
     const box = boxOf(m, world);
     const at = jobWhere(world, p.id, box);
@@ -2195,9 +2228,10 @@ export function createCycle(db: DB, store: Store, o: CycleOptions) {
     }
     // a persona of another world calls with its world's token (the home world: unchanged).
     const stubFor = (h: Host) =>
-      hooks.worldPrompt(
+      wakeMessage(
+        a, m, runId,
         wakeStub(baseFor(h), id, { note: run?.instructions, noteBy: run?.instructionsBy, preWake: store.getRun(runId)?.preWake, clientRequestId: runId, first: firstFor(m, a.objective) }),
-        { tenant: milestoneWorld(db, m.id), personaId: p.id, consoleUrl: baseFor(h) },
+        (text) => hooks.worldPrompt(text, { tenant: milestoneWorld(db, m.id), personaId: p.id, consoleUrl: baseFor(h) }),
       );
     if (link?.threadId && !stale) {
       await sessionGate(host); // no pick on this path, so the S9 cap is checked here
@@ -2457,15 +2491,17 @@ export function createCycle(db: DB, store: Store, o: CycleOptions) {
     const pack = o.packSection ? await o.packSection(m, p, lastWake).catch(() => undefined) : undefined;
     const brief = o.roleBrief ? await o.roleBrief(m, p, lastWake).catch(() => undefined) : undefined;
     const broken = isDeliveryManager(p.name) ? ruleBrokenFor(m, a, run.id) : undefined;
-    const rollup = isDeliveryManager(p.name) ? await rollupFor(m).catch(() => undefined) : undefined;
+    // a wake on its own objective leaves the milestone-wide chores to the general Delivery Manager
+    const wide = isDeliveryManager(p.name) && !objectiveScoped(a);
+    const rollup = wide ? await rollupFor(m).catch(() => undefined) : undefined;
     const asked = isDeliveryManager(p.name) && o.askedNoRow ? await o.askedNoRow(m).catch(() => undefined) : undefined;
     const held = isDeliveryManager(p.name) && o.heldAsks ? await o.heldAsks(m).catch(() => undefined) : undefined;
     const alerts = isDeliveryManager(p.name) && o.monitorAlerts ? await o.monitorAlerts(m).catch(() => undefined) : undefined;
     const orphans = isDeliveryManager(p.name) && o.orphanCommits ? await o.orphanCommits(m).catch(() => undefined) : undefined;
-    const inbox = isDeliveryManager(p.name) && o.deskInbox ? await o.deskInbox(m).catch(() => undefined) : undefined;
+    const inbox = wide && o.deskInbox ? await o.deskInbox(m).catch(() => undefined) : undefined;
     const questions = isDeliveryManager(p.name) && o.deskQuestions ? await o.deskQuestions(m, jobBase ?? baseFor(p.host)).catch(() => undefined) : undefined;
-    const launch = isDeliveryManager(p.name) && o.launchDrafts ? await o.launchDrafts(m).catch(() => undefined) : undefined;
-    const objectives = isDeliveryManager(p.name) && o.objectives ? (await o.objectives(m).catch(() => undefined))?.section : undefined;
+    const launch = wide && o.launchDrafts ? await o.launchDrafts(m).catch(() => undefined) : undefined;
+    const objectives = wide && o.objectives ? (await o.objectives(m).catch(() => undefined))?.section : undefined;
     const services = o.teamServices ? await o.teamServices(p, run.id).catch(() => undefined) : undefined;
     const owned = o.ownerObjectives ? await o.ownerObjectives(m).catch(() => undefined) : undefined;
     const map = o.totemMap ? await o.totemMap(m, a.objective).catch(() => undefined) : undefined;
@@ -2475,18 +2511,26 @@ export function createCycle(db: DB, store: Store, o: CycleOptions) {
     const mine = a.objective && o.objectiveOf ? await o.objectiveOf(a.objective).catch(() => undefined) : undefined;
     // another switched-on Delivery Manager on the same objective from another milestone: then the one on the objective's first epic is its manager
     const otherManagerOn = (x: typeof a) => store.listAssignments().some((y) => y.id !== x.id && y.enabled && y.objective === x.objective && y.milestoneId !== x.milestoneId && isDeliveryManager(store.getPersona(y.personaId)?.name));
+    // blueprint step 8: a switched-on Objective manager on the same objective owns its key results and plan
+    const managerOn = !!a.objective && store.listAssignments().some((y) => y.id !== a.id && y.enabled && y.objective === a.objective && isObjectiveManager(store.getPersona(y.personaId)?.name));
     const today = dayFor(m);
     let prompt =
       (today ? today + "\n\n" : "") +
-      buildWakePrompt({ ...p, learnings: readLearnings(personaAgent(p.name, milestoneWorld(db, m.id), DEFAULT_TENANT)) }, m, a, run.instructions, run.instructionsBy, maxWorkers, children, skills.use, brief, deckUrl, !!jobBase) +
+      buildWakePrompt({ ...p, learnings: readLearnings(personaAgent(p.name, milestoneWorld(db, m.id), DEFAULT_TENANT)) }, m, { ...a, managerOn }, run.instructions, run.instructionsBy, maxWorkers, children, skills.use, brief, deckUrl, !!jobBase) +
       (part ? "\n\n" + part : "") +
-      (a.objective ? "\n\n" + objectiveSection(a.objective, mine, isDeliveryManager(p.name), m.repo && otherManagerOn(a) ? `${m.repo}: ${m.path}` : undefined) : "") +
+      (a.objective
+        ? "\n\n" +
+          (managerOn && isDeliveryManager(p.name)
+            ? deliverySection(a.objective, mine)
+            : objectiveSection(a.objective, mine, isDeliveryManager(p.name) || isObjectiveManager(p.name), m.repo && otherManagerOn(a) ? `${m.repo}: ${m.path}` : undefined) + (isObjectiveManager(p.name) ? "\n- Wherever this section says start a worker or restart a row: you set the ticket ready, and the objective's Delivery Manager starts its worker (blueprint step 8). You never start one yourself." : ""))
+        : "") +
       (owned?.block ? "\n\n" + owned.block : "") +
       (map ? "\n\n" + map : "") +
       (commitRow ? "\n\n" + commitRow : "") +
       (priority ? "\n\n" + priority : "") +
       (order ? "\n\n" + order : "") +
       (objectives ? "\n\n" + objectives : "") +
+      (isDeliveryManager(p.name) && !wide ? "\n\n" + scopedLine(a.objective!) : "") +
       (rollup ? "\n\n" + rollup : "") +
       (todo ? "\n" + todo : "") +
       (pack ? "\n\n" + pack : "") +
@@ -2544,13 +2588,17 @@ export function createCycle(db: DB, store: Store, o: CycleOptions) {
         if (pw === undefined && o.hostGit) console.warn(`fresh wake ${a.id}: no pre-wake on ${at} (no project / git)`);
       }
       let byFetch = false;
+      // the fresh thread's first message is the full prompt: it opens on the same layers as a stub wake
+      const full = message;
+      message = wakeMessage(a, m, run.id, full, (text) => text);
       if (message.length > FRESH_LAUNCH_MAX) {
         // over T3's launch limit: a short message that fetches the full prompt (same route and retry as a stub wake)
         const crid = `${run.id}-full`;
-        fullPrompts.set(`${a.id}\u0000${crid}`, { at: Date.now(), prompt: message, runId: run.id });
-        message = hooks.worldPrompt(
+        fullPrompts.set(`${a.id}\u0000${crid}`, { at: Date.now(), prompt: full, runId: run.id });
+        message = wakeMessage(
+          a, m, run.id,
           wakeStub(baseFor(at), a.id, { note: run.instructions ?? undefined, noteBy: run.instructionsBy ?? undefined, clientRequestId: crid, first: firstFor(m, a.objective) }),
-          { tenant: milestoneWorld(db, m.id), personaId: p.id, consoleUrl: baseFor(at) },
+          (text) => hooks.worldPrompt(text, { tenant: milestoneWorld(db, m.id), personaId: p.id, consoleUrl: baseFor(at) }),
         );
         byFetch = true;
         console.warn(`fresh wake ${a.id}: prompt ${prompt.length} characters, over the ${FRESH_LAUNCH_MAX} launch limit: launched with a fetch message (biggest: ${biggestSections(prompt)})`);
@@ -2728,6 +2776,7 @@ export function createCycle(db: DB, store: Store, o: CycleOptions) {
       { tenant: world, personaId: p.id, job: true },
     );
     refuseUnbuilt(message, "worker");
+    stampContext(db, child.id, message);
     console.log(`worker ${child.id} (${i.ticket}, wake ${parentRunId}) handed to ${where}`);
     track(
       route
@@ -2786,6 +2835,7 @@ export function createCycle(db: DB, store: Store, o: CycleOptions) {
       const project = await resolveProject(m.repo, host);
       const message = workerMessage({ base: baseFor(host), runId, parentRunId: run.parentRunId!, ticket: spec.ticket!, brief: spec.brief!, deckUrl: deckUrlOf(m), where: host, repoDir: o.repoDir?.(m) });
       refuseUnbuilt(message, "worker");
+      stampContext(db, runId, message);
       const worktree = queue ? await workerWorktreeFor(project, spec.ticket!, runId) : undefined;
       const launch = (worktreePath?: string) =>
         clientFor(host).launchThread({ projectId: project.id, title: workerThreadTitle(spec.ticket!, spec.title), message: worktreePath ? `${message}\n${worktreeLine(worktreePath)}` : message, modelSelection: picked.modelSelection, ...(worktreePath ? { worktreePath } : {}) });
