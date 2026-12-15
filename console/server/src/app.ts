@@ -3583,6 +3583,7 @@ export function createApp(
     review,
     ...(chatUnread ? { unread: chatUnread } : {}),
     memberships: (userId) => auth.memberships(userId), // the world switcher
+    skinOf: (tenant) => (db.prepare("SELECT skin FROM tenants WHERE id = ?").get(tenant) as { skin?: string } | undefined)?.skin,
   });
   mountDeskInbox(api, {
     store,

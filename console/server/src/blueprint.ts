@@ -10,7 +10,7 @@ import { SCORECARD_DIR } from "./scorecards.js";
  * `## Hard truths` (what stays true whatever we build) and `## Blueprint` (the parts of what is being built), each a list.
  */
 export const BLUEPRINT_PARTS = ["Hard truths", "Blueprint"] as const;
-export type Blueprint = { path: string; present: boolean; what?: string; truths: string[]; parts: string[]; engine?: { path: string; text: string; own?: true } };
+export type Blueprint = { path: string; present: boolean; what?: string; truths: string[]; parts: string[]; engine?: { path: string; text: string; own?: true; phones?: string[] } };
 /** the engine's own blueprint, how every app is built, shown under each objective's own (one chapter, one file). */
 export const ENGINE_BLUEPRINT = "docs/blueprint/README.md";
 
@@ -41,6 +41,8 @@ export function readBlueprint(dir: string | undefined, id: string): Blueprint | 
   let engine: Blueprint["engine"];
   try {
     engine = { path: ENGINE_BLUEPRINT, text: fs.readFileSync(path.join(dir, ENGINE_BLUEPRINT), "utf8") };
+    const phones = phoneTwins(dir);
+    if (phones.length) engine.phones = phones;
   } catch {
     engine = undefined;
   }
@@ -51,6 +53,21 @@ export function readBlueprint(dir: string | undefined, id: string): Blueprint | 
   } catch {
     return { path: rel, present: false, truths: [], parts: [], ...(engine ? { engine } : {}) };
   }
+}
+
+/**
+ * the diagrams with a narrow twin `<name>-phone.<ext>` beside them (his chat 15 Dec: "why is the blueprint
+ * section in the kernel objective empty?????"): the tab draws the twin on a phone, so its labels stay readable at 390 px.
+ */
+export function phoneTwins(dir: string): string[] {
+  let names: string[];
+  try {
+    names = fs.readdirSync(path.join(dir, "docs", "blueprint", "diagrams"));
+  } catch {
+    return [];
+  }
+  const have = new Set(names);
+  return names.filter((n) => DIAGRAM.test(n) && !/-phone\.(svg|webp)$/.test(n) && have.has(n.replace(/\.(svg|webp)$/, "-phone.$1"))).sort();
 }
 
 /** the one blueprint's diagrams, docs/blueprint/diagrams/<name>.svg or .webp (his vn_85fc3d71, 3 Dec: "diagrams in the

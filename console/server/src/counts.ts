@@ -7,7 +7,7 @@ import { TEAM_KEY } from "./desk/session.js";
 import { milestoneKey } from "./desk/milestoneChat.js";
 import { worldDeskKey } from "./plug/marks.js";
 import { currentAuth, runWithAuth, type Member } from "./auth/identity.js";
-import { platformBlocked, requestHost } from "./auth/gate.js";
+import { customerHosts, platformBlocked, requestHost } from "./auth/gate.js";
 import { ownerName } from "./identity.js";
 
 /**
@@ -26,6 +26,8 @@ export interface CountsDeps {
   unread?: ChatUnread;
   /** the worlds a login belongs to (auth's memberships), for the world switcher's per-world counts. */
   memberships?: (userId: string) => Member[];
+  /** a world's skin read from the tenants table itself: the request-scoped store sees only the world in use. */
+  skinOf?: (tenant: string) => string | undefined;
 }
 
 /** one row of the world switcher: a world the login belongs to and what waits on the owner there (red + green). */
@@ -76,9 +78,12 @@ export function mountCounts(api: Hono, d: CountsDeps) {
     // on a customer site the platform world is never listed (its sign-in is refused there).
     const host = requestHost((n) => c.req.header(n));
     for (const m of d.memberships(i.userId).filter((w) => !platformBlocked(host, w.tenantId, process.env, { email: i.email }))) {
+      const app = (d.skinOf ? d.skinOf(m.tenantId) : d.store.getTenant(m.tenantId)?.skin) === "social" ? "social" : "team";
+      // a customer site lists only the workspaces its own product opens (the one in use always stays), as /api/me does
+      const site = host ? customerHosts().get(host) : undefined;
+      if (site && app !== (site === "social" ? "social" : "team") && m.tenantId !== here) continue;
       const scoped = { ...ctx, identity: { ...i, tenant: m.tenantId, role: m.role }, scope: m.tenantId };
       const n = m.tenantId === here ? await own() : await runWithAuth(scoped, own).catch(() => ({ needsYou: null, review: 0 }));
-      const app = d.store.getTenant(m.tenantId)?.skin === "social" ? "social" : "team";
       worlds.push({ tenantId: m.tenantId, tenantName: m.tenantName || m.tenantId, role: m.role, current: m.tenantId === here, app, ...n });
     }
     return c.json({ worlds });

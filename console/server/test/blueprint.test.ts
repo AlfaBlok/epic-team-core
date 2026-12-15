@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { blueprintDiagram, blueprintRel, parseBlueprint, readBlueprint } from "../src/blueprint.js";
+import { blueprintDiagram, blueprintRel, parseBlueprint, phoneTwins, readBlueprint } from "../src/blueprint.js";
 
 // an EpicTeam objective's Blueprint chapter (his 28 Nov 12:47Z words, ^e-497258).
 describe("Blueprint chapter", () => {
@@ -53,5 +53,17 @@ describe("Blueprint chapter", () => {
     expect(blueprintDiagram(dir, "missing.svg")).toBeUndefined();
     expect(blueprintDiagram(dir, "../README.md")).toBeUndefined();
     expect(blueprintDiagram(undefined, "kernel.svg")).toBeUndefined();
+  });
+  // his chat 15 Dec: "why is the blueprint section in the kernel objective empty?????"
+  it("names the diagrams that have a phone twin", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bp-phone-"));
+    fs.mkdirSync(path.join(dir, "docs", "blueprint", "diagrams"), { recursive: true });
+    for (const n of ["tree.svg", "tree-phone.svg", "loop.svg", "odd-phone.svg"]) fs.writeFileSync(path.join(dir, "docs", "blueprint", "diagrams", n), "<svg/>");
+    expect(phoneTwins(dir)).toEqual(["tree.svg"]);
+    fs.writeFileSync(path.join(dir, "docs", "blueprint", "README.md"), "# The one blueprint\n");
+    fs.mkdirSync(path.dirname(path.join(dir, blueprintRel("kernel"))), { recursive: true });
+    fs.writeFileSync(path.join(dir, blueprintRel("kernel")), "# Kernel\n\nSee: docs/blueprint/README.md\n");
+    expect(readBlueprint(dir, "kernel")?.engine?.phones).toEqual(["tree.svg"]);
+    expect(phoneTwins(path.join(dir, "none"))).toEqual([]);
   });
 });

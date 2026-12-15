@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
-import { BlueprintView, splitDiagrams } from "@/components/blueprint";
+import { BlueprintView, leadDiagram, splitDiagrams } from "@/components/blueprint";
 import { OBJECTIVE_TABS } from "@/components/goalSets";
 
 // EpicTeam's Blueprint chapter (his 28 Nov 12:47Z words, ^e-497258), right after Key results.
@@ -26,14 +26,30 @@ describe("Blueprint chapter", () => {
   });
   // his vn_85fc3d71 (3 Dec): "diagrams in the blueprint that are extremely clear for a human"
   it("draws each diagram line as a picture beside its words", () => {
-    const text = "# The one blueprint\n\nOne engine.\n\n## The kernel\n![The kernel in two parts](diagrams/kernel.svg)\nTwo parts.\n";
-    expect(splitDiagrams(text).map((p) => p.kind)).toEqual(["text", "diagram", "text"]);
+    const text = "# The one blueprint\n\n## The tree\n![The tree](diagrams/tree.svg)\n\n## The kernel\n![The kernel in two parts](diagrams/kernel.svg)\nTwo parts.\n";
+    expect(splitDiagrams(text).map((p) => p.kind)).toEqual(["text", "diagram", "text", "diagram", "text"]);
     render(<BlueprintView data={{ path: "docs/blueprint/README.md", present: true, truths: [], parts: [], engine: { path: "docs/blueprint/README.md", text, own: true } }} />);
     const img = screen.getByTestId("blueprint-diagram").querySelector("img")!;
     expect(img.getAttribute("src")).toBe("/api/blueprint/diagrams/kernel.svg");
     expect(img.getAttribute("alt")).toBe("The kernel in two parts");
     expect(screen.getByTestId("blueprint-diagram").querySelector("figcaption")?.textContent).toBe("The kernel in two parts");
     expect(screen.getByTestId("blueprint").textContent).not.toContain("diagrams/kernel.svg");
+  });
+  // his chat 15 Dec: "why is the blueprint section in the kernel objective empty?????"
+  it("opens on its first diagram, the tree, above the words, with its phone twin", () => {
+    const text = "# The one blueprint\n\nOne engine.\n\n## The tree\n![The tree](diagrams/tree.svg)\n\n## The kernel\n![The kernel](diagrams/kernel.svg)\n";
+    expect(leadDiagram(text).lead).toEqual({ alt: "The tree", name: "tree.svg" });
+    expect(leadDiagram(text).rest).not.toContain("tree.svg");
+    expect(leadDiagram("# No pictures\n").lead).toBeUndefined();
+    render(<BlueprintView data={{ path: "docs/blueprint/README.md", present: true, truths: [], parts: [], engine: { path: "docs/blueprint/README.md", text, own: true, phones: ["tree.svg"] } }} />);
+    const lead = screen.getByTestId("blueprint-lead");
+    expect(lead.id).toBe("blueprint-tree");
+    const blueprint = screen.getByTestId("blueprint");
+    expect(blueprint.firstElementChild?.contains(lead)).toBe(true);
+    expect(lead.compareDocumentPosition(screen.getByText("One engine.")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(lead.querySelector("source")?.getAttribute("srcset")).toBe("/api/blueprint/diagrams/tree-phone.svg");
+    expect(screen.getByTestId("blueprint-diagram").querySelector("source")).toBeNull();
+    expect(screen.getAllByRole("img").filter((i) => i.getAttribute("src")?.endsWith("tree.svg"))).toHaveLength(1);
   });
   it("keeps a diagram line with an unsafe name as text", () => {
     expect(splitDiagrams("![x](diagrams/../a.svg)").map((p) => p.kind)).toEqual(["text"]);

@@ -457,7 +457,15 @@ export function mountAuth(
     const billing = tenant ? o.billingOf?.(tenant.id) : undefined; // an EpicTeam sign-up waits for its payment
     // a limited plan's plan limits, shown on its Personas page (none for our own worlds)
     const wakeLimits = tenant && tenant.id !== DEFAULT_TENANT ? hooks.wakeLimits(o.db, tenant.id, forTenant(o.db, tenant.id).listPersonas()) : undefined;
-    const worlds = i.kind === "session" ? auth.memberships(i.userId).filter((m) => !platformBlocked(hostOfReq(c), m.tenantId, process.env, { email: i.email })) : [];
+    const host = hostOfReq(c);
+    // on a customer site the list holds only the workspaces this site's product opens: a person's social workspace
+    // lives on the social site, never as a second workspace beside their own here. The private console keeps every world.
+    const fitsSite = (tenant: string) => {
+      if (!host || !customers.has(host)) return true;
+      const skin = (o.db.prepare("SELECT skin FROM tenants WHERE id = ?").get(tenant) as { skin?: string } | undefined)?.skin;
+      return (skin === "social") === (customers.get(host) === "social") || ("tenant" in i && tenant === i.tenant);
+    };
+    const worlds = i.kind === "session" ? auth.memberships(i.userId).filter((m) => !platformBlocked(host, m.tenantId, process.env, { email: i.email }) && fitsSite(m.tenantId)) : [];
     return c.json({ mode, identity: publicIdentity(i), tenant, worlds, ...(wakeHold ? { wakeHold } : {}), ...(wakeLimits ? { wakeLimits } : {}), ...(billing ? { billing } : {}), ...(companyViewOn() ? { companyView: true } : {}) }); // the parked Company view
   };
   /**

@@ -257,8 +257,9 @@ export interface ObjectiveBlueprint {
   /** the parts of what is being built */
   parts: string[];
   /** the engine's own blueprint (how every app is built), markdown, shown under the objective's own; `own`: it
-   * is this objective's blueprint (the Kernel's), shown whole and open as the one blueprint */
-  engine?: { path: string; text: string; own?: true };
+   * is this objective's blueprint (the Kernel's), shown whole and open as the one blueprint; `phones`: the diagrams
+   * that have a narrow `<name>-phone.<ext>` twin, drawn instead on a phone */
+  engine?: { path: string; text: string; own?: true; phones?: string[] };
 }
 export interface WheelPlan {
   id: string;

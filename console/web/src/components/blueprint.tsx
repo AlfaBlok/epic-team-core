@@ -31,24 +31,45 @@ export function splitDiagrams(text: string): BlueprintPiece[] {
   return out;
 }
 
-function BlueprintText({ text }: { text: string }) {
+/** a diagram's phone twin, `<name>-phone.<ext>`, when the server says one is there. */
+const phoneOf = (name: string, phones?: string[]) => (phones?.includes(name) ? name.replace(/\.(svg|webp)$/, "-phone.$1") : undefined);
+
+/** one diagram: a wide picture opens whole in a new tab, so a phone can zoom it; its phone twin draws below 640 px. */
+function Diagram({ alt, name, phones, lead }: { alt: string; name: string; phones?: string[]; lead?: boolean }) {
+  const phone = phoneOf(name, phones);
+  const src = `/api/blueprint/diagrams/${name}`;
+  return (
+    <figure className="my-1" data-testid={lead ? "blueprint-lead" : "blueprint-diagram"} {...(lead ? { id: "blueprint-tree", "data-focus": "blueprint-tree" } : {})}>
+      <a href={src} target="_blank" rel="noopener">
+        <picture>
+          {phone && <source media="(max-width: 640px)" srcSet={`/api/blueprint/diagrams/${phone}`} />}
+          <img src={src} alt={alt} loading={lead ? "eager" : "lazy"} className={lead ? "block h-auto w-full max-w-[52rem] rounded-lg border" : "block h-auto w-auto max-w-[min(100%,48rem)] rounded-lg border"} />
+        </picture>
+      </a>
+      <figcaption className="mt-1 text-xs text-muted-foreground">{alt}</figcaption>
+    </figure>
+  );
+}
+
+function BlueprintText({ text, phones }: { text: string; phones?: string[] }) {
   return (
     <>
-      {splitDiagrams(text).map((p, i) =>
-        p.kind === "text" ? (
-          <ChatMarkdown key={i} text={p.text} />
-        ) : (
-          <figure key={i} className="my-1" data-testid="blueprint-diagram">
-            {/* a wide picture opens whole in a new tab, so a phone can zoom it */}
-            <a href={`/api/blueprint/diagrams/${p.name}`} target="_blank" rel="noopener">
-              <img src={`/api/blueprint/diagrams/${p.name}`} alt={p.alt} loading="lazy" className="block h-auto w-auto max-w-[min(100%,48rem)] rounded-lg border" />
-            </a>
-            <figcaption className="mt-1 text-xs text-muted-foreground">{p.alt}</figcaption>
-          </figure>
-        ),
-      )}
+      {splitDiagrams(text).map((p, i) => (p.kind === "text" ? <ChatMarkdown key={i} text={p.text} /> : <Diagram key={i} alt={p.alt} name={p.name} phones={phones} />))}
     </>
   );
+}
+
+/**
+ * the one blueprint opens on its picture (his chat 15 Dec: "why is the blueprint section in the kernel objective
+ * empty?????"): its first diagram, the tree, is lifted above the words, which follow it; no diagram: the text as written.
+ */
+export function leadDiagram(text: string): { lead?: { alt: string; name: string }; rest: string } {
+  const lines = text.split("\n");
+  const i = lines.findIndex((l) => DIAGRAM_LINE.test(l.trim()));
+  if (i < 0) return { rest: text };
+  const m = DIAGRAM_LINE.exec(lines[i].trim())!;
+  lines.splice(i, 1);
+  return { lead: { alt: m[1], name: m[2] }, rest: lines.join("\n") };
 }
 
 /** the text before the live section, and after it (the heading's own paragraph dropped); no heading: all before. */
@@ -76,7 +97,7 @@ export function BlueprintView({ data }: { data: ObjectiveBlueprint }) {
   // the Kernel's blueprint is the engine's, one text shown whole (his "one single line of knowledge")
   if (data.engine?.own)
     return (
-      <OneBlueprint text={data.engine.text} />
+      <OneBlueprint text={data.engine.text} phones={data.engine.phones} />
     );
   return (
     <div className="grid gap-6">
@@ -93,17 +114,23 @@ export function BlueprintView({ data }: { data: ObjectiveBlueprint }) {
   );
 }
 
-function OneBlueprint({ text }: { text: string }) {
-  const [before, after] = splitAtShare(text);
+function OneBlueprint({ text, phones }: { text: string; phones?: string[] }) {
+  const { lead, rest } = leadDiagram(text);
+  const [before, after] = splitAtShare(rest);
   return (
     <div className="grid gap-4" data-testid="blueprint" data-present="true" data-one="true">
+      {lead && (
+        <section className="min-w-0 rounded-xl border bg-card p-2 sm:p-4">
+          <Diagram alt={lead.alt} name={lead.name} phones={phones} lead />
+        </section>
+      )}
       <section className="grid min-w-0 gap-3 overflow-x-auto rounded-xl border bg-card p-4 text-sm">
-        <BlueprintText text={before} />
+        <BlueprintText text={before} phones={phones} />
       </section>
       {after !== undefined && <EngineShareSection />}
       {after ? (
         <section className="grid min-w-0 gap-3 overflow-x-auto rounded-xl border bg-card p-4 text-sm">
-          <BlueprintText text={after} />
+          <BlueprintText text={after} phones={phones} />
         </section>
       ) : null}
     </div>
