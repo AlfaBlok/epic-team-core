@@ -78,6 +78,7 @@ import { createMilestoneChats, spinesBindRunner } from "./desk/milestoneChat.js"
 import { sinceBlock } from "./desk/since.js";
 import { mountChatScope } from "./desk/scope.js";
 import { claimsFor, claimsSection, mountChatDispatch, rowClaimRefusal, rowOf } from "./desk/dispatch.js";
+import { rowStartHold } from "./review/startHold.js";
 import { DEFAULT_MAX_WORKERS, NOTE_ACK_RULE, dispatchOrderSection, hasStandingDuty, noteAck, redFirstLine } from "./wakePrompt.js";
 import { roomyMaxFromEnv } from "./cycle/workerRoom.js";
 import { getWorkerLaunch } from "./cycle/workerLaunch.js";
@@ -1874,8 +1875,18 @@ export function createApp(
     const dir = locateDir(m) ?? resolveRepo(read.reposRoot, m.repo)?.path;
     return dir ? rowClaimIn(dir, ref) : undefined;
   };
+  // why a row gets no new worker now (done, parked, in review, leased), read from the same checkout
+  const rowStartHoldOf = (ref: string, m: Milestone, self: (string | null | undefined)[]) =>
+    rowStartHold(locateDir(m) ?? resolveRepo(read.reposRoot, m.repo)?.path, ref, {
+      self,
+      alive: (id) => {
+        const r = store.getRun(id);
+        return r ? r.outcome === "running" && !r.endedAt : undefined;
+      },
+    });
   mountChatDispatch(api, {
     claimIn: rowClaimOf,
+    startHold: rowStartHoldOf,
     store,
     scope: chatScope,
     dispatcher: cycleOpts.dispatcher,
@@ -2341,7 +2352,7 @@ export function createApp(
           return undefined;
         }
       };
-      return queueNow({ store: all, launch: (aid, i) => cycle.launchPickup(aid, i), spineText }, m, { ref: t.code, title: t.title, path: t.spine ?? "", repo: t.repo, why: "retry", urgent: t.urgency === "urgent", dueBy: t.dueAt, ...(t.hisWords ? { words: t.hisWords } : {}) });
+      return queueNow({ store: all, launch: (aid, i) => cycle.launchPickup(aid, i), spineText }, m, { ref: t.code, title: t.title, path: t.spine ?? "", repo: t.repo, why: "retry", urgent: t.urgency === "urgent", dueBy: t.dueAt, ...(t.hisWords ? { words: t.hisWords } : {}), ...(t.state === "answer_ready" ? { cardFix: true } : {}) });
     },
     refresh: async (t) => {
       const dir = resolveRepo(read.reposRoot, t.repo)?.path;
@@ -6456,6 +6467,13 @@ export function createApp(
     const taken = rowClaimRefusal(store, { ...p, claimIn: rowClaimOf });
     const allHands = !!taken && !!priority?.active()?.rows.includes(taken.row);
     if (taken && !allHands) throw new ApiError(409, taken.code, taken.message, { row: taken.row, holder: taken.holder });
+    // a wake's new worker (a running child run naming its row) never starts on a row that is done, parked, in
+    // review or leased to another run (30 of 204 worker runs in 48 h found no work left). A record of a run already
+    // ended, or one that names no row, passes as before. Priority mode's rows keep their every-hand lease exception.
+    const startRow = p.parentRunId && p.outcome === "running" && !p.endedAt ? rowOf(p.summary ?? "") : undefined;
+    const startGoal = startRow ? store.getMilestone(store.getAssignment(p.assignmentId)?.milestoneId ?? "") : undefined;
+    const rowHold = startRow && startGoal ? rowStartHoldOf(startRow, startGoal, [p.parentRunId]) : undefined;
+    if (rowHold && !(allHands && rowHold.code === "row_leased")) throw new ApiError(409, rowHold.code, rowHold.message, { row: rowHold.row, status: rowHold.status });
     // while priority mode is on, a worker for any row it does not name is refused (the dispatch records it first).
     const held = priority?.refusesChild(p);
     if (held) throw new ApiError(409, PRIORITY_CODE, held);

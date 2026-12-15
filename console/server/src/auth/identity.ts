@@ -263,6 +263,10 @@ export function createAuth(db: DB) {
     endSession(raw: string): void {
       db.prepare("DELETE FROM sessions WHERE id_hash = ?").run(sha256(raw));
     },
+    /** how this session signed in (google, github, password, switch…): a switch keeps the door its sign-in passed. */
+    sessionVia(raw: string): string | undefined {
+      return ((db.prepare("SELECT via FROM sessions WHERE id_hash = ?").get(sha256(raw)) as { via?: string | null } | undefined)?.via ?? undefined) || undefined;
+    },
     /** The session's identity (sliding expiry), or undefined when unknown, expired, disabled or no longer a member. */
     session(raw: string): Extract<Identity, { kind: "session" }> | undefined {
       const h = sha256(raw);

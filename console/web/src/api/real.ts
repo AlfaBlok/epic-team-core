@@ -208,15 +208,21 @@ async function send<T>(method: string, path: string, body: unknown, form: boolea
     let issues: string[] | undefined;
     let fromConsole = false;
     let world: { id: string; name: string } | undefined;
+    let siteMovedTo: string | undefined;
     try {
       const j = await res.json();
       fromConsole = !!j?.error;
       if (j?.error) msg = typeof j.error === "string" ? j.error : String(j.error.message ?? j.error.code ?? msg);
       if (typeof j?.error?.code === "string") code = j.error.code;
       if (Array.isArray(j?.error?.issues)) issues = j.error.issues.map(String);
+      if (code === "site_moved" && typeof j?.error?.to === "string") siteMovedTo = j.error.to;
       if (code === "other_world" && typeof j?.error?.world === "string") world = { id: j.error.world, name: String(j.error.worldName ?? j.error.world) };
     } catch {
       /* not json */
+    }
+    // the app opened on an old address (a kept copy): the same screen on the one address instead.
+    if (res.status === 410 && code === "site_moved" && typeof window !== "undefined") {
+      if (siteMovedTo && /^https:\/\//.test(siteMovedTo)) window.location.replace(`${new URL(siteMovedTo).origin}${window.location.pathname}${window.location.search}${window.location.hash}`);
     }
     // with CONSOLE_AUTH=on a lapsed session answers 401 login_required: back to the login page, then here again.
     if (res.status === 401 && code === "login_required" && !worldSwitching.on && typeof window !== "undefined" && window.location.pathname !== "/login")

@@ -135,9 +135,15 @@ describe("one live session per row, checked at dispatch", () => {
     const held = await app.request("/api/runs", json({ assignmentId: a.id, parentRunId: w.id, outcome: "running", summary: "T9-S1 again" }));
     expect(held.status).toBe(409);
     expect(((await held.json()) as { error: { message: string } }).error.message).toContain("thread-desk-7 holds it");
-    // claimed by a run the console knows that already ended: stale
+    // claimed by a run the console knows that already ended: its lease still holds the row, as claim.py refuses a
+    // second claim (exit 3) until the lease ends (a worker started on such a row found it leased and did nothing); once it ends, it allows
     const old = (await (await app.request("/api/runs", json({ assignmentId: a.id, outcome: "failed", summary: "old wake", endedAt: new Date().toISOString() }))).json()) as { id: string };
     setOwner("T9-S3", `${old.id} — claimed ${now}, lease until ${later}`);
-    expect((await app.request("/api/runs", json({ assignmentId: a.id, parentRunId: w.id, outcome: "running", summary: "T9-S3 retry" }))).status).toBe(201);
+    const leased = await app.request("/api/runs", json({ assignmentId: a.id, parentRunId: w.id, outcome: "running", summary: "T9-S3 retry" }));
+    expect(leased.status).toBe(409);
+    expect(((await leased.json()) as { error: { code: string } }).error.code).toBe("row_leased");
+    const at = (h: number) => new Date(Date.now() + h * 3600_000).toISOString().slice(0, 16) + "Z";
+    setOwner("T9-S3", `${old.id} — claimed ${at(-3)}, lease until ${at(-1)}`);
+    expect((await app.request("/api/runs", json({ assignmentId: a.id, parentRunId: w.id, outcome: "running", summary: "T9-S3 retry 2" }))).status).toBe(201);
   });
 });

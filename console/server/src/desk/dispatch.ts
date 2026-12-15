@@ -147,6 +147,8 @@ export interface ChatDispatchDeps {
   now?: () => number;
   /** the live claim in the row's Owner cell (spines.py --claim), read from the milestone's checkout. */
   claimIn?: (ref: string, m: Milestone) => { by: string; until: string; path: string } | undefined;
+  /** why the row gets no new worker now (done, parked, in review, leased: review/startHold.ts), or undefined. */
+  startHold?: (ref: string, m: Milestone, self: (string | null | undefined)[]) => { code: string; message: string } | undefined;
 }
 
 export class DispatchError extends Error {
@@ -194,6 +196,8 @@ export function createChatDispatch(d: ChatDispatchDeps) {
       const live = holder ? holder.outcome === "running" && !holder.endedAt : Date.parse(held.until.replace(/Z$/, ":00Z")) > (d.now ?? Date.now)();
       if (live) throw new DispatchError(409, "claimed", `${b.ticket} is claimed in ${held.path}: ${held.by} holds it (lease until ${held.until}). Leave it; steer or stop that session only if ${ownerName()} asks.`);
     }
+    const rowHold = d.startHold?.(b.ticket, m, [b.parentRunId]);
+    if (rowHold) throw new DispatchError(409, rowHold.code, rowHold.message);
     const running = d.store.listRuns({ milestoneId: m.id, limit: 1000 }).filter((r) => r.parentRunId && r.outcome === "running").length;
     if (running >= d.maxWorkers) throw new DispatchError(409, "ceiling", `queued: worker ceiling ${d.maxWorkers} (${running} child runs running for this milestone)`);
 

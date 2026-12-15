@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { aboutFrom } from "@/lib/about";
 import { goLink, SnoozeDropdown } from "@/components/waiting";
-import { PARK, PARK_DAYS, ParkButton } from "@/components/parkButton";
+import { PARK, PARK_DAYS, ParkButton, StaleButton } from "@/components/parkButton";
+import { ACTION } from "@/components/cardActions";
 import type { SnoozeChoice } from "@/api";
 import { CardFeedback, RowPair, sendFeedback } from "@/components/cardFeedback";
 import { cardPage } from "@/voice/AnswerVoice";
@@ -67,7 +68,7 @@ export function setWhy(i: WaitingItem): string | undefined {
   return askLead(i).why || undefined;
 }
 
-type Done = { kind: "approve" | "feedback" | "deny"; error?: string };
+type Done = { kind: "approve" | "feedback" | "deny" | "stale"; error?: string };
 
 const approve = (i: WaitingItem) => mutate(() => api.respondToWaiting(i.id, { kind: "approve", text: "", milestoneId: i.milestoneId, wake: true, asRow: true, ...relayOf(i) }));
 
@@ -88,7 +89,7 @@ function AskSetBody({ group, readOnly }: { group: AskSetGroup; readOnly?: string
   const pressed = (i: WaitingItem): Done | undefined => done[i.id] ?? (i.response ? { kind: i.response.kind as Done["kind"], ...(i.response.spine && i.response.spine.status !== "written" ? { error: i.response.spine.reason ?? "not written in the project" } : {}) } : undefined);
   const left = group.items.filter((i) => !pressed(i) || pressed(i)!.error);
 
-  const press = async (i: WaitingItem, kind: Done["kind"], text = "") => {
+  const press = async (i: WaitingItem, kind: Exclude<Done["kind"], "stale">, text = "") => {
     setBusy(i.id);
     try {
       if (kind === "approve") await approve(i);
@@ -125,6 +126,25 @@ function AskSetBody({ group, readOnly }: { group: AskSetGroup; readOnly?: string
       const first = group.items.find((i) => i.source === "ask" && i.repo && i.path && i.code);
       markSent(setSlots(group), { said: `Yes to all ${list.length}`, title, ...(first ? { card: { kind: "ask" as const, repo: first.repo!, path: first.path!, ref: first.code!, ...(first.milestoneId ? { milestoneId: first.milestoneId } : {}) } } : {}) });
     }
+    invalidate("inbox");
+  };
+
+  // E948-S324: Stale on the whole set, beside Park: every ask of it answered "stale: no longer relevant", closed for good.
+  const staleAll = async () => {
+    setBusy("stale");
+    const list = left;
+    let ok = 0;
+    for (const i of list) {
+      try {
+        await mutate(() => api.respondToWaiting(i.id, { kind: "answer", text: ACTION.stale.words, milestoneId: i.milestoneId, wake: true, ...relayOf(i) }));
+        ok++;
+        setDone((d) => ({ ...d, [i.id]: { kind: "stale" } }));
+      } catch (e) {
+        setDone((d) => ({ ...d, [i.id]: { kind: "stale", error: (e as Error).message } }));
+      }
+    }
+    setBusy(undefined);
+    if (list.length && ok === list.length) markSent(setSlots(group), { said: ACTION.stale.said, title: `The ${group.persona}'s ${group.items.length} recommendations` });
     invalidate("inbox");
   };
 
@@ -231,6 +251,7 @@ function AskSetBody({ group, readOnly }: { group: AskSetGroup; readOnly?: string
                 <CardButton disabled={!!busy} onClick={() => void acceptAll()} data-testid="accept-all">
                   {busy === "all" && <Loader2 className="animate-spin" />} Yes to all {left.length}: make them tasks
                 </CardButton>
+                <StaleButton disabled={!!busy} pending={busy === "stale"} onStale={() => void staleAll()} />
                 {/* E948-S83 iteration 2: Park the whole set (a month on each ask's line, nothing decided). */}
                 {snoozable.length > 0 && (
                   <RowPair>
@@ -269,7 +290,7 @@ function SetRow({
   done?: Done;
   busy?: string;
   readOnly?: string;
-  onPress: (i: WaitingItem, kind: Done["kind"], text?: string) => Promise<void>;
+  onPress: (i: WaitingItem, kind: Exclude<Done["kind"], "stale">, text?: string) => Promise<void>;
 }) {
   const [box, setBox] = useState<"feedback" | "deny">();
   const [words, setWords] = useState("");
@@ -293,7 +314,7 @@ function SetRow({
       </div>
       {settled ? (
         <p className="mt-1 text-xs text-muted-foreground" data-testid="ask-set-done">
-          {done.kind === "approve" ? "✓ Accepted: it becomes a ready row" : done.kind === "deny" ? "✗ Said no" : "? Question sent to " + (i.asker?.personaName ?? "the team")}
+          {done.kind === "approve" ? "✓ Accepted: it becomes a ready row" : done.kind === "deny" ? "✗ Said no" : done.kind === "stale" ? "Closed as stale" : "? Question sent to " + (i.asker?.personaName ?? "the team")}
         </p>
       ) : readOnly ? null : box ? (
         <div className="mt-1.5 grid gap-2">

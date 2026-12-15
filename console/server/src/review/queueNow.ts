@@ -5,6 +5,7 @@ import { homeRepo, ownerName } from "../identity.js";
 import { TEST_REPO, TEST_ROW } from "./rows.js";
 import { rowLabelledUrgent } from "./ready.js";
 import { TOTAL_MIN } from "../tickets/ticketQueue.js";
+import { CARD_FIX_KEY } from "./startHold.js";
 
 /**
  * (the owner, 6 Dec, on the card that asked whether 30 minutes was right): "If I ask for something, it should
@@ -39,6 +40,8 @@ export interface QueueRow {
   urgent?: boolean;
   /** when its card is due in his inbox (the ticket queue's due time); his request's minute plus the urgent total when absent. */
   dueBy?: string;
+  /** the ticket queue's retry of a card the review gate held: its row is in review, and this is the one worker start a review row takes . */
+  cardFix?: boolean;
 }
 
 export type Queued = { runId: string; replayed: boolean; assignmentId: string } | { error: string };
@@ -167,7 +170,7 @@ export async function queueNow(d: QueueDeps, m: Pick<Milestone, "id">, r: QueueR
   if (held) return { error: `paused: ${r.ref} waits, ${held}` };
   const assignmentId = queueAssignment(d.store, m);
   if (!assignmentId) return { error: `no assignment on this goal or the home world to hang ${r.ref}'s worker under` };
-  const key = `${r.ref}-now-${(r.sha ?? "").slice(0, 12) || minute(d.now?.() ?? new Date())}`.slice(0, 120);
+  const key = `${r.ref}${r.cardFix ? CARD_FIX_KEY : "-now-"}${(r.sha ?? "").slice(0, 12) || minute(d.now?.() ?? new Date())}`.slice(0, 120);
   try {
     const { run, replayed } = await d.launch(assignmentId, { ticket: r.ref, title: r.title.slice(0, 200), brief: queueBrief(r), clientRequestId: key });
     return { runId: run.id, replayed, assignmentId };

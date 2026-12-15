@@ -140,6 +140,30 @@ for (const installed of [true, false])
     });
   });
 
+describe("the installed app on a laptop (the owner 15 Dec, vn_5e896a7e)", () => {
+  it("a steps page opens in its own new window and the card stays; a phone keeps the app's own screen", async () => {
+    const before = window.open;
+    const open = vi.fn(() => null);
+    window.open = open as unknown as typeof window.open;
+    const r = createMemoryRouter([{ path: "*", element: <Card /> }], { initialEntries: ["/inbox"] });
+    render(<RouterProvider router={r} />);
+    const undo = installInPlaceLinks((to) => void r.navigate(to), { installed: true, laptop: true });
+    try {
+      expect(tap("steps page").defaultPrevented).toBe(true);
+      expect(open).toHaveBeenLastCalledWith(`${origin}/steps/view/abc`, "_blank", "noopener");
+      expect(tap("steps page new").defaultPrevented).toBe(true);
+      expect(open).toHaveBeenCalledTimes(2);
+      await new Promise((ok) => setTimeout(ok, 5));
+      await act(async () => void window.open("/steps/view/ghi", "_blank"));
+      expect(open).toHaveBeenLastCalledWith("/steps/view/ghi", "_blank", "noopener");
+      expect(r.state.location.pathname).toBe("/inbox");
+    } finally {
+      undo();
+      window.open = before;
+    }
+  });
+});
+
 describe("the app's own screens", () => {
   it("installed: a new-window link to our screen opens in place, so Back returns to the card", async () => {
     const open = vi.spyOn(window, "open").mockReturnValue(null);

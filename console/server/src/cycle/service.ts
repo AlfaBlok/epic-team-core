@@ -1,4 +1,5 @@
 import { workerHold } from "../autonomy.js";
+import { isCardFixRun, rowStartHold } from "../review/startHold.js";
 import { buildWakeContext, refuseUnbuilt, stampContext } from "./agentContext.js";
 import { pickArgsFor, pickWith, rememberThread, stampFromThread, stampHost, stampRun } from "../providers/pick.js";
 import { ensureProviders } from "../providers/schema.js";
@@ -2702,6 +2703,16 @@ export function createCycle(db: DB, store: Store, o: CycleOptions) {
     const ceiling = room?.max ?? flat;
     return effort ? (effort.maxWorkers >= flat ? ceiling : Math.min(effort.maxWorkers, ceiling)) : ceiling;
   };
+  /** why row `ticket` of goal `m` gets no new worker now (review/startHold.ts), read from the goal's checkout. */
+  const startHold = (m: Milestone, ticket: string, self: (string | null | undefined)[], cardFix: boolean) =>
+    rowStartHold(o.repoDir?.(m), ticket, {
+      self,
+      cardFix,
+      alive: (id) => {
+        const r = store.getRun(id);
+        return r ? r.outcome === "running" && !r.endedAt : undefined;
+      },
+    });
   /**
    * One child run of the wake `parentRunId` per clientRequestId (a repeat answers the first, `replayed`), launched on
    * the main server: a local the main server pick (the main server's memory, load and session gates), the milestone repo's the main server project, the brief as
@@ -2717,6 +2728,13 @@ export function createCycle(db: DB, store: Store, o: CycleOptions) {
     const prev = store.getRunByClientRequest(a.id, i.clientRequestId);
     if (prev) return { run: prev, replayed: true };
     const m = store.getMilestone(a.milestoneId)!;
+    // one queue place per row: a row already queued or launched by an earlier wake answers that run, never a second worker.
+    // then never a worker on a row that is done, parked, in review or leased to another run (30 of 204 worker
+    // runs in 48 h found no work left)
+    const same0 = db.prepare("SELECT r.id FROM runs r JOIN cycle_worker_launch w ON w.run_id = r.id WHERE w.ticket = ? AND r.outcome IN ('deferred', 'running') AND r.milestone_id = ? LIMIT 1").get(i.ticket, m.id) as { id: string } | undefined;
+    if (same0) return { run: store.getRun(same0.id)!, replayed: true };
+    const rowHold = startHold(m, i.ticket, [parentRunId], isCardFixRun(i));
+    if (rowHold) throw new CycleError(409, rowHold.code, rowHold.message);
     const jw = jobWorldOf(m, a.personaId, true);
     if (jw) return { run: launchJobWorker(a, m, parentRunId, i, jw), replayed: false }; // the world's own job servers
     t3();
@@ -2729,9 +2747,6 @@ export function createCycle(db: DB, store: Store, o: CycleOptions) {
       const hold = workerHold(o.repoDir?.(m), i.ticket);
       if (hold) throw new CycleError(409, "autonomy_hold", `${i.ticket}: ${hold}`);
     }
-    // one queue place per row: a row already queued or launched by an earlier wake answers that run, never a second worker
-    const same = db.prepare("SELECT r.id FROM runs r JOIN cycle_worker_launch w ON w.run_id = r.id WHERE w.ticket = ? AND r.outcome IN ('deferred', 'running') AND r.milestone_id = ? LIMIT 1").get(i.ticket, m.id) as { id: string } | undefined;
-    if (same) return { run: store.getRun(same.id)!, replayed: true };
     const child = store.createRun({
       assignmentId: a.id,
       parentRunId,
@@ -2804,6 +2819,12 @@ export function createCycle(db: DB, store: Store, o: CycleOptions) {
     const m = a && store.getMilestone(a.milestoneId);
     const p = a && store.getPersona(a.personaId);
     if (!a || !m || !p) return { run: store.updateRun(runId, { outcome: "failed", endedAt: iso(), summary: `${run.summary} · launch dropped: its assignment is gone` })! };
+    // the row may have closed, gone to review or been claimed while this run waited its turn: it never starts
+    const rowHold = spec.ticket ? startHold(m, spec.ticket, [runId, run.parentRunId], isCardFixRun(run)) : undefined;
+    if (rowHold) {
+      console.log(`worker ${runId} (${spec.ticket}): not started, ${rowHold.code}`);
+      return { run: store.updateRun(runId, { outcome: "idle", endedAt: iso(), deferred: null, summary: `${spec.ticket} not started: ${rowHold.message}` })! };
+    }
     const host = workerLaunchHost();
     // a worker queued before the route went off, or deferred for the main server under the override, is never launched later.
     if (!host || (run.deferred?.host === mainHost() && host !== mainHost())) return { run: store.updateRun(runId, { outcome: "failed", endedAt: iso(), summary: `${spec.ticket} worker not launched: ${workersOffText()}` })! };

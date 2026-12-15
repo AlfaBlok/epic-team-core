@@ -81,6 +81,13 @@ export const inPlaceKind = (href: string, origin = window.location.origin) => (l
 
 const opensNewWindow = (target: string | null | undefined) => !!target && !/^_(self|top|parent)$/i.test(target);
 
+/** A laptop or desktop: a fine pointer and no touch screen as the main one (the installed app on a Mac, not a phone). */
+export const laptop = () =>
+  typeof window !== "undefined" && !!window.matchMedia?.("(pointer: fine)").matches && !window.matchMedia?.("(pointer: coarse)").matches;
+
+/** A steps page (a page of ours the owner works in: rates, records, marks steps). */
+const STEPS_PAGE = /^\/steps\//;
+
 /**
  * Install the rule; returns the undo. `route` moves inside the app (react-router's navigate). `installed`: the installed
  * app, where a new-window link to one of our screens moves in place instead (it has no tabs to come back from).
@@ -88,9 +95,22 @@ const opensNewWindow = (target: string | null | undefined) => !!target && !/^_(s
  */
 export function installInPlaceLinks(
   route: Go,
-  o: { installed?: boolean; open?: (url: string) => void } = {},
+  o: { installed?: boolean; open?: (url: string) => void; laptop?: boolean } = {},
 ): () => void {
   const installed = o.installed ?? true;
+  /** The installed app on a laptop: a steps page opens in its own new window and the card stays where it was (the owner
+   * 15 Dec, vn_5e896a7e, on the rating page: "it's opening within this app, and I'd rather give the feedback directly
+   * here. I don't like it when the link opens inside the app itself"). A laptop has no second copy of the app to fear
+   * (that was Android, 25 Nov), so the phone keeps the app's own screen for it. */
+  const ownWindow = (url: string) => {
+    if (!installed || !(o.laptop ?? laptop())) return false;
+    try {
+      const u = new URL(url, window.location.origin);
+      return u.origin === window.location.origin && STEPS_PAGE.test(u.pathname);
+    } catch {
+      return false;
+    }
+  };
   const original = window.open;
   /** The installed app, a page of ours: on the app's own screen for it (Back returns, a note goes on), never window.open
    * (a second copy of the app) and never loaded over the app (that ends a note and reloads the app on Back). */
@@ -114,6 +134,12 @@ export function installInPlaceLinks(
     if (href.startsWith("#")) return;
     const kind = linkKind(a.href);
     const blank = opensNewWindow(a.getAttribute("target"));
+    if (kind === "page" && ownWindow(a.href)) {
+      e.preventDefault();
+      original.call(window, a.href, "_blank", "noopener");
+      moved();
+      return;
+    }
     if (kind === "page" && installed) {
       e.preventDefault();
       showPage(a.href);
@@ -148,6 +174,7 @@ export function installInPlaceLinks(
           moved();
           return null;
         }
+        if (kind === "page" && ownWindow(String(url))) return original.call(window, url, "_blank", features ?? "noopener");
         if (kind === "page") {
           showPage(String(url));
           moved();

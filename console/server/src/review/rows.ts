@@ -1183,6 +1183,23 @@ export function rowClaimIn(dir: string, ref: string): (ClaimedRow & { dir: strin
   return undefined;
 }
 
+/**
+ * row `ref`'s Status cell and claim in the checkout `dir` (docs/spines/*.md, then docs/*.md), whatever its status: the
+ * worker start gate (review/startHold.ts) reads it. Undefined when no spine there holds the row.
+ */
+export function rowStateIn(dir: string, ref: string): { path: string; status: string; claim?: { by: string; at: string; until: string } } | undefined {
+  for (const folder of ["docs/spines", "docs"])
+    for (const f of mdIn(path.join(dir, folder))) {
+      const rel = path.posix.join(folder, f);
+      const r = readFile(path.join(dir, rel))?.fileRows().find((x) => x.id === ref);
+      if (!r) continue;
+      const status = r.col.status >= 0 ? stripInline(r.cells[r.col.status] ?? "") : "";
+      const claim = r.col.owner >= 0 ? claimOf(r.cells[r.col.owner] ?? "") : undefined;
+      return { path: rel, status, ...(claim ? { claim } : {}) };
+    }
+  return undefined;
+}
+
 /** row `ref` of spine `rel` in the checkout `dir` as it reads now (status, owner cell, title, iteration). */
 export function rowIn(dir: string, rel: string, ref: string): { status: string; owner: string; title: string; iteration: number } | undefined {
   // the ledger first, then the epic's archive: a finished row moved there reads the same

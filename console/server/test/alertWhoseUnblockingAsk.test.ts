@@ -225,7 +225,15 @@ describe("E908-S36 (b) the alert's buttons write to the ask in its own world", (
     const db = {} as DB;
     expect(actAs(db, undefined, "home", "E946-A4")).toEqual({});
     const ctx: AuthContext = { mode: "on", identity: { kind: "token", tenant: "home", tokenId: "t", label: "checks" }, scope: "home" };
-    expect(actAs(db, ctx, "home", "E946-A4")).toEqual({ ctx });
+    expect(actAs(db, ctx, "home", "E946-A4")).toEqual({ ctx: { ...ctx, via: "gateway" } });
+  });
+
+  it("same world: the relayed request runs as the caller, marked so the gate does not read it as signed out", async () => {
+    const t = setup();
+    const own: AuthContext = { mode: "on", identity: { kind: "session", tenant: "home", userId: t.sam, email: "sam@example.com", name: "", role: "owner" }, scope: "home" };
+    // the inner request has no cookie: without via gateway the gate resolved it again as none and answered 401 login_required
+    expect(actAs(t.db, own, "home", "E946-A4")).toEqual({ ctx: { ...own, via: "gateway" } });
+    expect(actAs(t.db, own, undefined, "E946-A4")).toEqual({ ctx: { ...own, via: "gateway" } });
   });
 
   it("the route is tenant safe (a world's login reaches it; the gate's rule 3 judges the path milestone)", () => {

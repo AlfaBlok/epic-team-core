@@ -5,7 +5,7 @@ import type { DB } from "../db.js";
 import { sudoRead } from "../secretCache.js";
 import { AuthError, outsideRequest, SESSION_COOKIE, SESSION_DAYS, type Auth } from "./identity.js";
 import { customerHosts, deskHosts, platformBlocked, PLATFORM_PRIVATE, productOf, requestHost, type DoorKey, type Product } from "./gate.js";
-import { keyFile, sites } from "../identity.js";
+import { keyFile, platformWorld, sites } from "../identity.js";
 import { scopeName, validConnects, type ConnectSpec, type ConnectView } from "./connects.js";
 import { mountEmailAccess, type MailSender } from "./emailAccess.js";
 import { ENABLE_SCOPE, expectedChannels, projectNumberOf, resultPage, YOUTUBE_KEY_NAMES, YOUTUBE_SCOPES, youtubeGoogle, type StoreKey } from "./youtubeConnect.js";
@@ -782,10 +782,15 @@ export function mountOAuth(api: Hono, o: OAuthOptions) {
           const fitting = worlds.filter((w) => fits(w.tenantId, product));
           // a person in several worlds lands where they last were on this site (his own workspace stays his landing
           // after his Google login joined his social world too); never a world this sign-in may not open.
-          const last = lastWorldOn(host, worlds);
+          // only among the worlds this site's product fits: a social world on a team site once trapped the owner's
+          // Google sign-in in it (one password sign-in there, and every later Google sign-in landed there too).
+          const last = lastWorldOn(host, fitting.length ? fitting : worlds);
           // a site that is one product line's own (EpicDesk's app) opens that line's workspace when the person has one
           const own = o.prefer ? fitting.filter((w) => o.prefer!(w.tenantId, host)) : [];
-          const one = last ?? (own.length === 1 ? own[0] : fitting.length === 1 ? fitting[0] : worlds.length === 1 ? worlds[0] : undefined);
+          // the door login on a customer site opens the platform's own world, where the owner's objectives live; it is in
+          // `worlds` here only because this sign-in passed the door. A line's own site keeps its own.
+          const door = customers.has(host) && !own.length ? fitting.find((w) => w.tenantId === platformWorld(env)) : undefined;
+          const one = door ?? last ?? (own.length === 1 ? own[0] : fitting.length === 1 ? fitting[0] : worlds.length === 1 ? worlds[0] : undefined);
           // a declared login is never stored as the link (its revert gives the stored one back); its use is still dated.
           const keep = declaredLogin(p, who, product) ? linkedTo(p, who) : logins[0];
           if (logins.length === 1 && keep) link(p, who, keep);

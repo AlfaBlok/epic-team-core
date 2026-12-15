@@ -155,6 +155,9 @@ export function platformSession<T extends Identity & { kind: "session" }>(i: T, 
   return i;
 }
 const platformRefusal = () => new AuthError(403, PLATFORM_PRIVATE.code, PLATFORM_PRIVATE.message);
+/** the door login asked for its own workspace by a password or a password session: one plain line on how it opens. */
+export const DOOR_GOOGLE = { code: "door_google", message: "Your own workspace opens on this site with Continue with Google. Sign out, then press Continue with Google." } as const;
+const doorRefusal = () => new AuthError(403, DOOR_GOOGLE.code, DOOR_GOOGLE.message);
 
 /**
  * the social site, the tailnet's social host, sends a browser to
@@ -189,6 +192,34 @@ export const teamMovedTo = (env: NodeJS.ProcessEnv = process.env): string | unde
  * so in one line (web components/MovedAppLine); the app takes it off the address at once.
  */
 export const MOVED_FROM = "moved_from";
+/** a browser's own call on a moved site: the app goes to the new site instead of working on the old one. */
+export const SITE_MOVED = { code: "site_moved", message: "This address has moved. Opening the new one." } as const;
+/**
+ * a call the browser's own page made on its own site: a same-origin fetch with no credential header. Agents, scripts and
+ * curl send no Sec-Fetch headers; a page on another site (a steps page) is cross-site; a page load is a navigation.
+ */
+export const isBrowserOwnCall = (c: { req: { header: (n: string) => string | undefined } }): boolean =>
+  c.req.header("sec-fetch-site") === "same-origin" &&
+  c.req.header("sec-fetch-mode") !== "navigate" &&
+  !c.req.header("authorization") && !c.req.header("x-run-id") && !c.req.header("x-console-run");
+/**
+ * the moved site's service worker: it replaces the kept one on the browser's next update check, empties every cache,
+ * unregisters itself and sends each open tab to the same path on the new site, so no kept shell of the old site opens again.
+ */
+export function retiringWorker(to: string): string {
+  return `// this address moved to https://${to}; this worker clears the old one and leaves.
+self.addEventListener("install", () => self.skipWaiting());
+self.addEventListener("activate", (e) => e.waitUntil((async () => {
+  for (const k of await caches.keys()) await caches.delete(k);
+  await self.registration.unregister();
+  for (const w of await self.clients.matchAll({ type: "window", includeUncontrolled: true })) {
+    const u = new URL(w.url);
+    u.searchParams.set(${JSON.stringify(MOVED_FROM)}, u.host);
+    if ("navigate" in w) await w.navigate("https://${to}" + u.pathname + u.search + u.hash).catch(() => undefined);
+  }
+})()));
+`;
+}
 export function movedUrl(to: string, from: string, oldHost: string): string {
   const u = new URL(from);
   const q = new URLSearchParams(u.search);
@@ -287,6 +318,16 @@ export function mountAuth(
   app.use("*", async (c, next) => {
     const host = hostOfReq(c);
     if (!teamTo || !host || host !== teamHost || customers.has(host)) return next();
+    // the old site's service worker kept
+    // its app shell and served it whenever the console was slow (8 s), and that shell's own API calls still answered, so
+    // the old address kept working in his browser. Its worker is now one that clears itself and moves every open tab, and a
+    // browser's own call on the old site (same-origin fetch, never an agent, a script or another page) answers site_moved.
+    if (c.req.path === "/sw.js") {
+      c.header("cache-control", "no-store");
+      return c.body(retiringWorker(teamTo), 200, { "content-type": "text/javascript; charset=utf-8" });
+    }
+    if (isBrowserOwnCall(c) && (c.req.path === "/api" || c.req.path.startsWith("/api/")))
+      return c.json({ error: { code: SITE_MOVED.code, message: SITE_MOVED.message, to: movedUrl(teamTo, c.req.url, host) } }, 410);
     if ((c.req.method !== "GET" && c.req.method !== "HEAD") || c.req.path === "/api" || c.req.path.startsWith("/api/")) return next();
     if (c.req.header("sec-fetch-mode") !== "navigate") return next();
     if (c.req.header("authorization") || c.req.header("x-run-id") || c.req.header("x-console-run")) return next();
@@ -528,6 +569,9 @@ export function mountAuth(
       failures.delete(emailKey);
       // on a customer site the platform world is not one of this login's worlds; a login with only that one is refused.
       const members = all.filter((m) => !platformBlocked(hostOfReq(c), m.tenantId));
+      // the door login's password once landed the owner in another of his workspaces (a social one) on a team site, where
+      // his objectives are not: say plainly that his own workspace opens here with Google instead.
+      if (members.length < all.length && throughDoor({ email }, process.env)) throw doorRefusal();
       if (all.length && !members.length) throw platformRefusal();
       if (!members.length) return c.json({ error: { code: "no_world", message: "this login belongs to no workspace yet" } }, 403);
       const want = str(b.tenant);
@@ -568,8 +612,15 @@ export function mountAuth(
       // a world that lives on the other host (a social world on the social site, the rest on
       // the production site) opens there, signed in by a one-time link; this host's session stays as it was.
       const there = homeOrigin(want, requestHost((n) => c.req.header(n)));
-      // never into the platform world on a customer site, nor by a link made for the other customer site.
-      if (platformBlocked(hostOfReq(c), want) || (there && platformBlocked(new URL(there).hostname, want))) throw platformRefusal();
+      // never into the platform world on a customer site, nor by a link made for the other customer site; the door login
+      // whose session here came in by Google or GitHub passes, as its sign-in would have (the owner's own workspace in
+      // the workspace list once answered "the platform is managed from the private console").
+      const raw0 = getCookie(c, SESSION_COOKIE);
+      const via0 = raw0 ? auth.sessionVia(raw0) : undefined;
+      const key: DoorKey = { email: i.email, via: via0 && DOOR_VIA.has(via0) ? via0 : "switch" };
+      if (there) {
+        if (platformBlocked(hostOfReq(c), want) || platformBlocked(new URL(there).hostname, want)) throw platformRefusal();
+      } else if (platformBlocked(hostOfReq(c), want, process.env, key)) throw throughDoor({ email: i.email }, process.env) ? doorRefusal() : platformRefusal();
       // the token rides in the fragment (#handoff=), which the browser never sends, so no proxy log holds it.
       // from the tailnet to a customer site: its sign-in page, where the person signs in as the customer they are.
       if (there && customers.has(new URL(there).hostname) && !customers.has(hostOfReq(c) ?? "")) return c.json({ handoff: `${there}/login` });
@@ -578,7 +629,7 @@ export function mountAuth(
         if (overLimit(`mint-addr|${addressOf(c)}`, HANDOFF_LIMITS.mintAddress) || overLogin) return tooMany(c);
         return c.json({ handoff: `${there}/login#handoff=${auth.createHandoff(i.userId, want, new URL(there).hostname)}` });
       }
-      const next = startSession(c, i.userId, want, "switch");
+      const next = startSession(c, i.userId, want, platformBlocked(hostOfReq(c), want) ? key.via : "switch"); // through the door: its sign-in kept
       const raw = getCookie(c, SESSION_COOKIE);
       if (raw) auth.endSession(raw);
       return me(c, next);

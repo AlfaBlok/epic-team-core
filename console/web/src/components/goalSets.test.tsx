@@ -235,6 +235,12 @@ describe("goal sets: the screens", () => {
     expect(within(red).getByTestId("kr-now").getAttribute("title")).toBe("Behind: 0 of 5 · read 13 Nov");
     // the target is never cut (vn_15aa4467: "the target ... I want to see it fully in this view")
     expect(within(within(red).getByTestId("kr-target")).getByTestId("kr-target-text").className).not.toContain("line-clamp");
+    // ...nor its words under the number (card check at 390 px: "7 of 7 blueprint build" lost the rest of its target)
+    expect(within(within(red).getByTestId("kr-target")).getByTestId("kr-unit").className).not.toContain("line-clamp");
+    // on a phone the target's words show whole under the name, the narrow column keeps the number
+    expect(within(within(red).getByTestId("kr-target")).getByTestId("kr-unit").className).toContain("hidden sm:block");
+    expect(within(red).getByTestId("kr-target-phone").textContent).toBe("Target: 5 by 17 Nov");
+    expect(within(red).getByTestId("kr-target-phone").className).toContain("sm:hidden");
     // the same three columns on a phone and a laptop
     // vn_b0c6e015: the key result takes most of a phone's width, no arrow column there (the arrow sits in the first cell)
     expect(within(red).getByTestId("kr-row").className).toContain("grid-cols-[minmax(0,1fr)_minmax(0,4rem)_minmax(0,4.25rem)]");

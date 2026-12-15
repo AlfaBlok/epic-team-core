@@ -547,9 +547,12 @@ export function krNumber(text: string | null | undefined): { lead: string; num: 
 }
 
 /** a value in the table: its number large and bold (in `ink` when given), its words small and muted under it. */
-function KrFigure({ text, ink, testId }: { text: string; ink?: string; testId: string }) {
+function KrFigure({ text, ink, testId, whole }: { text: string; ink?: string; testId: string; whole?: boolean }) {
   const n = krNumber(text);
-  if (!n) return <span className="line-clamp-3 text-sm font-semibold [overflow-wrap:anywhere]" style={ink ? { color: ink } : undefined} data-testid={testId}>{text}</span>;
+  // whole: a target is never cut (vn_15aa4467). On a phone its column is too narrow for words, so they show whole under
+  // the key result's name (kr-target-phone) and this column keeps only the number; from sm up they sit here, never clamped.
+  const clamp = whole ? "hidden sm:block " : "line-clamp-3 ";
+  if (!n) return <span className={`${clamp}text-sm font-semibold [overflow-wrap:anywhere]`} style={ink ? { color: ink } : undefined} data-testid={testId}>{text}</span>;
   const words = n.lead ? text.replace(/\u00a0/g, " ").trim() : n.rest;
   return (
     <span className="grid min-w-0 justify-items-end" data-testid={testId}>
@@ -557,13 +560,13 @@ function KrFigure({ text, ink, testId }: { text: string; ink?: string; testId: s
         {n.num}
       </span>
       {words && <span className="sr-only"> </span>}
-      {words && <span className="mt-1 line-clamp-3 text-xs leading-tight text-muted-foreground [overflow-wrap:anywhere]" data-testid="kr-unit">{words}</span>}
+      {words && <span className={`mt-1 ${clamp}text-xs leading-tight text-muted-foreground [overflow-wrap:anywhere]`} data-testid="kr-unit">{words}</span>}
     </span>
   );
 }
 
 function KrTarget({ r, label, full }: { r: ScorecardRow; label?: boolean; full?: boolean }) {
-  if (r.target && !label && !full) return <span className="grid min-w-0 justify-items-end" data-testid="kr-target-text"><KrFigure text={r.target} testId="kr-target-figure" /></span>;
+  if (r.target && !label && !full) return <span className="grid min-w-0 justify-items-end" data-testid="kr-target-text"><KrFigure text={r.target} testId="kr-target-figure" whole /></span>;
   return r.target ? (
     // the whole target, never cut (vn_15aa4467: "the target ... I want to see it fully in this view ... if not, we make it wider, taller").
     <span className="text-foreground [overflow-wrap:anywhere]" data-testid="kr-target-text">
@@ -794,6 +797,11 @@ export function KeyResultSheet({ krs: given, setId, open, onOpen, plain = false,
                     <span className="sr-only"> ({STATE_WORD[r.state]})</span>
                   </span>
                   <KrFromLine r={r} />
+                  {r.target && (
+                    <span className="text-xs leading-snug text-muted-foreground [overflow-wrap:break-word] sm:hidden" data-testid="kr-target-phone">
+                      Target: {r.target}
+                    </span>
+                  )}
                   {plain ? null : (
                     <span className="flex items-center gap-1">
                       {all.length ? (

@@ -30,7 +30,11 @@ type Refusal = { status: 403 | 404; code: string; message: string };
 export function actAs(db: DB, ctx: AuthContext | undefined, world: string | undefined, code: string): { ctx?: AuthContext } | Refusal {
   if (!ctx) return {}; // CONSOLE_AUTH=off: every caller is today's console
   const i = ctx.identity;
-  if (!world || ("tenant" in i && i.tenant === world)) return { ctx };
+  // the relayed request carries no cookie: unmarked, the gate resolved it again as signed out (401 login_required),
+  // the relay handed that 401 back and the browser went to the login page on every Park of an alert's ask in the
+  // caller's own world. The caller was judged on the way in: the inner request runs as the caller, marked like the
+  // gateway's, the same as the other-world case below.
+  if (!world || ("tenant" in i && i.tenant === world)) return { ctx: { ...ctx, via: "gateway" } };
   const inWorld = (identity: Identity): { ctx: AuthContext } => ({ ctx: { mode: ctx.mode, identity, ...(ctx.mode === "on" ? { scope: world } : {}), via: "gateway" } });
   if (i.kind === "session") {
     const m = db.prepare("SELECT role FROM memberships WHERE user_id = ? AND tenant_id = ?").get(i.userId, world) as { role: string } | undefined;
