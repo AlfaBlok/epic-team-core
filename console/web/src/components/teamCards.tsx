@@ -1,7 +1,8 @@
 import { Fragment, useState, type ReactNode } from "react";
 import { aboutFrom } from "@/lib/about";
 import { ObjectiveName } from "@/components/objectiveName";
-import { ParkButton } from "@/components/parkButton";
+import { ParkButton, StaleButton } from "@/components/parkButton";
+import { ACTION } from "@/components/cardActions";
 import { scorecardHref as scorecardHref0, SET_NAME } from "@/lib/scorecards";
 import { Link, useSearchParams } from "react-router-dom";
 import { api } from "@/api";
@@ -43,7 +44,7 @@ const scorecardHref = (c: Pick<TeamCard, "scorecard" | "keyResult">, kr = c.keyR
 /** E948-S130: a team card's place in a list and its Sent row (`data-inbox-card`). */
 export const teamSlot = (c: Pick<TeamCard, "id">) => `team:${c.id}`;
 const teamSaid = (a: { text?: string; pick?: number; via: "text" | "voice" | "button" }) =>
-  a.text === TEAM_PARKED ? "Parked for later" : a.pick !== undefined ? "Goal picked" : a.via === "voice" ? "Voice note sent to the team" : a.via === "text" ? "Your words went to the team" : "Answered";
+  a.text === TEAM_PARKED ? "Parked for later" : a.text === TEAM_STALE ? ACTION.stale.said : a.pick !== undefined ? "Goal picked" : a.via === "voice" ? "Voice note sent to the team" : a.via === "text" ? "Your words went to the team" : "Answered";
 
 function answerWords(c: TeamCard): string {
   const a = c.answer;
@@ -119,6 +120,11 @@ function TeamPark({ st }: { st: ReturnType<typeof useAnswer> }) {
   return <ParkButton disabled={!!st.busy || st.done !== undefined} onPark={() => void st.answer("park", { text: TEAM_PARKED, via: "button" }).catch(() => {})} />;
 }
 export const TEAM_PARKED = "Parked: not now. Nothing is decided; bring it back when it matters.";
+/** E948-S324: Stale beside Park on a team card: his press is the card's answer, so its maker drops it for good. */
+function TeamStale({ st }: { st: ReturnType<typeof useAnswer> }) {
+  return <StaleButton disabled={!!st.busy || st.done !== undefined} pending={st.busy === "stale"} onStale={() => void st.answer("stale", { text: TEAM_STALE, via: "button" }).catch(() => {})} />;
+}
+export const TEAM_STALE = "Stale: no longer relevant. Close it for good; nothing to do.";
 
 function Answered({ text }: { text?: string }) {
   if (text === undefined) return null;
@@ -328,6 +334,7 @@ function TeamIdeaBody({ card, onAnswered }: { card: TeamCard; onAnswered?: (c: T
               <CardButton disabled={!!st.busy} pending={st.busy === "go"} pendingLabel="Saving…" onClick={() => void st.answer("go", { text: "Go ahead", via: "button" }).catch(() => {})} data-testid="idea-go">
                 Go ahead
               </CardButton>
+              <TeamStale st={st} />
               <TeamPark st={st} />
             </>
           )
@@ -425,6 +432,7 @@ function GoalTalkBody({ card, onAnswered }: { card: TeamCard; onAnswered?: (c: T
                   {o.goal}
                 </CardButton>
               ))}
+                {st.done === undefined && <TeamStale st={st} />}
                 {st.done === undefined && <TeamPark st={st} />}
               </div>
             }

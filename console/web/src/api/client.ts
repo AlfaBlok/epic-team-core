@@ -762,6 +762,8 @@ export interface ApiClient {
   duplicateReviewItem(id: string, note: string): Promise<ReviewItem>;
   /**Bad question: the card leaves his inbox, its row goes back to its owner to rewrite or drop (never an answer), counted per team. */
   badQuestionReviewItem(id: string, note: string): Promise<ReviewItem>;
+  /** E948-S324 Stale: the row closes for good as no longer relevant (with his note), nothing done, nobody woken. */
+  staleReviewItem(id: string, note: string): Promise<ReviewItem>;
 
   /** who is calling and their world (`tenant.skin`); optional so older fakes still type-check. */
   getMe?(): Promise<Me>;

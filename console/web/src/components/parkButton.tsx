@@ -1,5 +1,6 @@
 import type { ReviewItem, WaitingItem } from "@/api";
 import type { ClosedCardRef } from "@/api/review-types";
+import { ACTION } from "@/components/cardActions";
 import { CardButton } from "@/components/ui/cardButton";
 import { showClosed } from "@/lib/afterClose";
 import { snoozeItem, snoozeReview, unsnoozeItem, unsnoozeReview } from "@/lib/snooze";
@@ -26,6 +27,15 @@ export function ParkButton({ onPark, disabled, className }: { onPark: () => void
   return (
     <CardButton variant="outline" className={className} disabled={disabled} onClick={onPark} title={PARK.hint} data-testid="card-park">
       {PARK.label}
+    </CardButton>
+  );
+}
+
+/** E948-S324: Stale beside Park on every card: closes it for good as no longer relevant (Park only hides it for a month). */
+export function StaleButton({ onStale, disabled, className, pending }: { onStale: () => void; disabled?: boolean; className?: string; pending?: boolean }) {
+  return (
+    <CardButton variant="outline" className={className} disabled={disabled} pending={pending} pendingLabel="Sending…" onClick={onStale} title={ACTION.stale.hint} data-testid="card-stale">
+      {ACTION.stale.label}
     </CardButton>
   );
 }

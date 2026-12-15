@@ -1237,7 +1237,7 @@ function WaitingCardBody({
         ...(reached ? { slot: `ask:${item.id}` } : {}),
         said: res.alreadyAnswered
           ? alreadyAnsweredLine(res)
-          : action === "duplicate" ? ACTION.duplicate.said : action === "bad" ? ACTION.bad.said : kind === "approve" ? "Approved" : kind === "deny" ? "Declined" : kind === "feedback" ? "Changes sent to the team" : "Answered",
+          : action === "duplicate" ? ACTION.duplicate.said : action === "stale" ? ACTION.stale.said : action === "bad" ? ACTION.bad.said : kind === "approve" ? "Approved" : kind === "deny" ? "Declined" : kind === "feedback" ? "Changes sent to the team" : "Answered",
         title: item.question || item.title,
         ...(item.source === "ask" && item.repo && item.path && item.code ? { card: { kind: "ask" as const, repo: item.repo, path: item.path, ref: item.code, ...(item.milestoneId ? { milestoneId: item.milestoneId } : {}) } } : {}),
         back: async () => {
@@ -1652,6 +1652,8 @@ function WaitingCardBody({
                     {!editing && item.state === "open" && !item.secret && second("duplicate", ACTION.duplicate.label, () => void respond("duplicate", "answer", withNote(ACTION.duplicate.words)), "card-duplicate")}
                     {/*Bad question on every ask: sent as feedback (never an answer), its row goes back to its owner. */}
                     {!editing && item.state === "open" && !item.secret && second("bad", ACTION.bad.label, () => void respond("bad", "feedback", badQuestionWords(answer)), "card-bad-question")}
+                    {/* E948-S324: Stale beside Park closes the ask for good as no longer relevant; the note box goes with it. */}
+                    {!editing && item.state === "open" && !item.secret && second("stale", ACTION.stale.label, () => void respond("stale", "answer", withNote(ACTION.stale.words)), "card-stale")}
                     {/* E948-S83 iteration 2: Park beside the card's own buttons (a month on its spine line, nothing decided). */}
                     {canSnooze && (
                       <RowPair>

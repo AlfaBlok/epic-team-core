@@ -41,6 +41,7 @@ import { stripInline } from "../adapters/markdown.js";
 import { createAskLogReader } from "../inbox/askRepeat.js";
 import { queuedLine, type QueueRow, type Queued } from "./queueNow.js";
 import { BAD_QUESTION_LABEL, badQuestionBrief, badQuestionWords } from "../inbox/badQuestion.js";
+import { STALE_LABEL, staleWords } from "../inbox/stale.js";
 import { DUPLICATE_LABEL, duplicateWords, traceDuplicate, traceLine, type DupCandidate } from "../inbox/duplicate.js";
 
 /**
@@ -1367,12 +1368,15 @@ export function createReview(db: DB, o: ReviewOptions) {
    * Deny: the third outcome next to Approve and Feedback. The row closes as `superseded (denied by the owner <date>: <why>)`
    * (closed, never done); a held post is not posted (Don't post). Nobody is woken: there is no next round.
    */
-  async function deny(id: string, reason: string, opts: { duplicate?: boolean; badQuestion?: boolean } = {}): Promise<ActionResult> {
-    if (opts.badQuestion) return parsePostCardId(id) ? badQuestionPost(id, reason) : badQuestion(id, reason);
+  async function deny(id: string, said: string, opts: { duplicate?: boolean; badQuestion?: boolean; stale?: boolean } = {}): Promise<ActionResult> {
+    if (opts.badQuestion) return parsePostCardId(id) ? badQuestionPost(id, said) : badQuestion(id, said);
     if (parsePostCardId(id)) return postAction(o.posts?.(), (p) => p.deny(id));
-    if (opts.duplicate) return duplicate(id, reason);
+    if (opts.duplicate) return duplicate(id, said);
+    // E948-S324 (his words on his other desk, 15 Dec: "a park with a sign that says Stale"): Stale closes
+    // the card for good as no longer relevant, the same closed-not-done line as Decline with the word stale on it.
+    const reason = opts.stale ? staleWords(said) : said;
     const r = fresh(id);
-    const pressed = { what: "Decline", ...(reason.trim() ? { words: reason.trim() } : {}) };
+    const pressed = { what: opts.stale ? STALE_LABEL : "Decline", ...(said.trim() ? { words: said.trim() } : {}) };
     if (!r) return landMoved(id, undefined, { error: 404, code: "not_found", message: "no row in review with that id (the spine moved on)" }, pressed);
     const gate = notACard(r);
     if (gate) return gate;
@@ -1381,12 +1385,14 @@ export function createReview(db: DB, o: ReviewOptions) {
     const w = await writeRow(
       r,
       (date) => denyCell(r.ref, date, reason, by),
-      `Review ${r.ref}: denied (${by}, via console)`,
-      `${by} denied "${r.title}" from the console's review list: row ${r.ref} in ${r.path} is closed as superseded, not done.${reason.trim() ? `\n\nHis words: ${reason.trim()}` : ""}`,
+      opts.stale ? `Review ${r.ref}: closed as stale (${by}, via console)` : `Review ${r.ref}: denied (${by}, via console)`,
+      opts.stale
+        ? `${by} closed "${r.title}" as stale from his inbox: no longer relevant. Row ${r.ref} in ${r.path} is closed as superseded, not done.${said.trim() ? `\n\nHis words: ${said.trim()}` : ""}`
+        : `${by} denied "${r.title}" from the console's review list: row ${r.ref} in ${r.path} is closed as superseded, not done.${reason.trim() ? `\n\nHis words: ${reason.trim()}` : ""}`,
     );
     if (!w.ok) return landMoved(id, r, w.result, pressed);
     o.readModel?.patch({ kind: "review", id, op: "closed" });
-    return { item: { ...item, state: "denied", status: `superseded (denied by ${by} ${new Date().toISOString().slice(0, 10)})`, ...(w.write.sha ? { sha: w.write.sha } : {}) } };
+    return { item: { ...item, state: "denied", status: `superseded (denied by ${by} ${new Date().toISOString().slice(0, 10)}${opts.stale ? `: ${reason}` : ""})`, ...(w.write.sha ? { sha: w.write.sha } : {}) } };
   }
 
   /** E948-S139: what a review card closed as a duplicate may repeat: every ask he answered, and the other cards in review. */
@@ -1738,7 +1744,7 @@ const completeIn = z
 /** `attachments` = ids of files he uploaded first (POST /api/chat/attachments); their links follow his words. */
 const cardFiles = z.array(z.string().trim().max(40)).max(ATTACH_MAX_PER_MESSAGE).optional();
 const relaunchIn = z.object({ feedback: z.string().trim().max(RELAUNCH_MAX).default(""), attachments: cardFiles }).strict().refine((b) => !!b.feedback || !!b.attachments?.length);
-const denyIn = z.object({ reason: z.string().trim().max(RELAUNCH_MAX).default(""), attachments: cardFiles, /** E948-S139 Duplicate or already answered */ duplicate: z.boolean().optional(), /**Bad question */ badQuestion: z.boolean().optional() }).strict();
+const denyIn = z.object({ reason: z.string().trim().max(RELAUNCH_MAX).default(""), attachments: cardFiles, /** E948-S139 Duplicate or already answered */ duplicate: z.boolean().optional(), /**Bad question */ badQuestion: z.boolean().optional(), /** E948-S324 Stale: no longer relevant */ stale: z.boolean().optional() }).strict();
 
 const seenIn = z.object({ ids: z.array(z.string().trim().min(1).max(300)).min(1).max(300) }).strict();
 /**
@@ -1927,7 +1933,7 @@ export function mountReview(
       return c.json({ error: f.error }, f.status);
     }
     const id = c.req.param("id");
-    const r = isMergedId(id) ? await fanOut(id, (mid) => review.deny(mid, reason, { duplicate: p.data.duplicate === true, badQuestion: p.data.badQuestion === true })) : await review.deny(id, reason, { duplicate: p.data.duplicate === true, badQuestion: p.data.badQuestion === true });
+    const r = isMergedId(id) ? await fanOut(id, (mid) => review.deny(mid, reason, { duplicate: p.data.duplicate === true, badQuestion: p.data.badQuestion === true, stale: p.data.stale === true })) : await review.deny(id, reason, { duplicate: p.data.duplicate === true, badQuestion: p.data.badQuestion === true, stale: p.data.stale === true });
     if ("error" in r) return c.json(fail(r), r.error);
     return c.json(r.item);
   });

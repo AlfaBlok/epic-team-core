@@ -203,7 +203,7 @@ describe("E948-S60 every card type ends with the feedback block", () => {
     const review = CARD_TYPES.find((c) => c.id === "review")!;
     const { container } = render(<MemoryRouter>{review.render()}</MemoryRouter>);
     const buttons = within(container).getByTestId("review-buttons");
-    expect(within(buttons).getAllByRole("button").map((b) => b.textContent?.trim())).toEqual(["Mark complete", "Duplicate or already answered", "Bad question", "Park", "Snooze"]); // E948-S139;Bad question
+    expect(within(buttons).getAllByRole("button").map((b) => b.textContent?.trim())).toEqual(["Mark complete", "Duplicate or already answered", "Bad question", "Stale", "Park", "Snooze"]); // E948-S139;Bad question
     const row = buttons.closest("[data-feedback-row]")!;
     expect([...row.querySelectorAll("button")].map((b) => b.textContent?.trim()).slice(-2)).toEqual(["Voice", "Text"]);
     fireEvent.click(within(container).getByTestId("card-feedback-text"));
@@ -297,7 +297,7 @@ describe("E948-S69 a decision card's buttons are its options, each naming its ne
     // E948-S282: an answer button carries its fate line under the words (keeps going or ends here)
     const label = (b: HTMLElement) => (b.querySelector("[data-testid=review-choice-fate]") ? b.firstElementChild?.firstElementChild?.textContent : b.textContent)?.trim();
     expect(within(row).getAllByTestId("review-choice").map((b) => b.querySelector("[data-testid=review-choice-fate]")?.textContent)).toEqual(["Keeps going: the next round comes back to you", "Ends here: it leaves your inbox"]);
-    expect(within(row).getAllByRole("button").map(label)).toEqual(["Yes: plan it", "No: park it", "Duplicate or already answered", "Bad question", "Park", "Snooze"]); // E948-S139;Bad question
+    expect(within(row).getAllByRole("button").map(label)).toEqual(["Yes: plan it", "No: park it", "Duplicate or already answered", "Bad question", "Stale", "Park", "Snooze"]); // E948-S139;Bad question
     const [yes, no] = within(row).getAllByTestId("review-choice");
     expect(yes.dataset.start).toBe("yes");
     expect(no.dataset.start).toBe("no");

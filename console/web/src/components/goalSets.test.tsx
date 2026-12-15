@@ -305,6 +305,21 @@ describe("goal sets: the screens", () => {
     expect((await screen.findByTestId("set-persona", undefined, { timeout: 8000 })).textContent).toContain("every 30 min");
   });
 
+  // the owner, "broken link": the wake pace his order buys shows where its personas wake, the Personas tab.
+  it("the Personas tab says the objective's wake pace from his order", async () => {
+    vi.spyOn(api, "listScorecards").mockResolvedValue({ ...BODY, nodes: BODY.nodes.map((n) => ({ ...n, milestoneId: undefined })) });
+    vi.spyOn(api, "listAssignments").mockResolvedValue([]);
+    vi.spyOn(api, "listPursuits").mockResolvedValue({ pursuits: [{ id: "launch", totems: [], effort: { tier: "Low", wakeFactor: 1, maxWorkers: 1, stallHours: 24, words: "Wakes once a day." } }] } as never);
+    render(
+      <MemoryRouter initialEntries={["/sets/launch?tab=personas&focus=set-effort"]}>
+        <Routes>
+          <Route path={SCORECARD_PATH} element={<GoalSetPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    await waitFor(() => expect(screen.getByTestId("set-effort").textContent).toContain("Effort: Low. Wakes once a day."), { timeout: 8000 });
+  });
+
   // the kernel: the Context tab opens with the objective's one where-we-are, read first and rewritten last.
   it("the Context tab opens with the objective's where-we-are: the answer, the open questions, what changed", async () => {
     const where = vi.spyOn(api, "whereWeAre").mockResolvedValue({

@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { useBlocked, useReviewCards, useStatusBatch } from "@/lib/inbox";
 import { useProject } from "@/lib/project";
-import { goalsOf, inWindow, keepGoals, showAllGoals, showAllTimes, tapGoal, tapWindow, useGoalIndex, useShownGoals, useWindow, WINDOWS } from "@/lib/goalFilter";
+import { goalLabels, goalsOf, inWindow, keepGoals, showAllGoals, showAllTimes, tapGoal, tapWindow, useGoalIndex, useShownGoals, useWindow, WINDOWS } from "@/lib/goalFilter";
 import { cn } from "@/lib/utils";
 
 /**
@@ -26,6 +26,8 @@ export function InboxGoalLabels() {
   useEffect(() => () => (showAllGoals(), showAllTimes()), []);
   // a goal he turned on whose cards all left the inbox is dropped; none left, every goal is on again
   const names = goals.map((g) => g.name).join("\n");
+  // (the owner 15 Dec) the short word before the colon; two objectives of one project both show whole
+  const labels = goalLabels(goals.map((g) => g.name));
   useEffect(() => {
     if (!statuses || statuses.loading || !reviews) return;
     keepGoals(new Set(names.split("\n")));
@@ -77,7 +79,7 @@ export function InboxGoalLabels() {
               !shownGoals ? "border-foreground/25 bg-accent text-foreground" : on ? "border-foreground bg-foreground text-background" : "border-border bg-transparent text-muted-foreground/80 hover:text-foreground",
             )}
           >
-            <span data-testid="inbox-goal-name">{g.name}</span>
+            <span data-testid="inbox-goal-name">{labels.get(g.name) ?? g.name}</span>
             {/* the count is its own small badge beside the name, never glued to it */}
             <span
               className={cn("ml-0.5 inline-flex min-w-5 items-center justify-center rounded-full px-1.5 text-[11px] leading-5 tabular-nums", shownGoals && on ? "bg-background/20 text-background" : "bg-foreground/10 text-muted-foreground")}

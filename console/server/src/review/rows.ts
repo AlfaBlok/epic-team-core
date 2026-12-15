@@ -11,6 +11,7 @@ import { parseAsks, SNOOZE_ON_LINE, SNOOZE_UNTIL } from "../inbox/asks.js";
 import type { Milestone, Store } from "../store.js";
 import { parseFollowups, stepState, type StepState, type Suggestion } from "./followups.js";
 import { evidenceLabelOf, evidenceProblem, gateProblems } from "./card.js";
+import { readSteps, stepHold, stepOf } from "./stepLive.js";
 import { createAskLogReader, type PriorAnswer } from "../inbox/askRepeat.js";
 import { PENDING_NOTE, qcFace, qcPending, qcPicture, qcRequired, qcVerdict, readQc } from "./qc.js";
 import { createPagesReader, pageParentProblem } from "../pagesIndex.js";
@@ -794,6 +795,9 @@ export function computeReviewRows(store: Pick<Store, "listMilestones">, reposRoo
             // a one-off page with no parent (no entry in the page list) is an island: never his card.
             const ev = card ? (evidenceProblem(card, stripInline(status)) ?? pageParentProblem(card.evidenceUrl, pageList)) : undefined;
             if (ev) return { kind: "needs-evidence", reason: ev };
+            // live means live: a blueprint step's row waits at review until steps.json reads that step live
+            const stepWhy = stepOf(titleCell) === undefined ? undefined : stepHold(titleCell, readSteps(g.dir));
+            if (stepWhy) return { kind: "needs-evidence", reason: stepWhy };
             const problems = gateProblems({ ...(card ? { card } : {}), ...(project ? { project: project.name } : {}), ...(doc.goalSentence ? { goalSentence: doc.goalSentence } : {}), screenshotFound: !!shot, ownHosts: ownHosts(pageList), answered: [...doc.answered, ...askLogOf(reposRoot)] });
             // E948-S53: a card that says it completes the goal while other parts are still worked on
             // never reaches him; it would offer a close and then warn him against it.

@@ -19,7 +19,7 @@ import { HTTPException } from "hono/http-exception";
 import type { ZodSchema, z } from "zod";
 import { createTactics } from "./tactics.js";
 import { DEFAULT_TENANT, defaultDbPath, ensureTenancy, openDb, type DB } from "./db.js";
-import { createStore, forTenant, UnknownReference, type Milestone, type Persona, type Run, type Store } from "./store.js";
+import { createStore, forTenant, UnknownReference, type Assignment, type Milestone, type Persona, type Run, type Store } from "./store.js";
 import * as s from "./schemas.js";
 import { logToggle, toggleActorFor, worldToggleRefusal } from "./assignmentToggle.js";
 import { locate } from "./adapters/milestone.js";
@@ -103,6 +103,7 @@ import { createProducts } from "./products.js";
 import { createPriorityMode, epicOfRow, PRIORITY_BY, PRIORITY_CODE, type PriorityMode } from "./cycle/priorityMode.js";
 import { mountPriority } from "./cycle/priorityRoutes.js";
 import { deskOfPursuit, mountPursuitWrites, withMilestones } from "./pursuitRoutes.js";
+import { followPlan } from "./objectiveManagerFollow.js";
 import { workspaceDataDir } from "./workspaceData.js";
 import { DEFAULT_DM_CADENCE, deliveryManagerOf, isGap, isTestWorld, milestoneGaps, objectiveGaps, type ObjectiveIn } from "./personaGaps.js";
 import { personaRows, standingRow, standingRowSection } from "./status/personaRows.js";
@@ -2048,6 +2049,28 @@ export function createApp(
       throw e;
     }
   };
+  /**
+   * The owner's switch on an objective moves its Objective manager (his choice: "Yes: keep it, on whenever you switch an
+   * objective on"). A failure is logged and never undoes his switch.
+   */
+  const followObjective = async (objective: string, on: boolean, by: string, from?: Assignment) => {
+    try {
+      const step = followPlan(objective, on, store.listAssignments(), store.listPersonas(), from);
+      if (!step) return;
+      if (step.kind === "create") {
+        const made = await recordFirst(() => recordedAssignments().createAssignment({ personaId: step.personaId, milestoneId: step.milestoneId, cadence: step.cadence, objective: step.objective, enabled: true }));
+        logToggle(db, { ...made, enabled: false }, made, by);
+        console.log(`[objective-manager] ${objective} switched on: made its Objective manager ${made.id} at ${step.cadence.type === "fixed_time" ? step.cadence.timeOfDay : ""}`);
+        return;
+      }
+      const before = store.getAssignment(step.id);
+      const after = await recordFirst(() => recordedAssignments().updateAssignment(step.id, { enabled: step.kind === "enable", parkedAt: null, parkedReason: null }));
+      if (before && after) logToggle(db, before, after, by);
+      console.log(`[objective-manager] ${objective} switched ${on ? "on" : "off"}: its Objective manager ${step.id} ${step.kind}d`);
+    } catch (e) {
+      console.warn(`[objective-manager] ${objective}: could not follow his switch: ${(e as Error).message}`);
+    }
+  };
   const team = createTeamState({
     db,
     reposRoot: read.reposRoot,
@@ -2960,7 +2983,7 @@ export function createApp(
   };
   // his owner login on the social site switches an objective's briefing and leaves his special asks as the home world.
   asHomeWorldAt(api, ["/pursuits/:id/briefing", "/briefing/answer", "/briefing/asks"], (w, email) => isHomeDataWorld(db, w) || isOwnerLoginEmail(email));
-  mountPursuitWrites(api, { writer: spine, repo: () => pursuits.homeDir(), who: () => ownerName(), wrote: (dir) => (pursuits.clear(), dropSpines(dir), scorecardsBuilt.clear(), void keptScorecards.refresh()) });
+  mountPursuitWrites(api, { writer: spine, repo: () => pursuits.homeDir(), who: () => ownerName(), switched: (id, active) => followObjective(id, active, `${ownerName()} (followed the objective's On/Off switch)`), wrote: (dir) => (pursuits.clear(), dropSpines(dir), scorecardsBuilt.clear(), void keptScorecards.refresh()) });
   // the team's own inbox cards (a digest per scorecard a day, strategic ideas, goal conversations), docs/inbox/cards.json.
   // a card world's (the social world's) idea cards live in one of its own repos; the world is already a card world's
   // (code-chosen), so its repos are looked up unscoped: the owner's inbox reads them from the home world.
@@ -6252,6 +6275,9 @@ export function createApp(
     if (refused) return c.json({ error: "toggle_refused", message: refused }, 403);
     const after = found(await recordFirst(() => recordedAssignments().updateAssignment(id, { ...p, ...unpark })), "assignment", id);
     if (before) logToggle(db, before, after, toggleActorFor(db, c.req.header("x-console-actor"), who));
+    // his Delivery Manager switch on an objective moves its Objective manager with it (R21)
+    if (before && after.objective && before.enabled !== after.enabled && isDeliveryManager(store.getPersona(after.personaId)?.name))
+      await followObjective(after.objective, after.enabled, `${toggleActorFor(db, c.req.header("x-console-actor"), who)} (followed its Delivery Manager)`, after);
     return c.json(store.getAssignment(id) ?? after);
   };
   api.patch("/assignments/:id", patchAssignment);

@@ -1546,8 +1546,6 @@ function SetChat({ node }: { node: ScorecardNode }) {
 }
 
 function Context({ node, pursuit }: { node: ScorecardNode; pursuit: ScorecardNode }) {
-  const { data: pursuitsBody } = usePursuits();
-  const effort = pursuitsBody?.pursuits.find((p) => p.id === pursuit.id)?.effort;
   const link = "text-sm text-foreground underline decoration-border underline-offset-4 hover:decoration-foreground";
   const epics = node.kind === "epic" ? [node, ...node.children] : node.children;
   return (
@@ -1604,30 +1602,46 @@ function Context({ node, pursuit }: { node: ScorecardNode; pursuit: ScorecardNod
         </section>
       )}
       {node.milestoneId && <ObjectiveApprovals milestoneId={node.milestoneId} />}
-      {node.kind === "pursuit" && (
-        <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]" data-testid="set-effort">
-          {/* the order lives in docs/pursuits.json (the drag left /pursuits with the plain list, iteration 4). */}
-          {effort ? (
-            <>
-              <span className="font-medium text-foreground">Effort: {effort.tier}.</span> {effort.words} Its place follows your order of{" "}
-            </>
-          ) : (
-            "Its place and effort follow your order of "
-          )}
-          <Link to="/pursuits" className="underline underline-offset-4">
-            the pursuits
-          </Link>
-          .
-        </p>
-      )}
     </div>
+  );
+}
+
+/**
+ * The owner, 15 Dec ("broken link"): the objective's wake pace, set by his order (the cadence
+ * curve), shown where its personas wake: the Personas tab. An objective's Context holds only its where-we-are,
+ * so the line drawn there was never seen.
+ */
+function EffortLine({ id }: { id: string }) {
+  const { data: pursuitsBody } = usePursuits();
+  const effort = pursuitsBody?.pursuits.find((p) => p.id === id)?.effort;
+  return (
+    <p className="text-sm text-muted-foreground [overflow-wrap:anywhere]" data-testid="set-effort">
+      {/* the order lives in docs/pursuits.json (the drag left /pursuits with the plain list, iteration 4). */}
+      {effort ? (
+        <>
+          <span className="font-medium text-foreground">Effort: {effort.tier}.</span> {effort.words} Its place follows your order of{" "}
+        </>
+      ) : (
+        "Its place and effort follow your order of "
+      )}
+      <Link to="/pursuits" className="underline underline-offset-4">
+        the pursuits
+      </Link>
+      .
+    </p>
   );
 }
 
 function Personas({ node }: { node: ScorecardNode }) {
   // one objective, one screen (vn_748ec5a1): its personas switch on or off right here, never on a second page.
   // only this objective's personas, its Delivery Manager first (several objectives share one milestone)
-  if (node.kind === "pursuit") return <ObjectivePersonas milestoneId={node.milestoneId} objective={{ id: node.id, shared: node.milestoneShared }} fallback={<TeamsList node={node} />} />;
+  if (node.kind === "pursuit")
+    return (
+      <div className="grid gap-3">
+        <EffortLine id={node.id} />
+        <ObjectivePersonas milestoneId={node.milestoneId} objective={{ id: node.id, shared: node.milestoneShared }} fallback={<TeamsList node={node} />} />
+      </div>
+    );
   if (node.milestoneId) return <ObjectivePersonas milestoneId={node.milestoneId} />;
   return <TeamsList node={node} />;
 }

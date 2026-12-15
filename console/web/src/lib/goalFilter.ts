@@ -72,6 +72,21 @@ export function goalsOf(items: readonly GoalInput[], idx: GoalIndex): (Goal & { 
 }
 
 /**
+ * (the owner 15 Dec: "the labels are too long ... if more than one objective on same project, we show both"): a label shows only the word before the objective's colon
+ * ("Home", "Health"); when two shown objectives share that word, both keep their whole name so they stay
+ * apart. The label is only what is drawn: the filter still keys on the whole name.
+ */
+export function goalLabels(names: readonly string[]): Map<string, string> {
+  const head = (n: string) => {
+    const i = n.indexOf(":");
+    return i > 0 ? n.slice(0, i).trim() : n;
+  };
+  const seen = new Map<string, number>();
+  for (const n of names) seen.set(head(n), (seen.get(head(n)) ?? 0) + 1);
+  return new Map(names.map((n) => [n, (seen.get(head(n)) ?? 0) > 1 ? n : head(n)]));
+}
+
+/**
  * (the owner 26 Nov, chat with a screenshot): every goal is on at first; the first tap on a goal shows only that goal;
  * each further tap turns one more goal on or off; Show all puts every goal back. `null` is every goal on, else the goals
  * he turned on, by name, for this visit to the Inbox only (never stored: a card is never lost to an old filter).

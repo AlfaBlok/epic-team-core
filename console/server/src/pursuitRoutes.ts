@@ -107,7 +107,7 @@ export function withMilestones(
   };
 }
 
-export function mountPursuitWrites(api: Hono, o: { writer?: SpineWriter; repo: () => string | undefined; who: () => string; wrote?: (dir: string) => void }): void {
+export function mountPursuitWrites(api: Hono, o: { writer?: SpineWriter; repo: () => string | undefined; who: () => string; wrote?: (dir: string) => void; /** his On/Off switch saved: its Objective manager follows (R21). */ switched?: (id: string, active: boolean) => Promise<void> }): void {
   const write = async (label: string, edit: (text: string) => string | null, msg: string, why: string) => {
     // the objectives file lives in the workspace's data repo when the home checkout points there
     const dir = workspaceDataDir(o.repo());
@@ -162,6 +162,7 @@ export function mountPursuitWrites(api: Hono, o: { writer?: SpineWriter; repo: (
     const active = body.active;
     const day = new Date().toISOString().slice(0, 10);
     const r = await write(`objective ${id}`, (t) => activeText(t, id, active, day), `${active ? "switch on" : "switch off"} objective ${id}`, active ? `switched the objective ${id} back on` : `switched the objective ${id} off (inactive since ${day})`);
+    if (r.status === 200) await o.switched?.(id, active);
     return c.json(r.body, r.status as 200);
   });
 

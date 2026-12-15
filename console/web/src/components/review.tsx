@@ -47,10 +47,10 @@ import { UrgentInWorkLines, useUrgentInWork } from "@/components/urgentInWork";
 import { openCards as stillOpen } from "@/lib/inbox";
 import { withSnoozes } from "@/lib/snooze";
 import type { OwnerPriority, WaitingItem } from "@/api/inbox-types";
-import { ParkButton, parkReview } from "@/components/parkButton";
+import { ParkButton, parkReview, StaleButton } from "@/components/parkButton";
 import { paragraphs, slotShort, slotWords as slotUtc, splitTitle } from "@/lib/postBasics";
 import { keepPlace } from "@/lib/keepPlace";
-import { unmarkSent, useKeepSent, useSent } from "@/lib/sentRows";
+import { markSent, unmarkSent, useKeepSent, useSent } from "@/lib/sentRows";
 import { SentOr, SentRow } from "@/components/sentRow";
 import { FoldChevron } from "@/components/foldChevron";
 import { reviewAge, shownAgeAt, type Seeable } from "@/lib/cardSeen";
@@ -930,7 +930,7 @@ type CardProps = {
 };
 
 /** what the floating note says a review card's press did. */
-const SAID: Record<string, string> = { close: "Closed", decline: "Declined", changes: "Changes sent to the team", duplicate: ACTION.duplicate.said, bad: ACTION.bad.said };
+const SAID: Record<string, string> = { close: "Closed", decline: "Declined", changes: "Changes sent to the team", duplicate: ACTION.duplicate.said, bad: ACTION.bad.said, stale: ACTION.stale.said };
 /** the row a review card is on (its spine), for Add a last thought and Bring it back; undefined when unknown. */
 const cardOf = (item: ReviewItem): ClosedCardRef | undefined =>
   item.repo && item.path && item.ref ? { kind: "review", repo: item.repo, path: item.path, ref: item.ref, ...(item.milestoneId ? { milestoneId: item.milestoneId } : {}) } : undefined;
@@ -1546,6 +1546,12 @@ function ReviewCardBody({ closedRefs, band, lead, ...card }: CardProps & { close
             {ACTION.bad.label}
           </CardButton>
         )}
+        {/* E948-S324: Stale beside Park, closes it for good as no longer relevant; words in the note box go with it. */}
+        {item.state === "review" && (
+          <CardButton variant="outline" {...props("stale")} onClick={() => void act("stale", () => api.staleReviewItem(item.id, feedback.trim())).then((ok) => ok && setFeedback(""))} title={ACTION.stale.hint} data-testid="card-stale">
+            {ACTION.stale.label}
+          </CardButton>
+        )}
         {/* E948-S83 iteration 2: Park on every card, beside its own buttons (a month, nothing decided, brought back any time). */}
         {item.state === "review" && (
           <RowPair>
@@ -1623,6 +1629,7 @@ function OldCard({ item }: { item: Listed }) {
       {/* E948-S83 iteration 2: even a card from an older release can be parked. */}
       {item.state === "review" && (
         <div className="mt-3.5 flex flex-wrap items-center gap-2" data-testid="review-buttons">
+          <StaleButton onStale={() => void mutate(() => api.staleReviewItem(item.id, ""), "inbox").then(() => markSent(`review:${item.id}`, { said: ACTION.stale.said, title: item.title })).catch(() => {})} />
           <ParkButton onPark={() => parkReview(item, item.title, cardOf(item))} />
         </div>
       )}
