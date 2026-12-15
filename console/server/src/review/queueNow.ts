@@ -54,14 +54,14 @@ export interface QueueDeps {
 
 /**
  * The owner, 15 Dec: "put everything else on pause". A paused goal (its milestone
- * switched to paused) or a paused epic (`Status: paused` in its Current State) gets no automatic retry worker; his own
+ * switched to paused) or a paused epic (`Status: paused` or `deferred` in its Current State) gets no automatic retry worker; his own
  * Add, press or follow-up still queues one (his newer word). The reason, or undefined when it may run.
  */
 export function pausedFor(d: Pick<QueueDeps, "store" | "spineText">, m: Pick<Milestone, "id">, r: Pick<QueueRow, "repo" | "path">): string | undefined {
   const goal = m.id ? d.store.listMilestones({ includeSettled: false }).find((x) => x.id === m.id) : undefined;
   if (goal?.paused) return "its goal is paused";
   const text = r.path ? d.spineText?.(r.repo, r.path) : undefined;
-  if (text && /^Status:\s*paused\b/im.test(text)) return "its epic is paused";
+  if (text && /^Status:\s*(?:paused|deferred)\b/im.test(text)) return "its epic is paused";
   return undefined;
 }
 

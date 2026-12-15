@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import path from "node:path";
 import type { Hono } from "hono";
 import type { Store } from "../store.js";
@@ -89,7 +90,20 @@ export interface SentBackInput {
   personaName?: (id: string) => string | undefined;
   /** the card file's title for a row (a plain sentence), when it has one. */
   cardTitle?: (repo: string, ref: string) => string | undefined;
+  /** the spine is paused by his word (its first `Status:` line reads paused, deferred or parked): no round starts there. */
+  pausedSpine?: (repo: string, path: string) => boolean;
   now: Date;
+}
+
+/**
+ * The owner, 15 Dec: "Can you stop all that? ... put everything else on pause". The fallback had still restarted an
+ * old send-back on a paused epic three times. A spine whose first `Status:` line reads
+ * deferred or parked holds every row: its sent-back cards wait, unlisted, until he switches it back on.
+ */
+const PAUSED_SPINE = /^\s*(?:[-*]\s+)?(?:\*\*)?status(?:\*\*)?\s*:(?:\*\*)?\s*\**\s*(paused|deferred|parked)\b/i;
+export function spinePaused(text: string): boolean {
+  const first = text.split(/\r?\n/).find((l) => /^\s*(?:[-*]\s+)?(?:\*\*)?status(?:\*\*)?\s*:/i.test(l));
+  return !!first && PAUSED_SPINE.test(first);
 }
 
 const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -139,7 +153,7 @@ export function sentBackCards(d: SentBackInput): SentBackCard[] {
   const pressed = new Set(d.presses.filter((p) => p.kind === "review" && p.outcome === "changes").map((p) => key(p.repo, p.ref)));
   // 1. the spine: rows whose status says he sent them back and that are still being worked on
   for (const g of d.goals) {
-    if (TEST_REPO.test(g.repo)) continue;
+    if (TEST_REPO.test(g.repo) || d.pausedSpine?.(g.repo, g.path)) continue;
     for (const w of g.inWork) {
       const k = key(g.repo, w.ref);
       if (out.has(k) || d.inReview.has(k)) continue;
@@ -161,7 +175,7 @@ export function sentBackCards(d: SentBackInput): SentBackCard[] {
   //    a row the team closed without bringing it back
   const seen = new Set<string>();
   for (const p of d.presses) {
-    if (p.kind !== "review" || p.outcome !== "changes" || TEST_REPO.test(p.repo)) continue;
+    if (p.kind !== "review" || p.outcome !== "changes" || TEST_REPO.test(p.repo) || d.pausedSpine?.(p.repo, p.path)) continue;
     const k = key(p.repo, p.ref);
     if (seen.has(k)) continue;
     seen.add(k);
@@ -224,6 +238,7 @@ export function createSentBack(d: SentBackDeps) {
         return dirs.get(repo);
       };
       // the caller's world only: a repo none of its milestones read is not looked up
+      const paused = new Map<string, boolean>();
       const mine = new Set(d.store.listMilestones({ includeSettled: true }).map((m) => m.repo.split("/").pop()!));
       return sentBackCards({
         goals,
@@ -236,6 +251,21 @@ export function createSentBack(d: SentBackDeps) {
         // a worker's run is at most hours old; two days covers a long one
         runs: d.store.listRunningRuns(new Date(now.getTime() - 2 * 86_400_000).toISOString()),
         personaName: (id) => d.store.getPersona(id)?.name,
+        pausedSpine: (repo, p) => {
+          const k = `${repo}:${p}`;
+          if (!paused.has(k)) {
+            const dir = mine.has(repo.split("/").pop()!) ? dirOf(repo) : undefined;
+            const abs = dir ? path.resolve(dir, p) : undefined;
+            let text = "";
+            try {
+              if (abs && abs.startsWith(path.resolve(dir!) + path.sep)) text = fs.readFileSync(abs, "utf8");
+            } catch {
+              text = "";
+            }
+            paused.set(k, spinePaused(text));
+          }
+          return paused.get(k)!;
+        },
         cardTitle: (repo, ref) => {
           const dir = /^[\w.-]+$/.test(ref) && mine.has(repo.split("/").pop()!) ? dirOf(repo) : undefined;
           return dir ? readCardFile(path.join(dir, "docs", "cards", `${ref}.md`))?.title : undefined;

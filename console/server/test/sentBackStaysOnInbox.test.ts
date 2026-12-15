@@ -6,7 +6,7 @@ import { createApp } from "../src/app.js";
 import { openDb, type DB } from "../src/db.js";
 import { createStore } from "../src/store.js";
 import type { PressWorker } from "../src/press/mount.js";
-import { liveRunFor, sentBackCards, type SentBackInput } from "../src/review/sentBack.js";
+import { liveRunFor, sentBackCards, spinePaused, type SentBackInput } from "../src/review/sentBack.js";
 import type { ReviewGoal } from "../src/review/rows.js";
 import type { ClosedCard } from "../src/review/afterClose.js";
 import { git, makeRepo, spineText } from "./reviewFixture.js";
@@ -26,6 +26,24 @@ const input = (o: Partial<SentBackInput>): SentBackInput => ({ goals: [], inRevi
 const row = (status: string, owner = "seat2") => ({ status, owner, title: "row title", iteration: 2 });
 
 describe("sentBackCards: what he sent back and is not back in review", () => {
+  // the owner, 15 Dec: "put everything else on pause"; an old send-back on a paused epic had been restarted three times
+  it("a paused spine holds its sent-back cards: neither its rows nor his presses there start a round", () => {
+    const out = sentBackCards(
+      input({
+        goals: [goal([{ ref: "A-1", title: "row words", iteration: 2, words: "I want diagrams", since: "2026-12-03" }])],
+        presses: [press("A-9", { at: "2026-11-22T22:00:00.000Z" })],
+        row: () => row("active (worker started)"),
+        pausedSpine: () => true,
+      }),
+    );
+    expect(out).toEqual([]);
+    expect(spinePaused("# A goal\n\n## Current State\n\nStatus: deferred (his voice note)\n")).toBe(true);
+    expect(spinePaused("Status: **parked** by his word\n")).toBe(true);
+    expect(spinePaused("## Current State\nStatus: active\nLater: Status: deferred\n")).toBe(false);
+    expect(spinePaused("no status line")).toBe(false);
+    expect(spinePaused("Status: paused (his word)")).toBe(true);
+  });
+
   it("a row the spine says he sent back is listed with his words, its round and the live worker on it", () => {
     const out = sentBackCards(
       input({
