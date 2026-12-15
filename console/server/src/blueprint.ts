@@ -10,7 +10,16 @@ import { SCORECARD_DIR } from "./scorecards.js";
  * `## Hard truths` (what stays true whatever we build) and `## Blueprint` (the parts of what is being built), each a list.
  */
 export const BLUEPRINT_PARTS = ["Hard truths", "Blueprint"] as const;
-export type Blueprint = { path: string; present: boolean; what?: string; truths: string[]; parts: string[]; engine?: { path: string; text: string; own?: true; phones?: string[] } };
+export type SectionLabel = { heading: string; label: "live" | "in progress" | "planned"; why: string };
+export type BlueprintRead = { line: string; deviations: { gap: string; claim: string; section: string | null; verdict?: string }[] };
+export type Blueprint = {
+  path: string;
+  present: boolean;
+  what?: string;
+  truths: string[];
+  parts: string[];
+  engine?: { path: string; text: string; own?: true; phones?: string[]; sections?: SectionLabel[]; read?: BlueprintRead };
+};
 /** the engine's own blueprint, how every app is built, shown under each objective's own (one chapter, one file). */
 export const ENGINE_BLUEPRINT = "docs/blueprint/README.md";
 
@@ -43,6 +52,7 @@ export function readBlueprint(dir: string | undefined, id: string): Blueprint | 
     engine = { path: ENGINE_BLUEPRINT, text: fs.readFileSync(path.join(dir, ENGINE_BLUEPRINT), "utf8") };
     const phones = phoneTwins(dir);
     if (phones.length) engine.phones = phones;
+    Object.assign(engine, sectionLabels(dir));
   } catch {
     engine = undefined;
   }
@@ -52,6 +62,28 @@ export function readBlueprint(dir: string | undefined, id: string): Blueprint | 
     return { ...parseBlueprint(text, rel), ...(engine ? { engine } : {}) };
   } catch {
     return { path: rel, present: false, truths: [], parts: [], ...(engine ? { engine } : {}) };
+  }
+}
+
+/** where the labels live: written four times a day by scripts/blueprint_gaps.py with the gaps they are read from. */
+export const GAPS_FILE = "docs/blueprint/gaps.json";
+const LABELS = new Set(["live", "in progress", "planned"]);
+/**
+ * each section's label, live, in progress or planned, and the read "delivering, or did we deviate, and where" (his
+ * ask 15 Dec: "can we mark ... its section with a label that says whether this is live, this is pl[anned]"). Read
+ * from gaps.json, never typed in the text; a file missing or unreadable gives no labels, never a wrong one.
+ */
+export function sectionLabels(dir: string): { sections?: SectionLabel[]; read?: BlueprintRead } {
+  try {
+    const doc = JSON.parse(fs.readFileSync(path.join(dir, GAPS_FILE), "utf8")) as { sections?: unknown; read?: unknown };
+    const sections = (Array.isArray(doc.sections) ? doc.sections : [])
+      .filter((s): s is SectionLabel => !!s && typeof s.heading === "string" && LABELS.has(s.label) && typeof s.why === "string")
+      .map(({ heading, label, why }) => ({ heading, label, why }));
+    const r = doc.read as BlueprintRead | undefined;
+    const read = r && typeof r.line === "string" ? { line: r.line, deviations: Array.isArray(r.deviations) ? r.deviations : [] } : undefined;
+    return { ...(sections.length ? { sections } : {}), ...(read ? { read } : {}) };
+  } catch {
+    return {};
   }
 }
 

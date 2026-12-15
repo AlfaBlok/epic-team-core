@@ -19,7 +19,10 @@ describe("objective manager persona", () => {
   it("wakes with its own steps: key results first, tickets ready, never a worker", () => {
     const p = buildWakePrompt(om, milestone, { ...write, objective: "alignment" });
     expect(p).toContain("kr_orphans.py --objective alignment");
-    expect(p).toContain("write its plan ticket ready for the Delivery Manager to start");
+    expect(p).toContain("kr_next.py --objective alignment --record");
+    expect(p).toContain("Can we take it now?");
+    expect(p).toContain("investigate it once");
+    expect(p).toContain("do not investigate it again");
     expect(p).toContain("Never start a worker yourself");
     expect(p).not.toContain("write and start its plan ticket");
   });

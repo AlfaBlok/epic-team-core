@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { Navigate } from "react-router-dom";
 import { api } from "@/api";
 import type { EngineShare } from "@/api/pursuit-types";
@@ -59,11 +60,15 @@ export const ENGINE_SHARE_HREF = `/sets/${OBJECTIVE.id}?tab=blueprint&focus=engi
  * The engine share as a section of the one blueprint (his words on the old page, 3 Dec: "this looks extremely messy ...
  * This page will get lost"): one line, one chart, one short table; how it is measured stays folded.
  */
-export function EngineShareSection() {
+/** `label`: on the Kernel's Blueprint tab, this section's live, in progress or planned label beside its title. */
+export function EngineShareSection({ label }: { label?: ReactNode } = {}) {
   const { data, error, loading } = useQuery(() => (api.getEngineShare ? api.getEngineShare() : Promise.reject(new Error("not here"))), []);
   return (
     <section id="engine-share" className="grid scroll-mt-20 gap-3 rounded-xl border bg-card p-4" data-testid="engine-share">
-      <h2 className="text-base font-semibold">How much of the engine each product runs on</h2>
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+        <h2 className="text-base font-semibold">How much of the engine each product runs on</h2>
+        {label}
+      </div>
       {loading && !data ? (
         <p className="text-sm text-muted-foreground">Reading the engine share…</p>
       ) : error || !data ? (

@@ -366,7 +366,12 @@ export function buildWakePrompt(
     "## This wake",
     RUNNABLE_RULE,
     // an objective manager moves its red key results first: alerts and desk notes come after (the owner: "Get it done.")
-    ...(!ownWork && assignment?.objective && (manager || (isDeliveryManager(persona.name) && !assignment.managerOn))
+    // the Objective manager asks, per key result not green: the next step to green, can we take it now, and if not why
+    // not; a blocker is investigated once and recorded, later wakes only check its conditions
+    ...(manager && assignment?.objective
+      ? [`0. First, before alerts, desk notes or anything else: run \`python3 ~/github/${homeRepo()}/scripts/kr_next.py --objective ${assignment.objective} --record <your run id>\` and \`python3 ~/github/${homeRepo()}/scripts/kr_orphans.py --objective ${assignment.objective}\`. kr_next prints, for each key result not green, its number, the next step to green, \`can we take it now: yes|no\` and why, and the one \`do:\` for this wake; do it. Your report's first line: \`red with nothing moving it: <n at start> -> <n at end>\`, then one line per key result: its number (moved or not), next step, can we take it, and what blocks it.`]
+      : []),
+    ...(!manager && !ownWork && assignment?.objective && isDeliveryManager(persona.name) && !assignment.managerOn
       ? [`0. First, before alerts, desk notes or anything else: run \`python3 ~/github/${homeRepo()}/scripts/kr_orphans.py --objective ${assignment.objective}\` and act on each ORPHAN and STARTABLE line's \`do now\` in this wake (${manager ? "write its plan ticket ready for the Delivery Manager to start, set its row ready" : "write and start its plan ticket, restart its row"}, or one ask; see Your objective; STARTABLE: every row under it only waits on him, so the plan's next team step starts now). Your report's first line: \`red with nothing moving it: <n at start> -> <n at end>\`.`]
       : []),
     ...(manager
@@ -402,8 +407,8 @@ export function buildWakePrompt(
 /** The Objective manager's own steps (blueprint step 8,): it keeps the key results and the plan, the Delivery Manager starts the workers. */
 export function objectiveManagerSteps(): string[] {
   return [
-    "1. Read your objective's key results and plan (see Your objective). For each key result not green, find the next open station of its plan and the ticket that is that station.",
-    "2. Make the next station a ready ticket: write it (`kr_orphans.py write`), restart it (set it `ready`), or write the next station on the Plan tab first. Never start a worker yourself: the objective's Delivery Manager starts every ready ticket on its next wake. A step only the owner can take is one coded ask, the same wake.",
+    "1. For each key result not green, kr_next's flow chart: what is the next step to green? Can we take it now? Yes: make it a ready ticket (`kr_orphans.py write`, set a stalled row `ready`, or write the next station on the Plan tab first). Never start a worker yourself: the objective's Delivery Manager starts every ready ticket. A step only the owner can take is one coded ask, the same wake, and that open ask is its blocker.",
+    "2. No, and no blocker on record: investigate it once, now (read the row, its run, the check that measures the number), then record what blocks it, what you found and the conditions code can check (`kr_next.py block <objective> <n> --what … --found … --until row:<code>[=<status>] | ask:<code> | after:<ISO> --by <your run id>`). A blocker on record whose conditions are not met: do not investigate it again this wake. One met, or the number moved: go forward, take the step and `kr_next.py clear`. Success is the number moving, not a ticket attached.",
   ];
 }
 
@@ -447,7 +452,7 @@ export function redFirstLine(id: string, scorecardText: string | null): string {
       return String(k?.label ?? "").slice(0, 80) + (tail ? ` (${tail})` : "");
     });
   if (!red.length) return "";
-  return `- Red key results (${red.length}): ${red.join(" · ")}. If you are its objective manager, first of all: run \`python3 ~/github/${homeRepo()}/scripts/kr_orphans.py --objective ${id}\` and act on each ORPHAN and STARTABLE line's \`do now\` in this wake (write and start its plan ticket, restart its row, or one ask). Report \`red with nothing moving it: <n at start> -> <n at end>\`.`;
+  return `- Red key results (${red.length}): ${red.join(" · ")}. If you are its objective manager, first of all: run \`python3 ~/github/${homeRepo()}/scripts/kr_orphans.py --objective ${id}\` and act on each ORPHAN and STARTABLE line's \`do now\` in this wake (write and start its plan ticket, restart its row, or one ask), then \`kr_next.py --objective ${id}\` for each one's next step, can we take it, and its blocker on record. Report \`red with nothing moving it: <n at start> -> <n at end>\`.`;
 }
 
 /**

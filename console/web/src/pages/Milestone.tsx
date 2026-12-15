@@ -1705,18 +1705,20 @@ export function PersonasTab({ m, objective }: { m: Milestone; /** shown on an ob
   const [runNowFor, setRunNowFor] = useState<Assignment>();
   const [steering, setSteering] = useState<Assignment>();
   const [stopping, setStopping] = useState<Run>();
-  const isDm = (a: Assignment) => /delivery manager/i.test(personas.find((x) => x.id === a.personaId)?.name ?? "");
+  const nameOf = (a: Assignment) => personas.find((x) => x.id === a.personaId)?.name ?? "";
+  const isDm = (a: Assignment) => /delivery manager/i.test(nameOf(a));
+  const isOm = (a: Assignment) => /objective[\s-]*manager/i.test(nameOf(a));
   const listed = objective ? personasOfObjective(assignments, { id: objective.id, milestoneId: m.id, shared: objective.shared }) : assignments.filter((a) => a.milestoneId === m.id);
-  // the objective manager is the Delivery Manager on this page's milestone (or the only one, while that one is off); another is a second manager from its own world
-  const ownManagerOn = listed.some((x) => isDm(x) && x.enabled && x.milestoneId === m.id);
-  const isManager = (a: Assignment) => isDm(a) && (a.milestoneId === m.id || !ownManagerOn);
-  const rank = (a: Assignment) => (isManager(a) ? 0 : isDm(a) ? 1 : 2);
+  // each card shows its persona's real name (the owner, 15 Dec: "if there is only one why do we have three labels"): every
+  // Delivery Manager read "Objective manager" here, beside the real one. Order: its Objective manager, its Delivery Manager,
+  // a Delivery Manager from another world (named with that world), the rest; switched-on before switched-off.
+  const rank = (a: Assignment) => (isOm(a) ? 0 : isDm(a) ? (a.milestoneId === m.id ? 1 : 2) : 3) * 2 + (a.enabled ? 0 : 1);
   const mine = objective ? [...listed].sort((a, b) => rank(a) - rank(b)) : listed;
 
   return (
     <div className="grid grid-cols-1 gap-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="min-w-0 text-sm text-muted-foreground">{objective ? "Who works this objective, its objective manager first: it wakes to turn the key results green." : `Personas wake on their cadence to push this ${w.milestone} forward.`}</p>
+        <p className="min-w-0 text-sm text-muted-foreground">{objective ? "Who works this objective: its Objective manager owns the key results and sets the next step ready, its Delivery Manager starts the workers." : `Personas wake on their cadence to push this ${w.milestone} forward.`}</p>
         <Button size="sm" onClick={() => setAttachOpen(true)}>
           <Plus /> Attach persona
         </Button>
@@ -1732,8 +1734,9 @@ export function PersonasTab({ m, objective }: { m: Milestone; /** shown on an ob
             <CardContent className="flex min-w-0 flex-col gap-3 p-4 sm:flex-row sm:items-center">
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-medium">{objective && isDm(a) ? (isManager(a) ? "Objective manager" : `Second manager · ${milestones.find((x) => x.id === a.milestoneId)?.title ?? "its own workspace"}`) : (p?.name ?? a.personaId)}</span>
-                  {p && <Badge variant="outline">{p.model}</Badge>}
+                  <span className="font-medium">{p?.name ?? a.personaId}
+                    {objective && isDm(a) && a.milestoneId !== m.id ? ` · ${milestones.find((x) => x.id === a.milestoneId)?.title ?? "its own workspace"}` : ""}</span>
+                  {p?.model && <Badge variant="outline">{p.model}</Badge>}
                   {p && !a.writeEnabled && <Badge variant="gray">diagnose only</Badge>}
                   <ParkedBadge a={a} />
                   <NeverOnBadge a={a} />

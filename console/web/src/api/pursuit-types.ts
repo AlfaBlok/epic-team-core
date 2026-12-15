@@ -247,6 +247,15 @@ export interface EngineShare {
   products: { id: string; name: string; on: number; of: number; share: number; parts: { id: string; name: string; on: boolean; why: string }[]; outside: string[]; repos: string[] }[];
 }
 /** an EpicTeam objective's Blueprint chapter, docs/scorecards/blueprints/<id>.md. */
+export interface BlueprintSectionLabel {
+  heading: string;
+  label: "live" | "in progress" | "planned";
+  why: string;
+}
+export interface BlueprintRead {
+  line: string;
+  deviations: { gap: string; claim: string; section: string | null; verdict?: string }[];
+}
 export interface ObjectiveBlueprint {
   path: string;
   present: boolean;
@@ -258,8 +267,9 @@ export interface ObjectiveBlueprint {
   parts: string[];
   /** the engine's own blueprint (how every app is built), markdown, shown under the objective's own; `own`: it
    * is this objective's blueprint (the Kernel's), shown whole and open as the one blueprint; `phones`: the diagrams
-   * that have a narrow `<name>-phone.<ext>` twin, drawn instead on a phone */
-  engine?: { path: string; text: string; own?: true; phones?: string[] };
+   * that have a narrow `<name>-phone.<ext>` twin, drawn instead on a phone; `sections`: each section's label, live, in
+   * progress or planned, and `read`: delivering or deviating, and where (from docs/blueprint/gaps.json) */
+  engine?: { path: string; text: string; own?: true; phones?: string[]; sections?: BlueprintSectionLabel[]; read?: BlueprintRead };
 }
 export interface WheelPlan {
   id: string;

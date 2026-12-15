@@ -1,5 +1,5 @@
 import { api } from "@/api";
-import type { ObjectiveBlueprint } from "@/api/pursuit-types";
+import type { BlueprintRead, BlueprintSectionLabel, ObjectiveBlueprint } from "@/api/pursuit-types";
 import { ErrorBox, Loading } from "@/components/common";
 import { ChatMarkdown, inline } from "@/lib/chatMarkdown";
 import { useQuery } from "@/lib/data";
@@ -40,22 +40,112 @@ function Diagram({ alt, name, phones, lead }: { alt: string; name: string; phone
   const src = `/api/blueprint/diagrams/${name}`;
   return (
     <figure className="my-1" data-testid={lead ? "blueprint-lead" : "blueprint-diagram"} {...(lead ? { id: "blueprint-tree", "data-focus": "blueprint-tree" } : {})}>
+      {/* the lead picture says what it is above it, so the first screen names it in words too */}
+      {lead && <figcaption className="mb-2 text-sm font-medium text-foreground">{alt}</figcaption>}
       <a href={src} target="_blank" rel="noopener">
         <picture>
           {phone && <source media="(max-width: 640px)" srcSet={`/api/blueprint/diagrams/${phone}`} />}
           <img src={src} alt={alt} loading={lead ? "eager" : "lazy"} className={lead ? "block h-auto w-full max-w-[52rem] rounded-lg border" : "block h-auto w-auto max-w-[min(100%,48rem)] rounded-lg border"} />
         </picture>
       </a>
-      <figcaption className="mt-1 text-xs text-muted-foreground">{alt}</figcaption>
+      {!lead && <figcaption className="mt-1 text-xs text-muted-foreground">{alt}</figcaption>}
     </figure>
   );
 }
 
-function BlueprintText({ text, phones }: { text: string; phones?: string[] }) {
+/** a section heading of the one blueprint, `## <title>` alone on its line. */
+const SECTION_LINE = /^## (.+?)\s*$/;
+export type SectionPiece = { kind: "text"; text: string } | { kind: "heading"; title: string };
+
+/** the text cut at its `## ` headings, so each heading can carry its label beside it. */
+export function splitSections(text: string): SectionPiece[] {
+  const out: SectionPiece[] = [];
+  let buf: string[] = [];
+  let fence = false;
+  const flush = () => {
+    if (buf.join("").trim()) out.push({ kind: "text", text: buf.join("\n") });
+    buf = [];
+  };
+  for (const line of text.split("\n")) {
+    if (/^\s*```/.test(line)) fence = !fence;
+    const m = fence ? null : SECTION_LINE.exec(line);
+    if (m) {
+      flush();
+      out.push({ kind: "heading", title: m[1] });
+    } else buf.push(line);
+  }
+  flush();
+  return out;
+}
+
+const LABEL_TONE: Record<BlueprintSectionLabel["label"], string> = {
+  live: "border-emerald-700/40 bg-emerald-600/10 text-emerald-800 dark:text-emerald-300",
+  "in progress": "border-amber-600/40 bg-amber-500/10 text-amber-800 dark:text-amber-300",
+  planned: "border-border bg-muted text-muted-foreground",
+};
+const LABEL_WORD: Record<BlueprintSectionLabel["label"], string> = { live: "Live", "in progress": "In progress", planned: "Planned" };
+
+function LabelPill({ label }: { label: BlueprintSectionLabel }) {
+  return (
+    <span className={`inline-flex shrink-0 items-center rounded-full border px-2 py-0.5 text-xs font-medium ${LABEL_TONE[label.label]}`} data-testid="blueprint-label" title={label.why}>
+      {LABEL_WORD[label.label]}
+    </span>
+  );
+}
+
+/**
+ * one section's heading with its label (his ask 15 Dec: "can we mark ... its section with a label that says
+ * whether this is live, this is pl[anned]"): live, in progress or planned, and under it the numbers it was read from.
+ */
+function SectionHeading({ title, label }: { title: string; label?: BlueprintSectionLabel }) {
+  return (
+    <div className="mt-2 grid gap-1" data-testid="blueprint-section" data-label={label?.label ?? "none"}>
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+        <p role="heading" aria-level={3} className="text-lg font-semibold">
+          {inline(title)}
+        </p>
+        {label && <LabelPill label={label} />}
+      </div>
+      {label && <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">{label.why}</p>}
+    </div>
+  );
+}
+
+function BlueprintText({ text, phones, labels }: { text: string; phones?: string[]; labels?: BlueprintSectionLabel[] }) {
+  const byHead = new Map((labels ?? []).map((l) => [l.heading, l]));
   return (
     <>
-      {splitDiagrams(text).map((p, i) => (p.kind === "text" ? <ChatMarkdown key={i} text={p.text} /> : <Diagram key={i} alt={p.alt} name={p.name} phones={phones} />))}
+      {splitDiagrams(text).map((p, i) =>
+        p.kind === "diagram" ? (
+          <Diagram key={i} alt={p.alt} name={p.name} phones={phones} />
+        ) : labels?.length ? (
+          splitSections(p.text).map((q, j) => (q.kind === "heading" ? <SectionHeading key={`${i}-${j}`} title={q.title} label={byHead.get(q.title)} /> : <ChatMarkdown key={`${i}-${j}`} text={q.text} />))
+        ) : (
+          <ChatMarkdown key={i} text={p.text} />
+        ),
+      )}
     </>
+  );
+}
+
+/** the answer first: are we delivering the blueprint, or did we deviate, and where. */
+function BlueprintReadBox({ read }: { read: BlueprintRead }) {
+  return (
+    <section className="grid min-w-0 gap-2 rounded-xl border bg-card p-4" data-testid="blueprint-read">
+      <p className="text-base font-medium leading-relaxed [overflow-wrap:anywhere]">{read.line}.</p>
+      {read.deviations.length > 0 && (
+        <ul className="grid gap-1.5 text-sm">
+          {read.deviations.map((d) => (
+            <li key={d.gap} className="border-l-2 border-amber-600/60 pl-2.5 [overflow-wrap:anywhere]">
+              {d.claim}
+              <span className="text-muted-foreground">
+                {d.section ? ` · in ${d.section}` : ""} · {d.verdict === "ask" ? "waits on your answer" : d.verdict === "none" ? "no plan yet" : "waits on your call"}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   );
 }
 
@@ -97,7 +187,7 @@ export function BlueprintView({ data }: { data: ObjectiveBlueprint }) {
   // the Kernel's blueprint is the engine's, one text shown whole (his "one single line of knowledge")
   if (data.engine?.own)
     return (
-      <OneBlueprint text={data.engine.text} phones={data.engine.phones} />
+      <OneBlueprint text={data.engine.text} phones={data.engine.phones} labels={data.engine.sections} read={data.engine.read} />
     );
   return (
     <div className="grid gap-6">
@@ -114,23 +204,25 @@ export function BlueprintView({ data }: { data: ObjectiveBlueprint }) {
   );
 }
 
-function OneBlueprint({ text, phones }: { text: string; phones?: string[] }) {
+function OneBlueprint({ text, phones, labels, read }: { text: string; phones?: string[]; labels?: BlueprintSectionLabel[]; read?: BlueprintRead }) {
   const { lead, rest } = leadDiagram(text);
   const [before, after] = splitAtShare(rest);
+  const share = labels?.find((l) => SHARE_HEAD === `## ${l.heading}`);
   return (
     <div className="grid gap-4" data-testid="blueprint" data-present="true" data-one="true">
+      {read && <BlueprintReadBox read={read} />}
       {lead && (
         <section className="min-w-0 rounded-xl border bg-card p-2 sm:p-4">
           <Diagram alt={lead.alt} name={lead.name} phones={phones} lead />
         </section>
       )}
       <section className="grid min-w-0 gap-3 overflow-x-auto rounded-xl border bg-card p-4 text-sm">
-        <BlueprintText text={before} phones={phones} />
+        <BlueprintText text={before} phones={phones} labels={labels} />
       </section>
-      {after !== undefined && <EngineShareSection />}
+      {after !== undefined && <EngineShareSection label={share && <LabelPill label={share} />} />}
       {after ? (
         <section className="grid min-w-0 gap-3 overflow-x-auto rounded-xl border bg-card p-4 text-sm">
-          <BlueprintText text={after} phones={phones} />
+          <BlueprintText text={after} phones={phones} labels={labels} />
         </section>
       ) : null}
     </div>
