@@ -650,8 +650,9 @@ export function createTicketQueue(db: DB, o: { now?: () => Date; topicOf?: Topic
     if (!r && topic && !i.test) {
       // one topic, one open ticket: only an explicit topic key folds by itself (the suggester only suggests, fold() is a judge's)
       const same = db.prepare("SELECT * FROM ticket_queue WHERE topic = ? AND state != 'closed' AND test = 0 AND key != ? ORDER BY filed_at LIMIT 1").get(topic, key) as Row | undefined;
-      // a row split off that ticket never folds straight back into it on its topic: it files on its own
-      if (same && !splitOff(same.key, key)) {
+      // a row split off that ticket never folds straight back into it on its topic: it files on its own, with no topic
+      if (same && splitOff(same.key, key)) topic = "";
+      else if (same) {
         const had = json<string[]>(same.request_ids, []);
         set(same.key, {
           ...upgrade(same, !!i.urgent, t),

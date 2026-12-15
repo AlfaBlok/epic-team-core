@@ -506,7 +506,7 @@ describe("a follow-up row folded in by its request alone is split off", () => {
     expect(r.queue.get(K)!.also).toEqual(["one-offs/OX-S2"]);
     expect(r.queue.split(K, "one-offs/OX-S2", "it names no requirement, this ticket is R12")).toBe(true);
     const back = r.queue.file({ repo: "one-offs", code: "OX-S2", title: "Card notes reader", urgent: false });
-    expect(back.id).toBe("one-offs/OX-S2");
+    expect(back).toMatchObject({ id: "one-offs/OX-S2", topic: "" });
     expect(r.queue.get(K)!.also).toEqual([]);
   });
 });
