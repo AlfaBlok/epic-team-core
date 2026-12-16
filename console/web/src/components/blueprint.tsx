@@ -163,8 +163,8 @@ const STATUS_WORD: Record<GapMotion["status"], string> = {
   moving: "Moving",
   you: "Waits on you",
   still: "Standing still",
-  hollow: "Ticket closed, gap still open",
-  none: "No ticket",
+  hollow: "Work finished, gap still open",
+  none: "Nobody on it yet",
 };
 const STATUS_TONE: Record<GapMotion["status"], string> = {
   moving: "border-emerald-700/40 bg-emerald-600/10 text-emerald-800 dark:text-emerald-300",
@@ -209,21 +209,35 @@ export function BlueprintMotionBox({ motion, now = Date.now() }: { motion: Bluep
   const decisions = motion.gaps.filter((g) => g.decision);
   const sorted = [...motion.gaps].sort((a, b) => STATUS_ORDER.indexOf(a.status) - STATUS_ORDER.indexOf(b.status));
   const word = motion.answer === "yes" ? "Yes" : motion.answer === "no" ? "No" : "Partly";
+  const working = motion.gaps.filter((g) => g.tickets.some((t) => t.worker));
   return (
     <section className="grid min-w-0 gap-4 rounded-xl border bg-card p-4" data-testid="blueprint-motion" data-answer={motion.answer}>
       <div className="grid gap-1">
         <p className="text-lg font-semibold leading-snug [overflow-wrap:anywhere]" data-testid="blueprint-motion-answer">
           Is it moving? {word}: {motion.counts.moving} of {total} gaps have work moving right now.
         </p>
+        <p className="text-sm [overflow-wrap:anywhere]" data-testid="blueprint-motion-workers">
+          {working.length ? `A worker is on it right now: ${working.map((g) => g.name).join(", ")}.` : "No worker is on any open gap right now."}
+        </p>
         <p className="text-xs text-muted-foreground">Moving means a worker is on its ticket now, or the ticket changed in the last day. Read live {ago(motion.at, now)}.</p>
       </div>
-      <div className="flex flex-wrap gap-1.5" data-testid="blueprint-motion-counts">
+      <figure data-ui="gap-board" className="m-0 grid gap-2 rounded-lg border bg-background p-3 sm:p-4" data-testid="blueprint-motion-counts" aria-label="Every gap as one square, by whether it moves">
         {STATUS_ORDER.filter((s) => motion.counts[s]).map((s) => (
-          <span key={s} className={`inline-flex items-center rounded-full border px-2 py-0.5 text-xs font-medium ${STATUS_TONE[s]}`}>
-            {STATUS_WORD[s]}: {motion.counts[s]}
-          </span>
+          <div key={s} className="grid gap-1.5 sm:grid-cols-[12rem_1fr] sm:items-center">
+            <span className={`inline-flex w-fit items-center rounded-full border px-2 py-0.5 text-xs font-medium ${STATUS_TONE[s]}`}>
+              {STATUS_WORD[s]}: {motion.counts[s]}
+            </span>
+            <div className="flex flex-wrap gap-1.5">
+              {motion.gaps
+                .filter((g) => g.status === s)
+                .map((g) => (
+                  <span key={g.gap} title={g.name} aria-label={g.name} className={`h-6 w-6 rounded-md border sm:h-8 sm:w-8 ${STATUS_TONE[s]}`} />
+                ))}
+            </div>
+          </div>
         ))}
-      </div>
+        <figcaption className="text-xs text-muted-foreground">One square per gap. Green moves, blue waits on you, amber stands still, red had its work finish while the gap stays open, grey has nobody on it.</figcaption>
+      </figure>
       <div className="grid gap-2" data-testid="blueprint-decisions">
         <h3 className="text-sm font-semibold">Your decisions: {decisions.length ? decisions.length : "none"}</h3>
         {decisions.length > 0 && (
@@ -236,8 +250,20 @@ export function BlueprintMotionBox({ motion, now = Date.now() }: { motion: Bluep
           </ol>
         )}
       </div>
+      {motion.closed?.length ? (
+        <div className="grid gap-1.5" data-testid="blueprint-closed">
+          <h3 className="text-sm font-semibold">Closed: {motion.closed.length}</h3>
+          <ul className="grid gap-1 text-sm">
+            {motion.closed.map((c) => (
+              <li key={c.gap} className="border-l-2 border-emerald-700/60 pl-2.5 [overflow-wrap:anywhere]">
+                {c.name}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
       <div className="grid gap-2">
-        <h3 className="text-sm font-semibold">Every gap, and whether its ticket moves</h3>
+        <h3 className="text-sm font-semibold">Every gap still open, and whether its ticket moves</h3>
         <ul className="grid gap-3" data-testid="blueprint-gaps">
           {sorted.map((g) => (
             <li key={g.gap} className="grid gap-1 border-l-2 border-border pl-2.5" data-testid="blueprint-gap" data-status={g.status}>
@@ -252,7 +278,7 @@ export function BlueprintMotionBox({ motion, now = Date.now() }: { motion: Bluep
                   ))}
                 </ul>
               ) : (
-                <p className="text-xs text-muted-foreground">No ticket works on it yet.</p>
+                <p className="text-xs text-muted-foreground">Nobody works on it yet.</p>
               )}
               <p className="text-xs [overflow-wrap:anywhere]">
                 <span className="text-muted-foreground">Your decision:</span> {g.decision ?? "none"}

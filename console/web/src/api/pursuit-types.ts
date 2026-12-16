@@ -279,6 +279,8 @@ export interface BlueprintMotion {
   answer: "yes" | "partly" | "no";
   counts: Record<GapMotion["status"], number>;
   gaps: GapMotion[];
+  /** the gaps closed, by their plain name */
+  closed?: { gap: string; name: string }[];
 }
 export interface ObjectiveBlueprint {
   path: string;

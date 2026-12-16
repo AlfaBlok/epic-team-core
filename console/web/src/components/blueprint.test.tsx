@@ -93,15 +93,17 @@ describe("Blueprint chapter", () => {
         { gap: "R4", name: "Pages in one tree", status: "you" as const, decision: "Count only loose pages? We recommend yes.", tickets: [] },
       ],
     };
-    render(<BlueprintMotionBox motion={motion} now={now} />);
+    render(<BlueprintMotionBox motion={{ ...motion, closed: [{ gap: "W", name: "Each app runs at least one of four ways" }] }} now={now} />);
+    expect(screen.getByTestId("blueprint-closed").textContent).toBe("Closed: 1Each app runs at least one of four ways");
     expect(screen.getByTestId("blueprint-motion-answer").textContent).toBe("Is it moving? Partly: 1 of 3 gaps have work moving right now.");
+    expect(screen.getByTestId("blueprint-motion-workers").textContent).toBe("A worker is on it right now: Moves now.");
     expect(screen.getByTestId("blueprint-decisions").textContent).toContain("Your decisions: 1");
     expect(screen.getByTestId("blueprint-decisions").textContent).toContain("Pages in one tree. Count only loose pages? We recommend yes.");
     const rows = screen.getAllByTestId("blueprint-gap");
     expect(rows.map((r) => r.dataset.status)).toEqual(["you", "moving", "hollow"]);
     expect(rows[1].textContent).toContain("E901-S1 · in work · a worker on it now · last change 2 h ago: built it");
     expect(rows[1].textContent).toContain("Your decision: none");
-    expect(rows[0].textContent).toContain("No ticket works on it yet.");
+    expect(rows[0].textContent).toContain("Nobody works on it yet.");
     expect(screen.getByTestId("blueprint-motion").textContent).not.toMatch(/customer mode/i);
     expect(ago("2026-12-13T00:00:00Z", now)).toBe("3 days ago");
   });

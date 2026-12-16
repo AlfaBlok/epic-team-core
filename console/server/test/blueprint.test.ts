@@ -102,6 +102,7 @@ describe("Blueprint chapter", () => {
       [
         { id: "R1", fix: { ticket: "E901-S1", name: "Worker on it" } },
         { id: "R2", fix: { ticket: "E901-S2" } },
+        { id: "R2c", fix: { ticket: "E901-S2", reviewDecision: "Does intake give one ticket? We recommend yes." } },
         { id: "R3", fix: { ticket: "E901-S3" } },
         { id: "R4", fix: { ticket: "E901-S4" } },
         { id: "R5", claim: "No ticket at all", fix: { verdict: "none" } },
@@ -109,13 +110,14 @@ describe("Blueprint chapter", () => {
       ],
       { tickets, now, running: (code, owner) => code === "E901-S1" && !!owner, lastStep: (_r, code) => (code === "E901-S1" ? { text: "E901-S1 E902-S4: built it", at: "2026-12-15T23:00:00.000Z" } : undefined) },
     );
-    expect(m.gaps.map((g) => [g.gap, g.status])).toEqual([["R1", "moving"], ["R2", "you"], ["R3", "hollow"], ["R4", "still"], ["R5", "none"], ["R6", "you"]]);
+    expect(m.gaps.map((g) => [g.gap, g.status])).toEqual([["R1", "moving"], ["R2", "you"], ["R2c", "you"], ["R3", "hollow"], ["R4", "still"], ["R5", "none"], ["R6", "you"]]);
     expect(m.answer).toBe("partly");
-    expect(m.counts).toEqual({ moving: 1, you: 2, still: 1, hollow: 1, none: 1 });
+    expect(m.counts).toEqual({ moving: 1, you: 3, still: 1, hollow: 1, none: 1 });
+    expect(m.gaps[2].decision).toBe("Does intake give one ticket? We recommend yes. Answer on its card in your inbox.");
     expect(m.gaps[0]).toMatchObject({ name: "Worker on it", decision: null, tickets: [{ code: "E901-S1", state: "in work", worker: true, last: { text: "built it" } }] });
-    expect(m.gaps[1].decision).toContain("Open its card in your inbox");
-    expect(m.gaps[4].name).toBe("No ticket at all");
-    expect(m.gaps[5]).toMatchObject({ decision: "Restart the fix? We recommend yes.", ask: "E901-A1", tickets: [{ state: "not started", worker: false }] });
+    expect(m.gaps[1].decision).toBe("Does it now hold that r2? Answer yes or no on its card in your inbox.");
+    expect(m.gaps[5].name).toBe("No ticket at all");
+    expect(m.gaps[6]).toMatchObject({ decision: "Restart the fix? We recommend yes.", ask: "E901-A1", tickets: [{ state: "not started", worker: false }] });
     expect(ticketState("parked by Sam")).toBe("parked");
     expect(ticketState(undefined)).toBe("not found");
   });

@@ -21,7 +21,7 @@ export type GapTicket = { code: string; state: "in work" | "in your review" | "n
  * the gap is still open), none (no ticket at all). `decision`: the one exact question for him, or null: none.
  */
 export type GapMotion = { gap: string; name: string; status: "moving" | "you" | "still" | "hollow" | "none"; decision: string | null; ask?: string; tickets: GapTicket[] };
-export type BlueprintMotion = { at: string; answer: "yes" | "partly" | "no"; counts: Record<GapMotion["status"], number>; gaps: GapMotion[] };
+export type BlueprintMotion = { at: string; answer: "yes" | "partly" | "no"; counts: Record<GapMotion["status"], number>; gaps: GapMotion[]; closed?: { gap: string; name: string }[] };
 export type MotionDeps = {
   tickets: { repo: string; id: string; status: string | null; state?: string | null; owner: string | null; last_moved: string | null }[];
   /** a worker running right now on this ticket (its claim names a running run, or a running run names the row) */
@@ -141,12 +141,25 @@ export function gapMotion(gaps: { id: string; claim?: string; fix?: Record<strin
       const step = raw ? { ...raw, text: plainText(raw.text) || "a change" } : undefined;
       const moved = t?.last_moved ? new Date(/T/.test(t.last_moved) ? t.last_moved : `${t.last_moved}T00:00Z`) : undefined;
       // the newer of the newest commit naming the row and the index's last move, so a change is never missed
-      const last = step && (!moved || Date.parse(step.at) >= moved.getTime()) ? step : moved && !Number.isNaN(moved.getTime()) ? { text: `status now: ${(t?.status ?? "").slice(0, 80)}`, at: moved.toISOString() } : step;
+      const last = step && (!moved || Date.parse(step.at) >= moved.getTime()) ? step : moved && !Number.isNaN(moved.getTime()) ? { text: `status now: ${plainText(t?.status ?? "").slice(0, 80)}`, at: moved.toISOString() } : step;
       return { code, state, worker: state !== "closed" && deps.running(code, t?.owner ?? null), ...(last ? { last } : {}) };
     });
     const open = tickets.filter((t) => t.state !== "closed" && t.state !== "parked" && t.state !== "not found");
     const recent = (t: GapTicket) => !!t.last && now - Date.parse(t.last.at) <= DAY_MS;
-    const decision = typeof fix.decision === "string" ? fix.decision : tickets.some((t) => t.state === "in your review") ? "Open its card in your inbox: does it do what was asked? Yes or no." : null;
+    // the exact question (his "name the exact decision for each gap or none"): the gap's own, else, with its ticket in his
+    // review, whether that work makes the gap hold, else none
+    const inReview = tickets.filter((t) => t.state === "in your review");
+    const plainName = typeof fix.name === "string" ? fix.name : (g.claim ?? g.id);
+    const lower = plainName.charAt(0).toLowerCase() + plainName.slice(1);
+    // in plain words, about this gap; his card's own question stays on the card (its words name parts he may not know)
+    const decision =
+      typeof fix.decision === "string"
+        ? fix.decision
+        : inReview.length
+          ? typeof fix.reviewDecision === "string"
+            ? `${fix.reviewDecision} Answer on its card in your inbox.`
+            : `Does it now hold that ${lower}? Answer yes or no on its card in your inbox.`
+          : null;
     let status: GapMotion["status"];
     if (open.some((t) => t.worker) || open.some((t) => t.state !== "in your review" && t.state !== "waiting" && t.state !== "not started" && recent(t))) status = "moving";
     else if (decision) status = "you";
@@ -165,9 +178,13 @@ export function gapMotion(gaps: { id: string; claim?: string; fix?: Record<strin
 /** the gaps of gaps.json with their live motion; undefined when the file is missing. */
 export function blueprintMotion(dir: string, deps: MotionDeps): BlueprintMotion | undefined {
   try {
-    const doc = JSON.parse(fs.readFileSync(path.join(dir, GAPS_FILE), "utf8")) as { gaps?: unknown };
+    const doc = JSON.parse(fs.readFileSync(path.join(dir, GAPS_FILE), "utf8")) as { gaps?: unknown; closed?: unknown };
     const gaps = Array.isArray(doc.gaps) ? (doc.gaps as { id: string; claim?: string; fix?: Record<string, unknown> }[]).filter((g) => g && typeof g.id === "string") : [];
-    return gapMotion(gaps, deps);
+    // the gaps the team closed, by their plain name: work that moved, beside the work that has not
+    const closed = (Array.isArray(doc.closed) ? (doc.closed as { id?: unknown; name?: unknown; plan?: unknown }[]) : [])
+      .filter((c) => c && typeof c.id === "string" && typeof c.name === "string")
+      .map((c) => ({ gap: c.id as string, name: c.name as string }));
+    return { ...gapMotion(gaps, deps), ...(closed.length ? { closed } : {}) };
   } catch {
     return undefined;
   }
