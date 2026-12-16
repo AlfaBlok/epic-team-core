@@ -1,5 +1,5 @@
 import { api } from "@/api";
-import type { BlueprintRead, BlueprintSectionLabel, ObjectiveBlueprint } from "@/api/pursuit-types";
+import type { BlueprintMotion, BlueprintRead, BlueprintSectionLabel, GapMotion, GapTicket, ObjectiveBlueprint } from "@/api/pursuit-types";
 import { ErrorBox, Loading } from "@/components/common";
 import { ChatMarkdown, inline } from "@/lib/chatMarkdown";
 import { useQuery } from "@/lib/data";
@@ -97,7 +97,8 @@ function LabelPill({ label }: { label: BlueprintSectionLabel }) {
  * one section's heading with its label (his ask 15 Dec: "can we mark ... its section with a label that says
  * whether this is live, this is pl[anned]"): live, in progress or planned, and under it the numbers it was read from.
  */
-function SectionHeading({ title, label }: { title: string; label?: BlueprintSectionLabel }) {
+function SectionHeading({ title, label, motion }: { title: string; label?: BlueprintSectionLabel; motion?: Map<string, GapMotion> }) {
+  const open = (label?.gaps ?? []).map((g) => motion?.get(g)).filter((g): g is GapMotion => !!g);
   return (
     <div className="mt-2 grid gap-1" data-testid="blueprint-section" data-label={label?.label ?? "none"}>
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -106,20 +107,29 @@ function SectionHeading({ title, label }: { title: string; label?: BlueprintSect
         </p>
         {label && <LabelPill label={label} />}
       </div>
-      {label && <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">{label.why}</p>}
+      {label && motion ? (
+        open.length ? (
+          <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]" data-testid="blueprint-section-gaps">
+            Still open here: {open.map((g) => `${g.name} (${STATUS_WORD[g.status].toLowerCase()})`).join(", ")}
+          </p>
+        ) : null
+      ) : (
+        label && <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">{label.why}</p>
+      )}
     </div>
   );
 }
 
-function BlueprintText({ text, phones, labels }: { text: string; phones?: string[]; labels?: BlueprintSectionLabel[] }) {
+function BlueprintText({ text, phones, labels, motion }: { text: string; phones?: string[]; labels?: BlueprintSectionLabel[]; motion?: BlueprintMotion }) {
   const byHead = new Map((labels ?? []).map((l) => [l.heading, l]));
+  const byGap = motion ? new Map(motion.gaps.map((g) => [g.gap, g])) : undefined;
   return (
     <>
       {splitDiagrams(text).map((p, i) =>
         p.kind === "diagram" ? (
           <Diagram key={i} alt={p.alt} name={p.name} phones={phones} />
         ) : labels?.length ? (
-          splitSections(p.text).map((q, j) => (q.kind === "heading" ? <SectionHeading key={`${i}-${j}`} title={q.title} label={byHead.get(q.title)} /> : <ChatMarkdown key={`${i}-${j}`} text={q.text} />))
+          splitSections(p.text).map((q, j) => (q.kind === "heading" ? <SectionHeading key={`${i}-${j}`} title={q.title} label={byHead.get(q.title)} motion={byGap} /> : <ChatMarkdown key={`${i}-${j}`} text={q.text} />))
         ) : (
           <ChatMarkdown key={i} text={p.text} />
         ),
@@ -145,6 +155,112 @@ function BlueprintReadBox({ read }: { read: BlueprintRead }) {
           ))}
         </ul>
       )}
+    </section>
+  );
+}
+
+const STATUS_WORD: Record<GapMotion["status"], string> = {
+  moving: "Moving",
+  you: "Waits on you",
+  still: "Standing still",
+  hollow: "Ticket closed, gap still open",
+  none: "No ticket",
+};
+const STATUS_TONE: Record<GapMotion["status"], string> = {
+  moving: "border-emerald-700/40 bg-emerald-600/10 text-emerald-800 dark:text-emerald-300",
+  you: "border-sky-700/40 bg-sky-600/10 text-sky-800 dark:text-sky-300",
+  still: "border-amber-600/40 bg-amber-500/10 text-amber-800 dark:text-amber-300",
+  hollow: "border-red-700/40 bg-red-600/10 text-red-800 dark:text-red-300",
+  none: "border-border bg-muted text-muted-foreground",
+};
+const STATUS_ORDER: GapMotion["status"][] = ["you", "moving", "still", "hollow", "none"];
+
+/** how long ago, in plain words: "40 min ago", "5 h ago", "3 days ago". */
+export function ago(at: string, now = Date.now()): string {
+  const m = Math.max(0, Math.round((now - Date.parse(at)) / 60_000));
+  if (!Number.isFinite(m)) return "";
+  if (m < 60) return `${m} min ago`;
+  if (m < 48 * 60) return `${Math.round(m / 60)} h ago`;
+  return `${Math.round(m / 1440)} days ago`;
+}
+
+function TicketLine({ t, now }: { t: GapTicket; now: number }) {
+  return (
+    <li className="text-xs text-muted-foreground [overflow-wrap:anywhere]" data-testid="gap-ticket">
+      <span className="font-medium text-foreground">{t.code}</span> · {t.state} · {t.worker ? <span className="font-medium text-emerald-700 dark:text-emerald-300">a worker on it now</span> : "no worker now"}
+      {t.last ? (
+        <>
+          {" "}
+          · last change {ago(t.last.at, now)}: {t.last.text}
+        </>
+      ) : (
+        " · no change found"
+      )}
+    </li>
+  );
+}
+
+/**
+ * the answer first (his note 15 Dec on the blueprint labels: "Is shit moving forward? Yes or no man? ... name the exact decision for each
+ * gap or none ... for each gap show whether its ticket is actually moving: a worker running now, last change and when").
+ */
+export function BlueprintMotionBox({ motion, now = Date.now() }: { motion: BlueprintMotion; now?: number }) {
+  const total = motion.gaps.length;
+  const decisions = motion.gaps.filter((g) => g.decision);
+  const sorted = [...motion.gaps].sort((a, b) => STATUS_ORDER.indexOf(a.status) - STATUS_ORDER.indexOf(b.status));
+  const word = motion.answer === "yes" ? "Yes" : motion.answer === "no" ? "No" : "Partly";
+  return (
+    <section className="grid min-w-0 gap-4 rounded-xl border bg-card p-4" data-testid="blueprint-motion" data-answer={motion.answer}>
+      <div className="grid gap-1">
+        <p className="text-lg font-semibold leading-snug [overflow-wrap:anywhere]" data-testid="blueprint-motion-answer">
+          Is it moving? {word}: {motion.counts.moving} of {total} gaps have work moving right now.
+        </p>
+        <p className="text-xs text-muted-foreground">Moving means a worker is on its ticket now, or the ticket changed in the last day. Read live {ago(motion.at, now)}.</p>
+      </div>
+      <div className="flex flex-wrap gap-1.5" data-testid="blueprint-motion-counts">
+        {STATUS_ORDER.filter((s) => motion.counts[s]).map((s) => (
+          <span key={s} className={`inline-flex items-center rounded-full border px-2 py-0.5 text-xs font-medium ${STATUS_TONE[s]}`}>
+            {STATUS_WORD[s]}: {motion.counts[s]}
+          </span>
+        ))}
+      </div>
+      <div className="grid gap-2" data-testid="blueprint-decisions">
+        <h3 className="text-sm font-semibold">Your decisions: {decisions.length ? decisions.length : "none"}</h3>
+        {decisions.length > 0 && (
+          <ol className="grid list-decimal gap-1.5 pl-5 text-sm">
+            {decisions.map((g) => (
+              <li key={g.gap} className="[overflow-wrap:anywhere]">
+                <span className="font-medium">{g.name}.</span> {g.decision}
+              </li>
+            ))}
+          </ol>
+        )}
+      </div>
+      <div className="grid gap-2">
+        <h3 className="text-sm font-semibold">Every gap, and whether its ticket moves</h3>
+        <ul className="grid gap-3" data-testid="blueprint-gaps">
+          {sorted.map((g) => (
+            <li key={g.gap} className="grid gap-1 border-l-2 border-border pl-2.5" data-testid="blueprint-gap" data-status={g.status}>
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                <span className="text-sm font-medium [overflow-wrap:anywhere]">{g.name}</span>
+                <span className={`inline-flex shrink-0 items-center rounded-full border px-2 py-0.5 text-xs font-medium ${STATUS_TONE[g.status]}`}>{STATUS_WORD[g.status]}</span>
+              </div>
+              {g.tickets.length ? (
+                <ul className="grid gap-0.5">
+                  {g.tickets.map((t) => (
+                    <TicketLine key={t.code} t={t} now={now} />
+                  ))}
+                </ul>
+              ) : (
+                <p className="text-xs text-muted-foreground">No ticket works on it yet.</p>
+              )}
+              <p className="text-xs [overflow-wrap:anywhere]">
+                <span className="text-muted-foreground">Your decision:</span> {g.decision ?? "none"}
+              </p>
+            </li>
+          ))}
+        </ul>
+      </div>
     </section>
   );
 }
@@ -187,7 +303,7 @@ export function BlueprintView({ data }: { data: ObjectiveBlueprint }) {
   // the Kernel's blueprint is the engine's, one text shown whole (his "one single line of knowledge")
   if (data.engine?.own)
     return (
-      <OneBlueprint text={data.engine.text} phones={data.engine.phones} labels={data.engine.sections} read={data.engine.read} />
+      <OneBlueprint text={data.engine.text} phones={data.engine.phones} labels={data.engine.sections} read={data.engine.read} motion={data.engine.motion} />
     );
   return (
     <div className="grid gap-6">
@@ -204,25 +320,25 @@ export function BlueprintView({ data }: { data: ObjectiveBlueprint }) {
   );
 }
 
-function OneBlueprint({ text, phones, labels, read }: { text: string; phones?: string[]; labels?: BlueprintSectionLabel[]; read?: BlueprintRead }) {
+function OneBlueprint({ text, phones, labels, read, motion }: { text: string; phones?: string[]; labels?: BlueprintSectionLabel[]; read?: BlueprintRead; motion?: BlueprintMotion }) {
   const { lead, rest } = leadDiagram(text);
   const [before, after] = splitAtShare(rest);
   const share = labels?.find((l) => SHARE_HEAD === `## ${l.heading}`);
   return (
     <div className="grid gap-4" data-testid="blueprint" data-present="true" data-one="true">
-      {read && <BlueprintReadBox read={read} />}
+      {motion ? <BlueprintMotionBox motion={motion} /> : read && <BlueprintReadBox read={read} />}
       {lead && (
         <section className="min-w-0 rounded-xl border bg-card p-2 sm:p-4">
           <Diagram alt={lead.alt} name={lead.name} phones={phones} lead />
         </section>
       )}
       <section className="grid min-w-0 gap-3 overflow-x-auto rounded-xl border bg-card p-4 text-sm">
-        <BlueprintText text={before} phones={phones} labels={labels} />
+        <BlueprintText text={before} phones={phones} labels={labels} motion={motion} />
       </section>
       {after !== undefined && <EngineShareSection label={share && <LabelPill label={share} />} />}
       {after ? (
         <section className="grid min-w-0 gap-3 overflow-x-auto rounded-xl border bg-card p-4 text-sm">
-          <BlueprintText text={after} phones={phones} labels={labels} />
+          <BlueprintText text={after} phones={phones} labels={labels} motion={motion} />
         </section>
       ) : null}
     </div>

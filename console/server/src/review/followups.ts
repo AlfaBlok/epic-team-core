@@ -294,9 +294,31 @@ export function writeFollowups(text: string, ref: string, picks: FollowupPick[],
   const cNext = headers.findIndex((h) => /^next( action| step)?$/.test(h));
   const cr = raw[at].endsWith("\r") ? "\r" : "";
 
+  // A pick a row of this table already carries (its title starts with the pick, its deps name `ref`) is that row,
+  // never a second one: a late press on a card whose next step was started since once made a duplicate of a built step.
+  const norm = (s: string) => stripInline(s).toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  const cTitle = headers.findIndex((h) => /^(title|task|item|description|scope|purpose|name|summary)$/.test(h));
+  const cDeps = headers.findIndex((h) => /^(depends|deps)/.test(h));
+  const already = (title: string): string | undefined => {
+    const want = norm(title);
+    if (!want || cTitle < 0 || cDeps < 0) return undefined;
+    for (let i = head + 1; i <= end; i++) {
+      const cells = splitRow(bare(i));
+      if (!norm(cells[cTitle] ?? "").startsWith(want)) continue;
+      if (!stripInline(cells[cDeps] ?? "").split(/[\s,]+/).includes(ref)) continue;
+      return stripInline(cells[0] ?? "") || undefined;
+    }
+    return undefined;
+  };
+  const kept: string[] = [];
   const made: FollowupRow[] = [];
   const lines: string[] = [];
   for (const p of picks) {
+    const has = already(p.title);
+    if (has) {
+      kept.push(has);
+      continue;
+    }
     const code = nextCode(text, followupBase(ref), [...taken, ...made.map((r) => r.ref)]);
     const needs = p.start ? needsHim(p.title, p.why) : undefined;
     const on = openDeps(text, ref, p.title, p.why);
@@ -341,6 +363,7 @@ export function writeFollowups(text: string, ref: string, picks: FollowupPick[],
     const cur = cells[cNext];
     const p = parseFollowups(cur);
     const codes = [...p.started.filter((c) => c.ref !== ref).map((c) => (c.covers ? `${c.ref} (${c.covers})` : c.ref)), ...made.map((r) => r.ref)];
+    for (const k of kept) if (!p.started.some((c) => c.ref === k) && !codes.includes(k)) codes.push(k);
     const m = LABEL.exec(cur);
     const before = m ? cur.slice(0, m.index).replace(/[\s;,.]+$/, "") : cur.trim();
     cells[cNext] = cellText(`${before ? `${before}; ` : ""}followups: started ${codes.join(", ")}`);

@@ -28,9 +28,10 @@ describe("visual first (root L-59)", () => {
     expect((await import("../src/cycle/prompts.js")).workerBriefRules()).toContain(VISUAL_FIRST_RULE);
   });
 
-  it("a console-launched worker's first message carries it", () => {
+  it("a console-launched worker's first message points to it whole (its core is company rule 5)", () => {
     const m = workerMessage({ base: "http://c", runId: "run_2", parentRunId: "run_1", ticket: "E907-S3", brief: "Do it." });
-    expect(m).toContain(VISUAL_FIRST_RULE);
+    expect(m).toContain("the answer in one line, then a picture, prose last");
+    expect(m).toContain("http://c/api/wake-rules?part=pages");
   });
 
   it("the wake's closing step points to it, served word for word", async () => {

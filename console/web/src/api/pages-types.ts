@@ -22,8 +22,12 @@ export interface PageView {
   objectiveName?: string;
   /** why no objective or world holds it (shown on the Pages list). */
   notPlaced?: string;
-  /** The Epic book: the address of its one parent page, or "master" (the objective's Pages tab itself). */
+  /** The Epic book: `ticket:<row>` (its ticket), the address of the page that replaced it, or "master". */
   parent?: string;
+  /** its ticket's title, so the tree names each ticket node. */
+  ticket?: string;
+  /** other tickets whose card shows this page: it hangs once and is linked from each. */
+  alsoRows?: string[];
   /** live, superseded (replacedBy names the new page) or deprecated (nothing serves it; kept, never deleted). */
   status?: "live" | "superseded" | "deprecated";
   statusWhy?: string;

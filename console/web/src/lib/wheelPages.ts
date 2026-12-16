@@ -188,32 +188,63 @@ export function homeFilesOf<T extends Homed>(entries: T[] | undefined, ix: Score
 /** where a homed file opens: read-only, through the console (its pages sandboxed). */
 export const homeFileUrl = (e: { repo: string; open: string }) => `/api/homes/file/${encodeURIComponent(e.repo)}/${e.open.split("/").map(encodeURIComponent).join("/")}`;
 
-/** The Epic book: one page in the tree, its children newest first. */
+/** The Epic book: one node in the tree, a ticket or a page, its children newest first. */
 export interface BookNode<T> {
-  page: T;
+  /** the page; absent on a ticket node. */
+  page?: T;
+  /** a ticket node: its row and title (objective -> ticket -> pages). */
+  ticket?: { row: string; title: string };
+  /** a page another ticket made, linked here because this ticket's card shows it too. */
+  shared?: boolean;
   children: BookNode<T>[];
 }
 
+type BookPage = Pick<PageView, "url" | "row" | "port" | "added" | "parent" | "ticket" | "alsoRows">;
+const TICKET = "ticket:";
+
 /**
- * The Epic book (blueprint step 9: "These URLs cannot be flat ... They need to be in a tree"): each page under its one
- * parent (scripts/epic_book.py writes `parent` on docs/pages/registry.json), the objective's master page on top: a page
- * whose parent is "master", or not in this list, is a root. No page is lost: one caught in a loop shows as a root.
+ * The Epic book (blueprint step 9: "These URLs cannot be flat ... They need to be in a tree"): the tickets belong to an
+ * objective, so they already give the tree. The objective's Pages tab is the
+ * master; under it one node per ticket, newest first; under each ticket its pages (scripts/epic_book.py writes
+ * `parent: ticket:<row>`); a replaced page under the page that replaced it; a page another ticket's card shows is
+ * linked from that ticket too (`alsoRows`). A page with no ticket stays on top. No page is lost: one caught in a loop
+ * shows on top.
  */
-export function bookTree<T extends Pick<PageView, "url" | "row" | "port" | "added" | "parent">>(pages: T[]): BookNode<T>[] {
+export function bookTree<T extends BookPage>(pages: T[]): BookNode<T>[] {
   const byUrl = new Set(pages.map((p) => p.url));
   const kids = new Map<string, T[]>();
+  const tickets = new Map<string, { own: T[]; shared: T[] }>();
   const roots: T[] = [];
+  const ticketOf = (row: string) => tickets.get(row) ?? tickets.set(row, { own: [], shared: [] }).get(row)!;
   for (const p of pages) {
     const up = p.parent && p.parent !== "master" && p.parent !== p.url && byUrl.has(p.parent) ? p.parent : undefined;
+    const row = p.parent?.startsWith(TICKET) ? p.parent.slice(TICKET.length) : undefined;
     if (up) kids.set(up, [...(kids.get(up) ?? []), p]);
+    else if (row) ticketOf(row).own.push(p);
     else roots.push(p);
+    for (const r of p.alsoRows ?? []) if (r !== p.row) ticketOf(r).shared.push(p);
   }
   const seen = new Set<string>();
   const node = (p: T): BookNode<T> => {
     seen.add(p.url);
     return { page: p, children: newestFirst(kids.get(p.url) ?? []).filter((c) => !seen.has(c.url)).map(node) };
   };
-  const out = newestFirst(roots).map(node);
+  const top: { added: string; n: () => BookNode<T> }[] = newestFirst(roots).map((p) => ({ added: p.added ?? "", n: () => node(p) }));
+  for (const [row, t] of tickets) {
+    const all = [...t.own, ...t.shared];
+    top.push({
+      added: all.reduce((m, p) => ((p.added ?? "") > m ? p.added ?? "" : m), ""),
+      n: () => ({
+        ticket: { row, title: t.own.find((p) => p.ticket)?.ticket ?? t.own[0]?.ticket ?? row },
+        children: [
+          ...newestFirst(t.own).filter((p) => !seen.has(p.url)).map(node),
+          ...newestFirst(t.shared).map((p) => ({ page: p, shared: true, children: [] })),
+        ],
+      }),
+    });
+  }
+  // newest first; a stable sort keeps the pages before the tickets on the same day
+  const out = top.sort((a, b) => b.added.localeCompare(a.added)).map((x) => x.n());
   for (const p of newestFirst(pages)) if (!seen.has(p.url)) out.push(node(p));
   return out;
 }

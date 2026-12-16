@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
-import { BlueprintView, leadDiagram, splitDiagrams, splitSections } from "@/components/blueprint";
+import { BlueprintMotionBox, BlueprintView, ago, leadDiagram, splitDiagrams, splitSections } from "@/components/blueprint";
 import { OBJECTIVE_TABS } from "@/components/goalSets";
 
 // EpicTeam's Blueprint chapter (his 28 Nov 12:47Z words, ^e-497258), right after Key results.
@@ -79,5 +79,40 @@ describe("Blueprint chapter", () => {
   it("says where it goes when none is written", () => {
     render(<BlueprintView data={{ path: "docs/scorecards/blueprints/x.md", present: false, truths: [], parts: [] }} />);
     expect(screen.getByTestId("blueprint").textContent).toContain("docs/scorecards/blueprints/x.md");
+  });
+  // Round 2 of the labels, his note 15 Dec: "Is shit moving forward? Yes or no man?"
+  it("answers whether it moves first, then his decisions, then each gap with its ticket now", () => {
+    const now = Date.parse("2026-12-16T00:00:00Z");
+    const motion = {
+      at: "2026-12-16T00:00:00.000Z",
+      answer: "partly" as const,
+      counts: { moving: 1, you: 1, still: 0, hollow: 1, none: 0 },
+      gaps: [
+        { gap: "R3", name: "Closed but open", status: "hollow" as const, decision: null, tickets: [{ code: "E901-S3", state: "closed" as const, worker: false, last: { text: "approved", at: "2026-12-13T00:00:00Z" } }] },
+        { gap: "R1", name: "Moves now", status: "moving" as const, decision: null, tickets: [{ code: "E901-S1", state: "in work" as const, worker: true, last: { text: "built it", at: "2026-12-15T22:00:00Z" } }] },
+        { gap: "R4", name: "Pages in one tree", status: "you" as const, decision: "Count only loose pages? We recommend yes.", tickets: [] },
+      ],
+    };
+    render(<BlueprintMotionBox motion={motion} now={now} />);
+    expect(screen.getByTestId("blueprint-motion-answer").textContent).toBe("Is it moving? Partly: 1 of 3 gaps have work moving right now.");
+    expect(screen.getByTestId("blueprint-decisions").textContent).toContain("Your decisions: 1");
+    expect(screen.getByTestId("blueprint-decisions").textContent).toContain("Pages in one tree. Count only loose pages? We recommend yes.");
+    const rows = screen.getAllByTestId("blueprint-gap");
+    expect(rows.map((r) => r.dataset.status)).toEqual(["you", "moving", "hollow"]);
+    expect(rows[1].textContent).toContain("E901-S1 · in work · a worker on it now · last change 2 h ago: built it");
+    expect(rows[1].textContent).toContain("Your decision: none");
+    expect(rows[0].textContent).toContain("No ticket works on it yet.");
+    expect(screen.getByTestId("blueprint-motion").textContent).not.toMatch(/customer mode/i);
+    expect(ago("2026-12-13T00:00:00Z", now)).toBe("3 days ago");
+  });
+  it("opens on the motion box, not the old read, when the motion is there", () => {
+    const text = "# B\n\n## The tree\nWords.\n";
+    const sections = [{ heading: "The tree", label: "in progress" as const, why: "R6 red, waits on your call", gaps: ["R6"] }];
+    const motion = { at: "2026-12-16T00:00:00Z", answer: "no" as const, counts: { moving: 0, you: 1, still: 0, hollow: 0, none: 0 }, gaps: [{ gap: "R6", name: "Every agent reads one place", status: "you" as const, decision: "Merge it? We recommend yes.", tickets: [] }] };
+    render(<BlueprintView data={{ path: "docs/blueprint/README.md", present: true, truths: [], parts: [], engine: { path: "docs/blueprint/README.md", text, own: true, sections, read: { line: "Delivering", deviations: [] }, motion } }} />);
+    expect(screen.queryByTestId("blueprint-read")).toBeNull();
+    expect(screen.getByTestId("blueprint").firstElementChild?.getAttribute("data-testid")).toBe("blueprint-motion");
+    expect(screen.getByTestId("blueprint-section-gaps").textContent).toBe("Still open here: Every agent reads one place (waits on you)");
+    expect(screen.getByTestId("blueprint").textContent).not.toContain("R6 red");
   });
 });

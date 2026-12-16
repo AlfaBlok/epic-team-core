@@ -266,6 +266,7 @@ import { mountProviders } from "./providers/routes.js";
 import { noticeRef, parseNoticeRef } from "./plug/marks.js";
 import { ensureAuth } from "./auth/schema.js";
 import { authModeFromEnv, credentialWorld, currentAuth, outsideRequest, runWithAuth, type AuthMode } from "./auth/identity.js";
+import { renamer, retiredHosts, retiredLinks } from "./auth/retiredHosts.js";
 import { customerHosts, deskHosts as deskSiteHosts, doorLogins, mountAuth, platformBlocked as platformBlockedHost, requestHost, socialHosts } from "./auth/gate.js";
 import { setCookie as setSessionCookie } from "hono/cookie";
 import { SESSION_COOKIE as SESSION_COOKIE_NAME, SESSION_DAYS as SESSION_DAYS_N } from "./auth/identity.js";
@@ -444,6 +445,22 @@ function staticFile(file: string): { raw: Buffer; gzip?: Buffer; br?: Buffer; et
   const br = text && fs.existsSync(brFile) ? fs.readFileSync(brFile) : undefined;
   const out = { key, raw, ...(text && raw.length > 1024 ? { gzip: zlib.gzipSync(raw, { level: 6 }) } : {}), ...(br ? { br } : {}), etag: `"${createHash("sha1").update(raw).digest("base64url").slice(0, 20)}"` };
   staticFiles.set(file, out);
+  return out;
+}
+
+/** the app page with the moved sites' old addresses swapped for the new ones (once per page version). */
+const retiredIndexes = new Map<string, { raw: Buffer; gzip?: Buffer; etag: string }>();
+let renameRetired: ((t: string) => string) | undefined;
+function retiredIndex(f: { raw: Buffer; etag: string }): { raw: Buffer; gzip?: Buffer; etag: string } {
+  const have = retiredIndexes.get(f.etag);
+  if (have) return have;
+  renameRetired ??= renamer(retiredHosts());
+  const text = f.raw.toString("utf8");
+  const renamed = renameRetired(text);
+  const raw = Buffer.from(renamed);
+  const out = renamed === text ? f : { raw, ...(raw.length > 1024 ? { gzip: zlib.gzipSync(raw, { level: 6 }) } : {}), etag: `"${createHash("sha1").update(raw).digest("base64url").slice(0, 20)}"` };
+  if (retiredIndexes.size > 8) retiredIndexes.clear();
+  retiredIndexes.set(f.etag, out);
   return out;
 }
 
@@ -822,6 +839,9 @@ export function createApp(
   // every other JSON answer goes out with an ETag (an unchanged list is a 304 with no body) and gzipped: an owner's phone
   // on a slow relay link spent up to 30 s on the sidebar's 30 s re-reads (~920 KB a round) before this.
   api.use("*", leanJson());
+  // on a customer site the answers name the moved sites' new addresses, never the old ones (inside leanJson,
+  // so the ETag and gzip are made from what is sent).
+  api.use("*", retiredLinks());
   // login, sessions, agent tokens and the CONSOLE_AUTH gate, registered before every other route.
   ensureAuth(db);
   // worlds other than the home world (and the platform's own social world) wake no agent on a shared host.
@@ -2848,7 +2868,18 @@ export function createApp(
   // an EpicTeam objective's Blueprint chapter: its hard truths and basic blueprint, docs/scorecards/blueprints/<id>.md.
   api.get("/pursuits/:id/blueprint", (c) => {
     const w = connectedWorld();
-    const v = readBlueprint(w ? worldRepoDir(read.reposRoot, db, w)(w) : pursuits.homeDir(), c.req.param("id"));
+    const dir = w ? worldRepoDir(read.reposRoot, db, w)(w) : pursuits.homeDir();
+    // Round 2 of the blueprint labels (his note 15 Dec: "is the ticket itself moving?"): each gap's ticket as it stands now, read live
+    const runs = store.listRunningRuns(new Date(Date.now() - 2 * 86_400_000).toISOString());
+    const v = readBlueprint(dir, c.req.param("id"), {
+      tickets: ticketIndex().tickets(),
+      running: (code, owner) => {
+        const mine = new RegExp(`^${code}\\b`);
+        const claim = /\brun_[0-9a-f-]{8,}/.exec(owner ?? "")?.[0];
+        return runs.some((r) => (claim && r.id === claim) || mine.test(r.summary ?? "") || mine.test(r.clientRequestId ?? ""));
+      },
+      lastStep: (repo, code) => lastCommitStep(resolveRepo(read.reposRoot, repo)?.path ?? dir, code),
+    });
     return v ? c.json(v) : c.json({ error: { code: "not_found", message: `no objective ${c.req.param("id")}` } }, 404);
   });
   // the one blueprint's diagrams (images in docs/blueprint/README.md, drawn beside the words they replace)
@@ -7395,6 +7426,7 @@ export function createApp(
   // the social hosts get the social product's violet icon set at the usual icon paths (another origin, so no cache clash),
   // before any script runs and on the server's login page too; web/public holds both sets.
   const iconHosts = socialHosts();
+  const customerSites = customerHosts();
   const deskIconHosts = deskSiteHosts();
   if (staticDir) {
     app.get("*", (c) => {
@@ -7424,7 +7456,9 @@ export function createApp(
       // the app page carries the identity (owner, home world, home repo) before the bundle, so its first paint names them.
       // the steps kit's voice page opens on this console's https address (the kit names the neutral one)
       const base = target === index ? identityIndex(staticFile(target), consoleIdentity(), { hosts: !!hostsArea }) : target === path.join(staticDir, "steps-kit.js") ? originFile(staticFile(target)) : staticFile(target);
-      const f = target === index && (onSocial || onDesk) ? socialIndex(base, onDesk) : base;
+      const themed = target === index && (onSocial || onDesk) ? socialIndex(base, onDesk) : base;
+      // the app page on a customer site names the moved sites' new addresses (link tags, the sites it carries)
+      const f = target === index && customerSites.has(reqHost) ? retiredIndex(themed) : themed;
       const immutable = rel.startsWith("/assets/") && target !== index;
       const accepts = c.req.header("accept-encoding") ?? "";
       // brotli only for the hashed files as built (never a page rewritten here, like the app page or the steps kit)

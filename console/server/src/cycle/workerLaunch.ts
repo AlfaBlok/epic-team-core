@@ -1,9 +1,10 @@
 import { NEWEST_HEAD } from "../desk/hisObjectives.js";
 import { z } from "zod";
 import type { DB } from "../db.js";
-import { FINISH_THE_JOB_RULE, REPO_IS_SOURCE_RULE, STEPS_PAGE_RULE, VISUAL_FIRST_RULE } from "../inbox/asks.js";
+import { FINISH_THE_JOB_RULE, STEPS_PAGE_RULE, VISUAL_FIRST_RULE } from "../inbox/asks.js";
 import { WORKER_FINISH_RULE, WORKER_TIER_RULE } from "./prompts.js";
 import { deckBriefLine } from "../wakePrompt.js";
+import { wakeRulePointer } from "../wakeRules.js";
 import { mainHost, workerHost } from "../identity.js";
 import { CONTEXT_HEAD, OBJECTIVE_INDEX_HEAD, briefNewestWords, readTicketContext } from "./ticketContext.js";
 import { buildAgentContext, departmentOf } from "./agentContext.js";
@@ -72,6 +73,17 @@ export const worktreeLine = (path: string): string =>
   `Your thread starts in your own worktree ${path}, made for this run from origin/main: work and commit only there (it is your worktree for any worktree step the brief names), never in the repo's shared checkout, whose pre-commit hook refuses a worker's commit.`;
 
 /**
+ * the rules a worker's console protocol pastes, each once: the repo-is-the-source rule is
+ * company rule 2 of the context built by code, so it is not pasted again; the visual-first rule's core is company rule
+ * 5, so its whole text (page shell, checks, the look) is one pointer to GET /api/wake-rules?part=pages, served word for
+ * word; and a rule the manager's brief already holds (a brief that pasted GET /api/worker-rules) is not pasted twice.
+ */
+export function protocolRules(brief: string, base?: string): string[] {
+  const pages = `Pages (company rule 5, whole): ${wakeRulePointer("pages", base)}.`;
+  return [WORKER_FINISH_RULE, WORKER_TIER_RULE, FINISH_THE_JOB_RULE, STEPS_PAGE_RULE, brief.includes(VISUAL_FIRST_RULE) ? "" : pages].filter((r) => r && !brief.includes(r));
+}
+
+/**
  * The first message of the worker's thread, built by code (blueprint step 3): his question, company rules, the department
  * (the row's objective index), then the ticket (deck, context to read first, his newest words, the manager's brief as its
  * detail), then how this worker reports (it has no parent thread). With `repoDir` it reads the index, the context and his
@@ -106,11 +118,6 @@ export function workerMessage(o: { base: string; runId: string; parentRunId: str
     `## Console protocol (child run ${o.runId} of wake ${o.parentRunId}, launched by the console on ${o.where ?? mainHost()})`,
     `You work ticket ${o.ticket}. End every commit message with the trailer line \`Run: ${o.runId}\`.`,
     `Your report goes to the console, not to a parent thread: as your last step PATCH your run: \`curl -sS -X PATCH ${o.base}/api/runs/${o.runId} ${h} -d '{"outcome":"progressed|blocked|monitoring|idle|failed","summary":"${o.ticket} <one line>","endedAt":"<ISO-8601 UTC now>"}'\`.`,
-    WORKER_FINISH_RULE,
-    REPO_IS_SOURCE_RULE,
-    WORKER_TIER_RULE,
-    FINISH_THE_JOB_RULE,
-    STEPS_PAGE_RULE,
-    VISUAL_FIRST_RULE,
+    ...protocolRules(brief, o.base),
   ].join("\n");
 }

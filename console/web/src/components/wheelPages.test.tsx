@@ -248,6 +248,24 @@ describe("the Epic book: a wheel's pages in one tree (blueprint step 9)", () => 
     expect(screen.getByTestId("wheel-pages-book").textContent).toContain("3 live, 1 replaced, 1 no longer served, kept");
   });
 
+  it("hangs pages under their ticket, one node per ticket, a shared page linked from each", () => {
+    const byTicket = [
+      { ...book[0], parent: "ticket:E907-S1", ticket: "Show the gaps", alsoRows: ["E907-S3"] },
+      { ...book[1], parent: "ticket:E907-S3", ticket: "Step four" },
+      { ...book[3], parent: "ticket:E907-S9", ticket: "The new table" },
+      { ...book[2], parent: `${H}:4/` },
+    ];
+    render(<MemoryRouter><WheelPagesTab pages={byTicket} what="objective" /></MemoryRouter>);
+    const tickets = screen.getAllByTestId("wheel-ticket");
+    expect(tickets.map((t) => t.getAttribute("data-row"))).toEqual(["E907-S9", "E907-S3", "E907-S1"]);
+    expect(tickets[0].textContent).toContain("The new table");
+    expect(screen.getAllByTestId("wheel-page").filter((li) => li.getAttribute("data-depth") === "0")).toHaveLength(0);
+    // Gaps hangs once under its own ticket and is linked from E907-S3, saying where it comes from
+    const s3 = within(tickets[1]).getAllByTestId("wheel-page").map((li) => li.querySelector("a")?.textContent ?? "");
+    expect(s3).toEqual([expect.stringContaining("Step four"), expect.stringContaining("from E907-S1")]);
+    expect(within(tickets[0]).getAllByTestId("wheel-page").map((li) => li.getAttribute("data-depth"))).toEqual(["1", "2"]);
+  });
+
   it("loses no page caught in a loop", () => {
     const loop = [
       { ...book[0], parent: `${H}:2/` },

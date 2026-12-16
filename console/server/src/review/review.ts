@@ -310,7 +310,10 @@ export async function checkLive(url: string, commit: string | undefined, d: Live
     const api = githubApiPath(u);
     if (api && (await d.githubApi(api).catch(() => false))) return { ok: true, status: 200 };
   }
-  if (status < 200 || status >= 400) return { ok: false, status, error: `answered ${status}` };
+  // E948-S326: our own console asks for a sign-in (401/403) because the check carries none; the owner opens it signed
+  // in, so it answers for him. Counting it dead refused his E948-S323 Yes three times on 15 Dec ("answered 401").
+  const signIn = own && (status === 401 || status === 403);
+  if (!signIn && (status < 200 || status >= 400)) return { ok: false, status, error: `answered ${status}` };
   const d1 = plan === undefined ? {} : { plan };
   if (wall) return { ok: false, status, error: wall, ...d1 };
   if (commit && own) {
@@ -916,7 +919,10 @@ export function createReview(db: DB, o: ReviewOptions) {
   async function completeRow(id: string, pick: { start?: number[]; park?: number[]; why?: string[]; slot?: string; feedback?: string; now?: boolean; release?: boolean; choice?: string; plan?: string } = {}): Promise<ActionResult> {
     const r = fresh(id);
     const pressed = { what: pick.choice ? `"${decisionWords(pick.choice)}"` : "Mark complete", ...(pick.feedback ? { words: pick.feedback } : {}) };
-    if (!r) return landMoved(id, undefined, { error: 404, code: "not_found", message: "no row in review with that id (the spine moved on)" }, pressed);
+    // E948-S326: a complete press that starts no new work closes the card's own row even when a worker's claim moved
+    // it to active under him (his E905-S405 "Yes: keep it", 15 Dec 20:30Z, was kept as a note only).
+    const held = heldClose(pick);
+    if (!r) return landMoved(id, undefined, { error: 404, code: "not_found", message: "no row in review with that id (the spine moved on)" }, pressed, held);
     const gate = notACard(r);
     if (gate) return gate;
     const item = toItem(r);
@@ -981,7 +987,7 @@ export function createReview(db: DB, o: ReviewOptions) {
         return t;
       },
     );
-    if (!w.ok) return landMoved(id, r, w.result, pressed);
+    if (!w.ok) return landMoved(id, r, w.result, pressed, held);
     o.readModel?.patch({ kind: "review", id, op: "closed" });
     const done: ReviewItem = { ...item, state: "approved", status: `done (approved by ${by} ${new Date().toISOString().slice(0, 10)})`, ...(w.write.sha ? { sha: w.write.sha } : {}), followupRows: made };
     const ready = [...made.filter((m) => m.status === "ready"), ...released.map((ref) => ({ ref, title: `(was waiting on ${r.ref}, now ready)` }))];
@@ -1205,7 +1211,16 @@ export function createReview(db: DB, o: ReviewOptions) {
       return undefined;
     }
   };
-  async function landMoved(id: string, r: ReviewRow | undefined, res: ActionResult, press: { what: string; words?: string }): Promise<ActionResult> {
+  /** the close a complete press carries to a row a claim holds: none when the press starts new work (a plan, a named No). */
+  function heldClose(pick: { choice?: string; plan?: string }): { chose?: string } | undefined {
+    const chose = pick.choice ? decisionWords(pick.choice) : undefined;
+    if (!chose) return {};
+    if (parksPress(chose)) return namedWork(chose) ? undefined : { chose };
+    const keeps = /:\s*(keep|close)\b/i.test(chose);
+    return pick.plan && !keeps && !confirmsCheck(decisionWords(pick.plan), chose) ? undefined : { chose };
+  }
+
+  async function landMoved(id: string, r: ReviewRow | undefined, res: ActionResult, press: { what: string; words?: string }, close?: { chose?: string }): Promise<ActionResult> {
     if (!("error" in res) || !(res.error === 409 || res.error === 404) || !MOVED_ON.test(res.message)) return res;
     const c = r ?? shownCards.get(id) ?? (() => {
       const k = cardFresh(id);
@@ -1218,6 +1233,7 @@ export function createReview(db: DB, o: ReviewOptions) {
     let target = c.ref;
     let targetTitle: string | undefined;
     let was = "";
+    let closed = false;
     const w = await o.writer.edit({
       repoDir: dir,
       path: c.path,
@@ -1244,9 +1260,19 @@ export function createReview(db: DB, o: ReviewOptions) {
           revisit: `${target} next round`,
         });
         if (next === undefined) return { skip: `no Decisions table in ${c.path} to land the press on` };
+        let out = next;
+        // E948-S326: a worker's claim (plain `active`) holds the card's own row: his complete press that starts no
+        // work and names no follow-up closes the row as his own close would, so the card never comes back to him.
+        if (close && target === c.ref && /^active$/i.test(status.trim()) && !(c.suggested ?? []).length) {
+          const e = editRowStatus(out, c.ref, () => `done (approved by ${by} ${date}${close.chose ? `, chose ${close.chose}` : ""})`);
+          if (!("skip" in e)) {
+            out = releaseWaiting(e.text, c.ref, date).text;
+            closed = true;
+          }
+        }
         return {
-          text: next,
-          msg: `Review ${target}: ${by}'s press on ${c.ref}'s card landed here, the card had moved on (${by}, via console)`,
+          text: out,
+          msg: closed ? `Review ${target}: ${by}'s press ${press.what} closed it while a worker held it (${by}, via console)` : `Review ${target}: ${by}'s press on ${c.ref}'s card landed here, the card had moved on (${by}, via console)`,
           body: `${by} pressed ${press.what} on the card "${c.title}" (${c.ref}). Before the press was written, ${c.ref} had moved on: "${status.slice(0, 200)}". The press is not refused: it lands on ${target} as his words, and its owner is woken.\n\nHis words: ${press.what}${press.words ? `: ${press.words}` : ""}`,
         };
       },
@@ -1254,12 +1280,15 @@ export function createReview(db: DB, o: ReviewOptions) {
     if (w.status !== "written") return res;
     o.wrote?.(dir);
     o.readModel?.patch({ kind: "review", id, op: "closed" });
-    const line =
-      target === c.ref
+    const line = closed
+      ? `A worker was checking this card when you pressed. Your answer closed it, and its worker has it.`
+      : target === c.ref
         ? `This card had moved on before your press. Your answer was added to it, and its owner has it.`
         : `This card had been merged into ${targetTitle ? `"${targetTitle.replace(/\.$/, "")}"` : "another card"} before your press. Your answer went there, and its owner has it.`;
     const base: ReviewItem = "item" in res && res.item ? res.item : Array.isArray(c.links) ? toItem(c) : ({ id, title: c.title, ref: c.ref, repo: c.repo, path: c.path, liveUrl: "", links: [] } as unknown as ReviewItem);
-    const item: ReviewItem = { ...base, state: "relaunched", status: was, ...(w.sha ? { sha: w.sha } : {}), movedOn: { ref: target, ...(targetTitle ? { title: targetTitle } : {}), line } };
+    const item: ReviewItem = closed
+      ? { ...base, state: "approved", status: `done (approved by ${by} ${new Date().toISOString().slice(0, 10)}${close?.chose ? `, chose ${close.chose}` : ""})`, ...(w.sha ? { sha: w.sha } : {}), movedOn: { ref: target, line } }
+      : { ...base, state: "relaunched", status: was, ...(w.sha ? { sha: w.sha } : {}), movedOn: { ref: target, ...(targetTitle ? { title: targetTitle } : {}), line } };
     const persona = c.test ? undefined : relaunchTarget(c);
     if (persona && o.cycle) {
       try {
@@ -1267,7 +1296,9 @@ export function createReview(db: DB, o: ReviewOptions) {
           o.cycle.runNowRequest(
             persona,
             {
-              instructions: `${by} pressed ${press.what} on ${c.ref}'s card ("${c.title}"), but ${c.ref} had moved on ("${was.slice(0, 160)}"). The console landed the press on ${target} as his words (Decisions row, commit ${w.sha ?? "written"}). Act on it in ${target}'s round: quote it, answer it on ${target}'s card.${press.words ? ` His words: ${press.words}` : ""}`.slice(0, RELAUNCH_MAX),
+              instructions: closed
+                ? `${by} pressed ${press.what} on ${c.ref}'s card ("${c.title}") while a worker held it ("${was.slice(0, 60)}"). The console closed ${c.ref} on his press (commit ${w.sha ?? "written"}): a worker still on it stops and never sets it back to review.${press.words ? ` His words: ${press.words}` : ""}`.slice(0, RELAUNCH_MAX)
+                : `${by} pressed ${press.what} on ${c.ref}'s card ("${c.title}"), but ${c.ref} had moved on ("${was.slice(0, 160)}"). The console landed the press on ${target} as his words (Decisions row, commit ${w.sha ?? "written"}). Act on it in ${target}'s round: quote it, answer it on ${target}'s card.${press.words ? ` His words: ${press.words}` : ""}`.slice(0, RELAUNCH_MAX),
               instructionsBy: by,
             },
             `review-moved:${id}:${w.sha ?? ""}`,

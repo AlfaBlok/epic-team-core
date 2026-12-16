@@ -48,6 +48,17 @@ describe("T48-S1 checkLive (L-34 gate)", () => {
     expect(seen).toEqual(["http://127.0.0.1:8750/book"]);
   });
 
+  it("E948-S326: a 401/403 from the console's own host is live (it wants his sign-in); elsewhere it is not", async () => {
+    const { f } = web({ "http://127.0.0.1:8750/api/homes/file?x=1": 401, "http://127.0.0.1:8750/locked": 403, "https://other.dev/private": 401, "http://127.0.0.1:8750/gone": 404 });
+    const d: LiveCheckDeps = { fetch: f, localOrigin: "http://127.0.0.1:8750", consoleHosts: ["team.example.com"] };
+    expect(await checkLive("https://team.example.com/api/homes/file?x=1", undefined, d)).toMatchObject({ ok: true, status: 401 });
+    expect(await checkLive("https://team.example.com/locked", undefined, d)).toMatchObject({ ok: true, status: 403 });
+    expect(await checkLive("https://other.dev/private", undefined, d)).toMatchObject({ ok: false, error: "answered 401" });
+    expect(await checkLive("https://team.example.com/gone", undefined, d)).toMatchObject({ ok: false, error: "answered 404" });
+    // a commit on our own host still needs the release that holds it
+    expect((await checkLive("https://team.example.com/locked", "abc1234", { ...d, revision: () => "f8e0f60aaaa", contains: async () => false })).error).toMatch(/merged but not deployed/);
+  });
+
   it("merged but not deployed stays pending: the live release must contain the commit", async () => {
     const { f } = web({ "http://127.0.0.1:8750/book": 200 });
     const d = (rev: string | undefined, contains: boolean): LiveCheckDeps => ({

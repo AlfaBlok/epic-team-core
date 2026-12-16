@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { blueprintDiagram, blueprintRel, parseBlueprint, phoneTwins, readBlueprint, sectionLabels } from "../src/blueprint.js";
+import { blueprintDiagram, blueprintRel, gapMotion, parseBlueprint, phoneTwins, readBlueprint, sectionLabels, ticketState } from "../src/blueprint.js";
 
 // an EpicTeam objective's Blueprint chapter (his 28 Nov 12:47Z words, ^e-497258).
 describe("Blueprint chapter", () => {
@@ -87,5 +87,36 @@ describe("Blueprint chapter", () => {
     fs.writeFileSync(path.join(dir, blueprintRel("kernel")), "# Kernel\n\nSee: docs/blueprint/README.md\n");
     expect(readBlueprint(dir, "kernel")?.engine?.phones).toEqual(["tree.svg"]);
     expect(phoneTwins(path.join(dir, "none"))).toEqual([]);
+  });
+  // Round 2 of the labels, his note 15 Dec: "having a ticket attached, but is the ticket itself moving? ... Yes or no man?"
+  it("says for each gap whether its ticket moves now, the one decision or none", () => {
+    const now = Date.parse("2026-12-16T00:00Z");
+    const tickets = [
+      { repo: "home", id: "E901-S1", status: "active", owner: "run_aaaaaaaa-1 — claimed", last_moved: "2026-12-10" },
+      { repo: "home", id: "E901-S2", status: "review", owner: null, last_moved: "2026-12-15" },
+      { repo: "home", id: "E901-S3", status: "done (approved by Sam 2026-12-14)", owner: null, last_moved: "2026-12-14" },
+      { repo: "home", id: "E901-S4", status: "active", owner: null, last_moved: "2026-12-01" },
+      { repo: "home", id: "E901-S5", status: "draft", owner: null, last_moved: "2026-12-08" },
+    ];
+    const m = gapMotion(
+      [
+        { id: "R1", fix: { ticket: "E901-S1", name: "Worker on it" } },
+        { id: "R2", fix: { ticket: "E901-S2" } },
+        { id: "R3", fix: { ticket: "E901-S3" } },
+        { id: "R4", fix: { ticket: "E901-S4" } },
+        { id: "R5", claim: "No ticket at all", fix: { verdict: "none" } },
+        { id: "R6", fix: { ticket: "E901-S5", decision: "Restart the fix? We recommend yes.", ask: "E901-A1" } },
+      ],
+      { tickets, now, running: (code, owner) => code === "E901-S1" && !!owner, lastStep: (_r, code) => (code === "E901-S1" ? { text: "E901-S1 E902-S4: built it", at: "2026-12-15T23:00:00.000Z" } : undefined) },
+    );
+    expect(m.gaps.map((g) => [g.gap, g.status])).toEqual([["R1", "moving"], ["R2", "you"], ["R3", "hollow"], ["R4", "still"], ["R5", "none"], ["R6", "you"]]);
+    expect(m.answer).toBe("partly");
+    expect(m.counts).toEqual({ moving: 1, you: 2, still: 1, hollow: 1, none: 1 });
+    expect(m.gaps[0]).toMatchObject({ name: "Worker on it", decision: null, tickets: [{ code: "E901-S1", state: "in work", worker: true, last: { text: "built it" } }] });
+    expect(m.gaps[1].decision).toContain("Open its card in your inbox");
+    expect(m.gaps[4].name).toBe("No ticket at all");
+    expect(m.gaps[5]).toMatchObject({ decision: "Restart the fix? We recommend yes.", ask: "E901-A1", tickets: [{ state: "not started", worker: false }] });
+    expect(ticketState("parked by Sam")).toBe("parked");
+    expect(ticketState(undefined)).toBe("not found");
   });
 });

@@ -251,10 +251,34 @@ export interface BlueprintSectionLabel {
   heading: string;
   label: "live" | "in progress" | "planned";
   why: string;
+  /** the open gaps in this section, by id (their plain names and motion come from `motion`) */
+  gaps?: string[];
 }
 export interface BlueprintRead {
   line: string;
   deviations: { gap: string; claim: string; section: string | null; verdict?: string }[];
+}
+/** one ticket under a blueprint gap, as it stands now (round 2 of the blueprint labels) */
+export interface GapTicket {
+  code: string;
+  state: "in work" | "in your review" | "not started" | "waiting" | "parked" | "closed" | "not found";
+  worker: boolean;
+  last?: { text: string; at: string };
+}
+/** one blueprint gap: is it moving, the one decision for him or null, and its tickets now */
+export interface GapMotion {
+  gap: string;
+  name: string;
+  status: "moving" | "you" | "still" | "hollow" | "none";
+  decision: string | null;
+  ask?: string;
+  tickets: GapTicket[];
+}
+export interface BlueprintMotion {
+  at: string;
+  answer: "yes" | "partly" | "no";
+  counts: Record<GapMotion["status"], number>;
+  gaps: GapMotion[];
 }
 export interface ObjectiveBlueprint {
   path: string;
@@ -269,7 +293,7 @@ export interface ObjectiveBlueprint {
    * is this objective's blueprint (the Kernel's), shown whole and open as the one blueprint; `phones`: the diagrams
    * that have a narrow `<name>-phone.<ext>` twin, drawn instead on a phone; `sections`: each section's label, live, in
    * progress or planned, and `read`: delivering or deviating, and where (from docs/blueprint/gaps.json) */
-  engine?: { path: string; text: string; own?: true; phones?: string[]; sections?: BlueprintSectionLabel[]; read?: BlueprintRead };
+  engine?: { path: string; text: string; own?: true; phones?: string[]; sections?: BlueprintSectionLabel[]; read?: BlueprintRead; motion?: BlueprintMotion };
 }
 export interface WheelPlan {
   id: string;

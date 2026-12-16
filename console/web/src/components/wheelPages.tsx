@@ -33,7 +33,7 @@ export function WheelPagesTab({ pages, loading, what, files }: { pages: PageView
       </p>
       {booked && pages.length > 0 && (
         <p className="text-xs text-muted-foreground" data-testid="wheel-pages-book">
-          One tree, each page under the page it grew from: {c.live} live
+          One tree, each page under its ticket: {c.live} live
           {c.superseded > 0 && `, ${c.superseded} replaced`}
           {c.deprecated > 0 && `, ${c.deprecated} no longer served, kept`}.
         </p>
@@ -41,7 +41,7 @@ export function WheelPagesTab({ pages, loading, what, files }: { pages: PageView
       {tree.length > 0 && (
         <ul className="divide-y rounded-xl border bg-card" data-testid="wheel-pages-tree">
           {tree.map((n) => (
-            <BookItem key={n.page.url} n={n} depth={0} />
+            <BookItem key={n.page?.url ?? `ticket:${n.ticket?.row}`} n={n} depth={0} />
           ))}
         </ul>
       )}
@@ -50,11 +50,13 @@ export function WheelPagesTab({ pages, loading, what, files }: { pages: PageView
   );
 }
 
-/** one page of the Epic book and its children below it, indented; a replaced or unserved page is kept, muted, saying why. */
+/** one node of the Epic book, a ticket or a page, and its children below it, indented; a replaced or unserved page is
+ * kept, muted, saying why; a page another ticket made says so. */
 function BookItem({ n, depth }: { n: BookNode<PageView>; depth: number }) {
-  const p = n.page;
+  if (n.ticket) return <TicketItem n={n} ticket={n.ticket} depth={depth} />;
+  const p = n.page!;
   const off = p.status === "superseded" || p.status === "deprecated";
-  const note = p.status === "superseded" ? "replaced" : p.status === "deprecated" ? "no longer served" : "";
+  const note = p.status === "superseded" ? "replaced" : p.status === "deprecated" ? "no longer served" : n.shared ? `from ${p.row}` : "";
   return (
     <li className="min-w-0" data-testid="wheel-page" data-status={p.status ?? "live"} data-depth={depth}>
       <a
@@ -72,13 +74,31 @@ function BookItem({ n, depth }: { n: BookNode<PageView>; depth: number }) {
         <span className="shrink-0 text-xs tabular-nums text-muted-foreground">{p.row}</span>
         <ExternalLink className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
       </a>
-      {n.children.length > 0 && (
-        <ul className="divide-y border-t">
-          {n.children.map((c) => (
-            <BookItem key={c.page.url} n={c} depth={depth + 1} />
-          ))}
-        </ul>
-      )}
+      <BookChildren n={n} depth={depth} />
+    </li>
+  );
+}
+
+function BookChildren({ n, depth }: { n: BookNode<PageView>; depth: number }) {
+  if (!n.children.length) return null;
+  return (
+    <ul className="divide-y border-t">
+      {n.children.map((c) => (
+        <BookItem key={`${c.shared ? "shared:" : ""}${c.page?.url ?? `ticket:${c.ticket?.row}`}`} n={c} depth={depth + 1} />
+      ))}
+    </ul>
+  );
+}
+
+/** a ticket of the objective: its title and code, its pages under it. */
+function TicketItem({ n, ticket, depth }: { n: BookNode<PageView>; ticket: { row: string; title: string }; depth: number }) {
+  return (
+    <li className="min-w-0" data-testid="wheel-ticket" data-row={ticket.row} data-depth={depth}>
+      <div className="flex min-h-11 min-w-0 items-center gap-3 py-2.5 pr-3" style={{ paddingLeft: `${12 + Math.min(depth, 4) * 16}px` }}>
+        <span className="min-w-0 flex-1 text-sm font-medium text-foreground [overflow-wrap:anywhere]">{ticket.title}</span>
+        <span className="shrink-0 text-xs tabular-nums text-muted-foreground">{ticket.row}</span>
+      </div>
+      <BookChildren n={n} depth={depth} />
     </li>
   );
 }
