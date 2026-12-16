@@ -33,7 +33,7 @@ const tk = (p: Partial<Ticket> = {}): Ticket => ({
   ...p,
 });
 
-function rig(start = T0, topicOf?: (r: { title: string }) => string) {
+function rig(start = T0, topicOf?: (r: { title: string }) => string, inScope?: (t: Ticket) => boolean) {
   const db = openDb(":memory:");
   let now = start;
   const clock = () => new Date(now);
@@ -55,6 +55,7 @@ function rig(start = T0, topicOf?: (r: { title: string }) => string) {
     refresh: async (t: QueueTicket) => void s.refreshed.push(t.id),
     wake: async (t: QueueTicket, text: string, key: string) => void s.woke.push({ id: t.id, text, key }),
     now: clock,
+    ...(inScope ? { inScope } : {}),
   });
   // deadline actions run behind the pass; the rig waits for them so each step reads what they did
   const tick = watch.tick;
@@ -245,6 +246,26 @@ describe("the ticket watcher (E948-S294)", () => {
     r.at(60);
     expect((await r.watch.tick()).retried).toBe(0);
     expect(r.queue.get(K)!.inboxAt).toBe(new Date(T0 + 22 * 60_000).toISOString());
+  });
+
+  it("a request of his filed on another world's row is followed to his inbox, never left at received", async () => {
+    // filed by the desk, its card reached him in 25 minutes, yet the watcher skipped its row (another world, not the
+    // home world) and read it lost after three retries
+    const home = (t: Ticket) => !t.world || t.world === "home";
+    const r = rig(T0, undefined, home);
+    const ix = tk({ repo: "fleet", id: "E907-S3", world: "fleet", title: "URGENT: his laptop app cannot reach the servers (request dx_00000003)" });
+    r.s.tickets = [ix, tk({ repo: "fleet", id: "E907-S4", world: "fleet", title: "URGENT: another world's own row (request dx_00000004)" })];
+    r.queue.file({ repo: "fleet", code: "E907-S3", title: ix.title!, urgent: true, requestIds: ["dx_00000003"] });
+    await r.watch.tick();
+    expect(r.queue.get("fleet/E907-S4")).toBeUndefined(); // the scope still decides what is filed
+    r.s.tickets[0] = { ...ix, state: "review", status: "review" };
+    r.at(5);
+    await r.watch.tick();
+    expect(r.queue.get("fleet/E907-S3")!.state).toBe("answer_ready");
+    r.s.cards.set("fleet/E907-S3", { id: "rv_9", inInbox: true });
+    r.at(6);
+    await r.watch.tick();
+    expect(r.queue.get("fleet/E907-S3")).toMatchObject({ state: "in_inbox", inboxAt: new Date(T0 + 6 * 60_000).toISOString() });
   });
 
   it("closes a ticket whose row closed, or whose row is gone from the index", async () => {

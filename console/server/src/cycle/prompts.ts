@@ -96,9 +96,16 @@ export const OUTCOME_LOG_RULE =
   "Log your outcomes in your finishing run PATCH: add `\"outcomes\": [{\"kind\": \"delivered|learning|merged|folded|superseded|released|fixed|asked|other\", \"text\": \"<one plain line: what is now true>\", \"row\": \"<row code>\", \"link\": \"<live URL or card>\", \"goalRow\": \"<goal-set row it turned green, when known>\"}]` " +
   "(one entry per real outcome, none for a wake that changed nothing; the console writes them into the repo's docs/outcomes/ and the Outcomes page shows them).";
 
+/** An answer once sat 50 min in monitoring on a parked step while the owner asked where it was.
+ * A finished answer reaches the owner's inbox at once; what still waits is a ✗ line on its card. */
+export const FINISHED_ANSWER_RULE =
+  "A finished answer never waits: once the answer, page or result he asked for is ready, set the row to `review` with its card in this turn, " +
+  "with one ✗ line for each part that still waits (a link, a copy, a later or parked step); `monitoring` only when nothing is ready for him to open yet.";
+
 export const WORKER_FINISH_RULE =
   "Finish the step in this turn. Never end a turn planning to act later. If a step needs a time window or something not yet available, " +
   "PATCH your run `outcome: monitoring` with `nextCheckAt: <ISO UTC>` (what you wait for in the summary) and stop; `blocked` only for an open ask code. " +
+  FINISHED_ANSWER_RULE + " " +
   "A Team Browser `HELD: <egress> offline` result: do not retry; finish the rest, then end `outcome: monitoring` with `heldOn: \"egress:<name>\"`. " +
   ROW_CLOSE_RULE +
   ` ${CLAIM_RULE} ${OUTCOME_LOG_RULE}`;
@@ -359,6 +366,7 @@ export function wakeProtocol(o: {
     "",
     `E. Finish (exactly once, also on failure, as your last step). Every wake ends with a step done; \`blocked\` only citing an open ask-tier code (${ownerName()} must act);`,
     "   `monitoring` when nothing is to do until a time or a condition (a hold, a window): add `nextCheckAt` (and `until` if known).",
+    `   ${FINISHED_ANSWER_RULE}`,
     `   ${WAKE_ENDING_RULE}`,
     `   ${LEFT_READY_RULE}`,
     `   \`curl -sS -X PATCH ${base}/api/runs/${run.id} ${h} -d ${j({ outcome: "progressed|blocked|monitoring|idle|failed", summary: "<one line>", endedAt: "<ISO-8601 UTC now>" })}\``,

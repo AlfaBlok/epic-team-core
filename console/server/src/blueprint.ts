@@ -126,12 +126,15 @@ export function ticketState(status: string | null | undefined): GapTicket["state
  * each gap of gaps.json and whether its ticket is moving right now, read at the moment the tab opens: the ticket index for
  * the ticket's state, the console's running runs for a worker, the newest commit naming the row for its last change.
  */
-export function gapMotion(gaps: { id: string; claim?: string; fix?: Record<string, unknown> }[], deps: MotionDeps): BlueprintMotion {
+export function gapMotion(gaps: { id: string; claim?: string; instead?: string; fix?: Record<string, unknown> }[], deps: MotionDeps): BlueprintMotion {
   const now = deps.now ?? Date.now();
   const out: GapMotion[] = [];
   for (const g of gaps) {
     const fix = g.fix ?? {};
-    const codes = String(fix.ticket ?? "").match(/\b[A-Z][A-Z0-9]*-S\d+\b/g) ?? [];
+    // its plan's ticket, else (his note 16 Dec, "unstick it please") the rows its own status line names, so no gap that names its
+    // row reads "nobody on it"
+    const ROW = /\b[A-Z][A-Z0-9]*-S\d+\b/g;
+    const codes = [...new Set(String(fix.ticket ?? "").match(ROW) ?? (typeof g.instead === "string" ? g.instead.match(ROW) : null) ?? [])];
     const tickets: GapTicket[] = codes.map((code) => {
       const t = deps.tickets.find((x) => x.id.toUpperCase() === code) ?? undefined;
       const state = ticketState(t?.status ?? t?.state);
@@ -179,7 +182,7 @@ export function gapMotion(gaps: { id: string; claim?: string; fix?: Record<strin
 export function blueprintMotion(dir: string, deps: MotionDeps): BlueprintMotion | undefined {
   try {
     const doc = JSON.parse(fs.readFileSync(path.join(dir, GAPS_FILE), "utf8")) as { gaps?: unknown; closed?: unknown };
-    const gaps = Array.isArray(doc.gaps) ? (doc.gaps as { id: string; claim?: string; fix?: Record<string, unknown> }[]).filter((g) => g && typeof g.id === "string") : [];
+    const gaps = Array.isArray(doc.gaps) ? (doc.gaps as { id: string; claim?: string; instead?: string; fix?: Record<string, unknown> }[]).filter((g) => g && typeof g.id === "string") : [];
     // the gaps the team closed, by their plain name: work that moved, beside the work that has not
     const closed = (Array.isArray(doc.closed) ? (doc.closed as { id?: unknown; name?: unknown; plan?: unknown }[]) : [])
       .filter((c) => c && typeof c.id === "string" && typeof c.name === "string")

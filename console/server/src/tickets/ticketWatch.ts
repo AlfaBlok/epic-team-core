@@ -82,7 +82,8 @@ export interface TicketWatchDeps {
    */
   reopen?: (t: QueueTicket, why: string) => Promise<boolean | unknown>;
   now?: () => Date;
-  /** the tickets this console watches (its home world's: only its inbox is read); every ticket when absent. */
+  /** the rows this console files as tickets (its home world's: only its inbox is read); every row when absent. A ticket
+   * already in the queue (a request of his filed on another world's row) is followed whatever its world. */
   inScope?: (t: Ticket) => boolean;
   /** reconcile tickets made or moved this many days back (3). */
   days?: number;
@@ -556,7 +557,11 @@ export function createTicketWatch(d: TicketWatchDeps) {
             else if (indexed.has(m.split("/")[0]) && at.getTime() - Date.parse(had.filedAt) >= GONE_GRACE_MS) seen.push({ key: m, state: "closed" });
             continue;
           }
-          if (d.inScope && !d.inScope(t)) continue;
+          // the scope decides which rows the watcher files, never which filed tickets it follows: an urgent request of his filed
+          // on a row of another world's repo was skipped here every pass, so its card reached him in 25 minutes while the
+          // ticket stood at "received", took three retries, went on the stuck list and read lost. The ticket's own row is
+          // always read; a folded member of another world still is not.
+          if (d.inScope && !d.inScope(t) && m !== had.id) continue;
           const run = d.runOf(t.repo, t.id);
           seen.push({ key: m, t, card, run, state: observedState(t, card, run, at.getTime()) });
         }

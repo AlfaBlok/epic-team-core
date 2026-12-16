@@ -112,7 +112,7 @@ export function parseFollowups(cell: string | undefined): FollowupsCell {
     if (s) {
       const [title, ...why] = s[2].split(WHY);
       const w = why.join(" — ").trim();
-      if (title.trim()) out.suggested.push({ title: title.trim(), ...(w ? { why: w } : {}), recommend: /^park/i.test(s[1]) ? "park" : "start" });
+      if (title.trim() && !/^none\.?$/i.test(title.trim())) out.suggested.push({ title: title.trim(), ...(w ? { why: w } : {}), recommend: /^park/i.test(s[1]) ? "park" : "start" });
       continue;
     }
     for (const c of item.replace(/^started\s*:?\s*/i, "").matchAll(CODE_COVERS)) {

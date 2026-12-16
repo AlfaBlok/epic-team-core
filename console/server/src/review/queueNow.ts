@@ -113,6 +113,8 @@ export function urgentLine(r: QueueRow, owner: string = ownerName(), now: Date =
       ? `URGENT: ${owner} asked for this as urgent. Its card was due in his inbox at ${at}Z and is late now. `
       : `URGENT: ${owner} asked for this as urgent. Its card is due in his inbox by ${at}Z, at most 30 minutes after he asked. `) +
     `Put the first finished answer he can open (what you found or fixed so far, live) on its card ${late ? "first, before anything else" : "by then"}, and carry what is left as its follow-up on that card; never hold it back for the whole build. ` +
+    // an urgent worker that found another row already held the fix set a dated wait, and its card came 66 minutes late
+    `If another row or worker already holds the fix, never wait on it: put what you found on this card now and name that row as its follow-up. ` +
     `If even a first answer cannot reach him ${late ? "within 10 minutes" : `by ${at}Z`}, write the row's Next Action as \`late: <why, in one plain line>\` now: his Urgent card shows that reason.`
   );
 }

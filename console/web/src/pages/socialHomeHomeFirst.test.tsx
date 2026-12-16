@@ -97,18 +97,20 @@ describe("T60-S10 the SocialApp home: Home first, campaigns by project, widgets 
     // objective row under one Objectives heading, named Product: goal, opening its objective page
     await waitFor(() => expect(within(pinned).getAllByTestId("sidebar-set").map((a) => a.dataset.set)).toEqual(["m-z1", "m-z2", "m-e1"]));
     expect(within(pinned).getAllByTestId("sidebar-set-wheel")).toHaveLength(3);
-    expect(within(pinned).getByTestId("sidebar-objectives-heading").textContent).toBe("Objectives");
+    expect(within(pinned).getByTestId("sidebar-goal-sets-all").textContent).toContain("Objectives");
     const first = within(pinned).getAllByTestId("sidebar-set-link")[0];
     expect(first.getAttribute("href")).toBe("/milestones/m-z1");
     expect(within(first).getByTestId("objective-product").textContent).toContain("Social");
     expect(within(first).getByTestId("objective-goal").textContent).toBe("Memory testers");
     expect(within(pinned).getByTestId("sidebar-add-campaign").textContent).toContain("Add objective");
-    expect(within(pinned).getByTestId("sidebar-objectives-heading").textContent).not.toMatch(/campaign/i);
+    expect(within(pinned).getByTestId("sidebar-goal-sets-all").textContent).not.toMatch(/campaign/i);
     expect(main.compareDocumentPosition(pinned) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     // the old social-only parts are gone: no More fold, no project groups, no home-world objectives, no other goals
     expect(screen.queryByTestId("sidebar-more-toggle")).toBeNull();
     expect(screen.queryByTestId("project-groups")).toBeNull();
-    expect(screen.queryByTestId("sidebar-goal-sets")).toBeNull();
+    // one objective list: the social entries are drawn by the console skin's own list, once, never a second one
+    expect(screen.getAllByTestId("sidebar-goal-sets")).toHaveLength(1);
+    expect(pinned.contains(screen.getByTestId("sidebar-goal-sets"))).toBe(true);
     expect(screen.queryByTestId("sidebar-milestones")).toBeNull();
     // Tools after the campaigns, folded, with the social pages in it
     const tools = screen.getByTestId("nav-pages-toggle");

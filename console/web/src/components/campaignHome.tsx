@@ -1,6 +1,6 @@
 import { Plus } from "lucide-react";
 import { useMemo } from "react";
-import { NavLink, useLocation } from "react-router-dom";
+import { NavLink } from "react-router-dom";
 import { api, type Milestone } from "@/api";
 import type { CampaignCard } from "@/api/campaign-types";
 import type { ScorecardNode, ScorecardRow, ScorecardRowState } from "@/api/pursuit-types";
@@ -15,10 +15,9 @@ import { useSnoozes } from "@/lib/snooze";
 import { statusOf } from "@/lib/status";
 import { cn } from "@/lib/utils";
 import { brandOfRepo } from "@/lib/project";
-import { SidebarObjective, topObjectives, useSetInbox } from "@/components/goalSets";
+import { SidebarGoalSetsOf, topObjectives, useSetInbox } from "@/components/goalSets";
 import { useGoalSetsLite } from "@/components/goalRing";
-import { SCORECARDS_PATH, scorecardHref } from "@/lib/scorecards";
-import { SET_NAME } from "@/lib/scorecards";
+import { scorecardHref } from "@/lib/scorecards";
 import { useSkin } from "@/lib/skin";
 import { BriefingsList } from "@/components/briefingsPage";
 import { DESK_ENTRY, DirectoryBody, sidebarEntries, socialHref } from "@/voice/PhoneDirectory";
@@ -149,35 +148,36 @@ export function CampaignRing({ metric, size = 30 }: { metric: Metric | null | un
 }
 
 /**
- * the sidebar's objectives (social skin), drawn by the very row the console skin's objectives use (SidebarObjective): his
- * 28 Nov words, "every entry of the sidebar is identical in structure ... Single schema per app. Single UX per app"
- * (Log/2026-11-28.md#^e-483365) and "let's just call them objectives" (^e-497258). One heading, one entry type, each
- * opening its objective page with this app's chapters.
+ * the social skin's sidebar entries, drawn by the console skin's own objective list (SidebarGoalSetsOf): his 28 Nov
+ * words, "every entry of the sidebar is identical in structure ... Single schema per app. Single UX per app"
+ * (Log/2026-11-28.md#^e-483365) and "let's just call them objectives" (^e-497258). This part only feeds it: the app's
+ * objectives (or, in a world whose config names none, its campaigns as objective nodes) and their pills; one list
+ * component, one heading, one entry row, one Add objective (the second sidebar list retired).
  */
-export function SidebarCampaigns({ onNavigate }: { onNavigate?: () => void }) {
+export function SocialSidebarEntries({ onNavigate }: { onNavigate?: () => void }) {
   const { nodes, countFor, read, configured } = useCampaignHome();
-  const { pathname } = useLocation();
+  const sets = useGoalSetsLite();
   if (!read) return null;
-  const base = configured ? `/${SCORECARDS_PATH}/` : "/milestones/";
-  const activeId = pathname.startsWith(base) ? decodeURIComponent(pathname.slice(base.length).split(/[/?]/)[0] ?? "") : undefined;
   return (
-    <div className="grid min-w-0 grid-cols-1 gap-1" data-testid="sidebar-campaigns">
-      {nodes.length > 0 && <div className="px-2.5 pb-0.5 text-xs font-medium text-muted-foreground" data-testid="sidebar-objectives-heading">{SET_NAME.many}</div>}
-      {nodes.length > 0 && <ul className="grid min-w-0 gap-1" data-testid="sidebar-objectives">
-        {nodes.map((n) => (
-          <SidebarObjective key={n.id} n={n} countFor={countFor} onNavigate={onNavigate} activeId={activeId} {...(configured ? {} : { href: `/milestones/${n.id}`, inboxHref: `/milestones/${n.id}?tab=waiting` })} />
-        ))}
-      </ul>}
-      <NavLink to="/campaigns/new" onClick={onNavigate} className="flex items-center gap-2 rounded-md px-2.5 py-1.5 text-sm text-muted-foreground hover:bg-accent/60 hover:text-foreground" data-testid="sidebar-add-campaign">
-        <Plus className="h-4 w-4" />
-        Add objective
-      </NavLink>
+    <div className="grid min-w-0 grid-cols-1" data-testid="sidebar-campaigns">
+      <SidebarGoalSetsOf
+        data={sets.data}
+        onNavigate={onNavigate}
+        products={false}
+        entries={{ nodes, countFor, allTo: "/", ...(configured ? {} : { hrefOf: (n: ScorecardNode) => `/milestones/${n.id}` }) }}
+        footer={
+          <NavLink to="/campaigns/new" onClick={onNavigate} className="flex items-center gap-2 rounded-md px-2.5 py-1.5 text-sm text-muted-foreground hover:bg-accent/60 hover:text-foreground" data-testid="sidebar-add-campaign">
+            <Plus className="h-4 w-4" />
+            Add objective
+          </NavLink>
+        }
+      />
     </div>
   );
 }
 
 /**
- * the social skin's phone directory lines : the Team desk manager, then exactly the entries SidebarCampaigns draws
+ * the social skin's phone directory lines : the Team desk manager, then exactly the entries SocialSidebarEntries feeds the sidebar
  * (the same useCampaignHome list and the same pages), one manager each, nothing else.
  */
 export function SocialDirectory({ canCall }: { canCall: boolean }) {

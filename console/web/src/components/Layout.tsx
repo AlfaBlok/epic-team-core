@@ -54,7 +54,8 @@ import { FoldChevron } from "@/components/foldChevron";
 const MilestoneDialog = lazyPage(() => import("@/components/dialogs"), "MilestoneDialog", null);
 // the objectives list and the social campaigns list are their own scripts (lib/sidebarScripts.ts).
 const SidebarGoalSetsOf = keptPart(loadGoalSets, "SidebarGoalSetsOf");
-const SidebarCampaigns = keptPart(loadCampaignHome, "SidebarCampaigns");
+// the social skin feeds its entries to that same list (one kind of sidebar entry).
+const SocialSidebarEntries = keptPart(loadCampaignHome, "SocialSidebarEntries");
 // a goal no objective holds yet: the same entry an objective has (one kind of sidebar entry).
 const SidebarGoal = keptPart(loadGoalSets, "SidebarGoal");
 
@@ -334,7 +335,7 @@ export function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
   const menu = (
     <>
       {campaigns ? (
-        <SidebarCampaigns onNavigate={onNavigate} />
+        <SocialSidebarEntries onNavigate={onNavigate} />
       ) : hasObjectives ? (
         <>
           <SidebarGoalSetsOf

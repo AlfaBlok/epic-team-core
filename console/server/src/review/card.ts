@@ -249,7 +249,8 @@ function nextOf(item: string): NextStep | undefined {
   const m = /^(start(?: now)?|park|propose[sd]?|on|off)\s*:?\s+(.+)$/i.exec(t);
   const body = m ? m[2] : t;
   const [title, ...rest] = body.split(WHY);
-  if (!title?.trim()) return undefined;
+  // `start: none` names no step: it once became a ready row titled "none"
+  if (!title?.trim() || /^none\.?$/i.test(title.trim())) return undefined;
   // `— in:` names the goal it goes to, `— words: "…"` the owner's words it answers
   let target: string | undefined;
   let quote: string | undefined;
@@ -322,7 +323,7 @@ export function parseCard(text: string): CardFields | undefined {
     if (!key || key === "skip") continue;
     any = true;
     const v = unquote(kv[2]);
-    if (key === "next" && /^none\.?$/i.test(v)) {
+    if (key === "next" && /^(?:(?:start|park)\s*:?\s*)?none\.?$/i.test(v)) {
       out.nextNone = true;
       continue;
     }

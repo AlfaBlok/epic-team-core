@@ -1112,26 +1112,37 @@ export function SidebarGoalSetsOf({
   onNavigate,
   footer,
   products = true,
+  entries,
 }: {
   data: ScorecardsBody | undefined;
   onNavigate?: () => void;
   footer?: ReactNode;
   /** the Products link (the social skin keeps it; the console's sidebar dropped it). */
   products?: boolean;
+  /**
+   * another app's entries (the social skin: its objectives, or a world whose config names none, its campaigns as
+   * objective nodes), drawn by this same list (the owner's 28 Nov words "every entry of the sidebar is identical in
+   * structure ... Single UX per app", ^e-483365): one kind of sidebar entry for every app. `hrefOf` opens an entry
+   * that is not a config objective on its own page; `allTo` is where the Objectives heading opens.
+   */
+  entries?: { nodes: ScorecardNode[]; countFor: (id: string) => { ask: number; review: number }; hrefOf?: (n: ScorecardNode) => string; allTo?: string };
 }) {
-  const { countFor, rows } = useSetInbox(data);
+  const inbox = useSetInbox(data);
+  const { rows } = inbox;
+  const countFor = entries?.countFor ?? inbox.countFor;
   const { pathname } = useLocation();
-  const activeId = pathname.startsWith(`/${SCORECARDS_PATH}/`) ? decodeURIComponent(pathname.slice(SCORECARDS_PATH.length + 2).split("/")[0]) : undefined;
+  const own = entries?.hrefOf && pathname.startsWith("/milestones/") ? "/milestones/" : `/${SCORECARDS_PATH}/`;
+  const activeId = pathname.startsWith(own) ? decodeURIComponent(pathname.slice(own.length).split(/[/?]/)[0] ?? "") : undefined;
   // the one list the phone directory reads too (sidebarObjectives), in his order.
-  const top = sidebarObjectives(data?.nodes);
-  if (!top.length) return null;
+  const top = entries ? entries.nodes : sidebarObjectives(data?.nodes);
+  if (!top.length && !entries) return null;
   const asks = rows.filter((r) => r.kind === "ask").length;
   const reviews = rows.length - asks;
   const krs = top.flatMap(keyResultsOf);
   return (
     <div className="grid min-w-0 grid-cols-1 gap-1" data-testid="sidebar-goal-sets">
       <NavLink
-        to={`/${SCORECARDS_PATH}`}
+        to={entries?.allTo ?? `/${SCORECARDS_PATH}`}
         end
         onClick={onNavigate}
         className={({ isActive }) => cn("mt-1 flex min-w-0 items-center gap-2 rounded-md border px-2.5 py-2 text-sm", isActive ? "bg-card font-semibold text-foreground shadow-sm ring-1 ring-border" : "bg-card/60 font-semibold text-foreground hover:bg-accent/60")}
@@ -1148,7 +1159,7 @@ export function SidebarGoalSetsOf({
         {/* one plain list in his order, no groups (the owner, 1 Dec, call_8d4702cf: "can we get rid of the groupings? ...
             I just want to have the sidebar and have a simple list"), unnumbered (he picked A, "lose the one, two, three") */}
         {top.map((n) => (
-          <SidebarObjective key={n.id} n={n} countFor={countFor} onNavigate={onNavigate} activeId={activeId} />
+          <SidebarObjective key={n.id} n={n} countFor={countFor} onNavigate={onNavigate} activeId={activeId} {...(entries?.hrefOf ? { href: entries.hrefOf(n), inboxHref: `${entries.hrefOf(n)}?tab=waiting` } : {})} />
         ))}
       </ul>
       {footer}

@@ -118,6 +118,9 @@ describe("Blueprint chapter", () => {
     expect(m.gaps[1].decision).toBe("Does it now hold that r2? Answer yes or no on its card in your inbox.");
     expect(m.gaps[5].name).toBe("No ticket at all");
     expect(m.gaps[6]).toMatchObject({ decision: "Restart the fix? We recommend yes.", ask: "E901-A1", tickets: [{ state: "not started", worker: false }] });
+    // his note 16 Dec: a gap with no plan ticket reads the rows its own status names, never "nobody on it"
+    const own = gapMotion([{ id: "R20", instead: "amber: built 15 Dec (E901-S3): ranks wake by order", fix: { verdict: "none" } }], { tickets, now, running: () => false, lastStep: () => undefined });
+    expect(own.gaps[0]).toMatchObject({ status: "hollow", tickets: [{ code: "E901-S3", state: "closed" }] });
     expect(ticketState("parked by Sam")).toBe("parked");
     expect(ticketState(undefined)).toBe("not found");
   });
