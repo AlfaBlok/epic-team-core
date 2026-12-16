@@ -38,9 +38,10 @@ export function plainTitle(card: string | undefined, rowTitle: string | undefine
 export const CALL_WHOLE_LEAD = "Every word of this call";
 // the console's own lines, the same list as the hosted check (scripts/request_rows.py NOT_HIS): the files notice before his
 // voice note (the note is the request), a sign-up notice, the old call record ("Record only"; a whole-call post, whose second
-// line starts CALL_WHOLE_LEAD, is his request) and the after-call check
+// line starts CALL_WHOLE_LEAD, is his request), the after-call check and a card note shown in his chat (the card's
+// press already carries it to its row)
 const NOT_HIS =
-  /^\s*(?:↔|🗂|\[[a-z][a-z -]*\]|From the E\d+-S\d+ worker|❓ Mac ticket question|Files for my voice note, which follows|New sign-up on |📞 Call with the desk(?![^\n]*\nEvery word of this call)|📞 After the call|EpicTeam call \(voice call with the desk)/;
+  /^\s*(?:↔|🎙 Your note on a card \(|🗂|\[[a-z][a-z -]*\]|From the E\d+-S\d+ worker|❓ Mac ticket question|Files for my voice note, which follows|New sign-up on |📞 Call with the desk(?![^\n]*\nEvery word of this call)|📞 After the call|EpicTeam call \(voice call with the desk)/;
 
 /**
  * a user-role line in his desk chat that the console wrote, not him (E942-S173, the E942-S141 audit: of 778 chat lines in 72 h

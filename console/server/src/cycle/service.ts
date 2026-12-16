@@ -190,7 +190,8 @@ export interface CycleOptions {
    * the milestone's objectives below green (docs/pursuits.json): `section` goes into the Delivery Manager's wake,
    * `idle` names the ones with nothing moving; while one is idle the cadence wake is never skipped as "nothing new".
    */
-  objectives?: (m: Milestone) => Promise<{ section?: string; idle: string[] }>;
+  /** a manager wake's objectives below green; `objective` limits it to its own (the life cycle). */
+  objectives?: (m: Milestone, objective?: string) => Promise<{ section?: string; idle: string[] }>;
   /**
    * the owner's objectives, his order, live (objectives.ts): `block` opens every wake prompt of the milestone,
    * `line` rides in the first worker rule of every brief. Undefined: another world's milestone (none).
@@ -2502,7 +2503,10 @@ export function createCycle(db: DB, store: Store, o: CycleOptions) {
     const inbox = wide && o.deskInbox ? await o.deskInbox(m).catch(() => undefined) : undefined;
     const questions = isDeliveryManager(p.name) && o.deskQuestions ? await o.deskQuestions(m, jobBase ?? baseFor(p.host)).catch(() => undefined) : undefined;
     const launch = wide && o.launchDrafts ? await o.launchDrafts(m).catch(() => undefined) : undefined;
-    const objectives = wide && o.objectives ? (await o.objectives(m).catch(() => undefined))?.section : undefined;
+    // the life cycle: every manager wake reads its objectives' key results, a wake on its own objective (a scoped
+    // Delivery Manager, an Objective manager) its own one: it never stops on "no ready row" while a key result is stalled
+    const lifeOf = a.objective && (isDeliveryManager(p.name) || isObjectiveManager(p.name)) ? a.objective : undefined;
+    const objectives = (wide || lifeOf) && o.objectives ? (await o.objectives(m, wide ? undefined : lifeOf).catch(() => undefined))?.section : undefined;
     const services = o.teamServices ? await o.teamServices(p, run.id).catch(() => undefined) : undefined;
     const owned = o.ownerObjectives ? await o.ownerObjectives(m).catch(() => undefined) : undefined;
     const map = o.totemMap ? await o.totemMap(m, a.objective).catch(() => undefined) : undefined;
@@ -2523,7 +2527,7 @@ export function createCycle(db: DB, store: Store, o: CycleOptions) {
         ? "\n\n" +
           (managerOn && isDeliveryManager(p.name)
             ? deliverySection(a.objective, mine)
-            : objectiveSection(a.objective, mine, isDeliveryManager(p.name) || isObjectiveManager(p.name), m.repo && otherManagerOn(a) ? `${m.repo}: ${m.path}` : undefined) + (isObjectiveManager(p.name) ? "\n- Wherever this section says start a worker or restart a row: you set the ticket ready, and the objective's Delivery Manager starts its worker (blueprint step 8). You never start one yourself." : ""))
+            : objectiveSection(a.objective, mine, isDeliveryManager(p.name) || isObjectiveManager(p.name), m.repo && otherManagerOn(a) ? `${m.repo}: ${m.path}` : undefined) + (isObjectiveManager(p.name) ? "\n- The step you build for a stalled key result you write ready and start yourself the same wake (`kr_orphans.py write ... --start`, root L-103: \"is there anything I can dispatch to move things along to get to green?\"). Every other ready ticket the objective's Delivery Manager starts." : ""))
         : "") +
       (owned?.block ? "\n\n" + owned.block : "") +
       (map ? "\n\n" + map : "") +

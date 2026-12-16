@@ -21,6 +21,7 @@ import { splitSince } from "./since.js";
 import { WORDS_FILE, CONTEXT_MARKER, objectivesContext, readHisWords } from "./hisObjectives.js";
 import { OBJECTIVE_NAME_RULE, type ObjectivesInput } from "../objectives.js";
 import { LONG_NOTE_CHARS, POINTS_BACK_HEAD, TWO_PASS_HEAD, voiceNotePage } from "./voiceNotes.js";
+import { CARD_NOTE_HEAD, SPILL_HEAD } from "../voice/spill.js";
 import { homeOrg, homeRepo, homeWorld, mainHost, memoryName, ownerName, socialWorld, workerHost, socialProduct } from "../identity.js";
 import { scopeContext, type ScopeObjective } from "../cycle/agentContext.js";
 
@@ -175,6 +176,9 @@ export const QUEUE_STUCK_HEAD = "[console] re-sent from a stuck T3 queue";
 export const OUTBOX_BATCH_MAX = 60_000;
 /** the head of one desk message that carries several console lines held while the desk was busy. */
 export const OUTBOX_BATCH_HEAD = "[console lines] held while you were busy";
+
+/** held lines that carry his own words (a card note shown in his chat, the rest of a voice note): never batched. */
+export const soloLine = (text: string): boolean => text.startsWith(CARD_NOTE_HEAD) || text.startsWith(SPILL_HEAD);
 
 /** several held console lines as one desk message: one turn instead of one turn each. */
 export function outboxBatch(items: { text: string }[]): string {
@@ -441,6 +445,8 @@ export function createDesk(d: DeskDeps) {
       const pick: { crid: string; text: string }[] = [];
       let len = 0;
       for (const r of rows) {
+        // a line of his own words (a card note, the rest of a note) goes alone, so his Chat shows it as his note, never inside a folded batch
+        if (pick.length && (soloLine(r.text) || soloLine(pick[0].text))) break;
         if (pick.length && len + r.text.length > OUTBOX_BATCH_MAX) break;
         pick.push(r);
         len += r.text.length;

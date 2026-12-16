@@ -48,7 +48,9 @@ function setup(general: boolean) {
   const cycle = createCycle(db, store, {
     enabled: true, t3, dispatcher: d, publicUrl: "http://x", sendRetryMs: 0,
     deskInbox: async () => WIDE[0],
-    objectives: async () => ({ section: WIDE[1], idle: ["epicteam-mvp", "kernel"] }),
+    // a wake on its own objective gets the life cycle of its own objective only
+    objectives: async (_m: unknown, objective?: string) =>
+      objective ? { section: `${WIDE[1]}\n- [objective ${objective}] stalled`, idle: [objective] } : { section: `${WIDE[1]}\n- [objective epicteam-mvp] stalled\n- [objective kernel] stalled`, idle: ["epicteam-mvp", "kernel"] },
     launchDrafts: async () => WIDE[2],
   });
   cleanup = () => { cycle.stop(); db.close(); fs.rmSync(dir, { recursive: true, force: true }); };
@@ -63,7 +65,9 @@ describe("a wake on its own objective leaves other objectives' chores to the gen
   it("the objective wake drops them and says where they went; the general wake keeps them", async () => {
     const t = setup(true);
     const mine = (await t.cycle.wake(t.a.id, { threadId: "home" })).prompt;
-    for (const s of WIDE) expect(mine).not.toContain(s);
+    for (const s of [WIDE[0], WIDE[2]]) expect(mine).not.toContain(s);
+    expect(mine).toContain("[objective kernel] stalled"); // its own life cycle
+    expect(mine).not.toContain("[objective epicteam-mvp]");
     expect(mine).toContain("This wake is on `kernel` only");
     const general = (await t.cycle.wake(t.g!.id, { threadId: "home2" })).prompt;
     for (const s of WIDE) expect(general).toContain(s);

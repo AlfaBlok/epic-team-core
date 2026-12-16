@@ -857,6 +857,10 @@ describe("krNumber (vn_1e5a86e8: the number big, its words small)", () => {
     expect(krNumber("done by 24 Nov")).toBeNull();
     expect(krNumber("live")).toBeNull();
     expect(krNumber("not yet")).toBeNull();
+    // the owner 16 Dec: "your yes on 2026-12-16" showed a big 2026 as the current value ("What is this current 2026?").
+    expect(krNumber("your yes on 2026-12-16")).toBeNull();
+    expect(krNumber("2026-12-16")).toBeNull();
+    expect(krNumber("-3 net")).toEqual({ lead: "", num: "-3", rest: "net" });
   });
 });
 

@@ -20,6 +20,13 @@ import { TRANSCRIPT_MAX } from "../desk/voiceNotes.js";
 
 export const SPILL_MODEL = "gpt-4o-mini";
 export const SPILL_HEAD = "📎 Also in this note";
+/**
+ * (the owner's chat, 16 Dec 09:19: "I sent voice notes here they get lost"; his yes on the card that followed): a voice note he
+ * speaks into a card's box went only to that card, so his own chat never showed it and he thought it lost. Now every note
+ * filed on a card also shows in his desk chat as one line with this head, his words whole and where he said them. The card's
+ * press carries the words to its row; the desk only shows them and never places them again.
+ */
+export const CARD_NOTE_HEAD = "🎙 Your note on a card";
 /** A desk that refused the line (busy seat, no live thread) is tried again this often, for at most SPILL_MAX_TRIES. */
 export const SPILL_RETRY_MS = 2 * 60_000;
 export const SPILL_MAX_TRIES = 30;
@@ -119,6 +126,20 @@ export function spillLine(n: SpillNote, rest: string): string {
   ].join("\n");
 }
 
+/** The one desk chat line that shows a note he spoke on a card: his words whole, where, the recording. */
+export function cardNoteLine(n: Pick<SpillNote, "id" | "where" | "words" | "audio">): string {
+  const where = oneLine(n.where).slice(0, 160).replace(/[.\s]+$/, "") || "a card";
+  return [
+    `${CARD_NOTE_HEAD} (${n.id}): ${where}.`,
+    `${ownerName()} spoke this note into the box on that card; its press there carries it to the row and its owner. This line only shows it to him in his chat, so no note of his looks lost.`,
+    `Desk: do not place it again and start no work from it. Reply with one short line: "Your note is on that card." (a part about anything else comes as its own \`${SPILL_HEAD}\` line). Note id ${n.id}${n.audio ? `, recording ${n.audio}` : ""}.`,
+    "",
+    `His words: ${wholeWords(n.words, n.id)}`,
+  ].join("\n");
+}
+/** the key of a card note's chat line in voice_note_spills (one row per note, beside its spill row). */
+export const cardKey = (id: string) => `card:${id}`;
+
 export interface SpillDeps {
   db: DB;
   /** The model check; absent = off (nothing is judged, nothing told). */
@@ -154,6 +175,27 @@ export function createVoiceSpill(d: SpillDeps) {
   };
 
   return {
+    /**
+     * a note spoken on a card also shows in his desk chat, once per note (its own row, `card:<id>`), retried like a
+     * spill line. Needs only the desk (no model check). Never throws.
+     */
+    async card(n: Pick<SpillNote, "id" | "world" | "milestoneId" | "where" | "words" | "audio">): Promise<SpillState | undefined> {
+      if (!d.tell || !n.words.trim()) return undefined;
+      const key = cardKey(n.id);
+      const had = db.prepare("SELECT state FROM voice_note_spills WHERE note_id = ?").get(key) as { state: SpillState } | undefined;
+      if (had) return had.state;
+      db.prepare("INSERT INTO voice_note_spills (note_id, tenant_id, milestone_id, at, page, state, line, next_at) VALUES (?, ?, ?, ?, ?, 'pending', ?, ?)").run(
+        key,
+        n.world,
+        n.milestoneId ?? null,
+        iso(),
+        n.where.slice(0, 200),
+        cardNoteLine(n),
+        iso(),
+      );
+      await tellOne(key).catch(() => undefined);
+      return (db.prepare("SELECT state FROM voice_note_spills WHERE note_id = ?").get(key) as { state: SpillState }).state;
+    },
     /** A note was filed on an item: judge it once, and tell the desk the rest. Never throws; resolves when done. */
     async filed(n: SpillNote): Promise<SpillState | undefined> {
       if (!d.judge || !n.words.trim()) return undefined;

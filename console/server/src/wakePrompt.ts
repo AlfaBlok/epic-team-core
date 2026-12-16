@@ -371,7 +371,8 @@ export function buildWakePrompt(
     ...(manager && assignment?.objective
       ? [`0. First, before alerts, desk notes or anything else: run \`python3 ~/github/${homeRepo()}/scripts/kr_next.py --objective ${assignment.objective} --record <your run id>\` and \`python3 ~/github/${homeRepo()}/scripts/kr_orphans.py --objective ${assignment.objective}\`. kr_next prints, for each key result not green, its number, the next step to green, \`can we take it now: yes|no\` and why, and the one \`do:\` for this wake; do it. Your report's first line: \`red with nothing moving it: <n at start> -> <n at end>\`, then one line per key result: its number (moved or not), next step, can we take it, and what blocks it.`]
       : []),
-    ...(!manager && !ownWork && assignment?.objective && isDeliveryManager(persona.name) && !assignment.managerOn
+    // also with an Objective manager on (managerOn): the Delivery Manager wakes hourly, the manager daily, and a stalled key result never waits a day
+    ...(!manager && !ownWork && assignment?.objective && isDeliveryManager(persona.name)
       ? [`0. First, before alerts, desk notes or anything else: run \`python3 ~/github/${homeRepo()}/scripts/kr_orphans.py --objective ${assignment.objective}\` and act on each ORPHAN and STARTABLE line's \`do now\` in this wake (${manager ? "write its plan ticket ready for the Delivery Manager to start, set its row ready" : "write and start its plan ticket, restart its row"}, or one ask; see Your objective; STARTABLE: every row under it only waits on him, so the plan's next team step starts now). Your report's first line: \`red with nothing moving it: <n at start> -> <n at end>\`.`]
       : []),
     ...(manager
@@ -404,11 +405,11 @@ export function buildWakePrompt(
   return lines.join("\n");
 }
 
-/** The Objective manager's own steps (blueprint step 8,): it keeps the key results and the plan, the Delivery Manager starts the workers. */
+/** The Objective manager's own steps (blueprint step 8): it keeps the key results and the plan and starts the worker of the step it builds (root L-103); the Delivery Manager starts the other ready tickets. */
 export function objectiveManagerSteps(): string[] {
   return [
-    "1. For each key result not green, kr_next's flow chart: what is the next step to green? Can we take it now? Yes: make it a ready ticket (`kr_orphans.py write`, set a stalled row `ready`, or write the next station on the Plan tab first). Never start a worker yourself: the objective's Delivery Manager starts every ready ticket. A step only the owner can take is one coded ask, the same wake, and that open ask is its blocker.",
-    "2. No, and no blocker on record: investigate it once, now (read the row, its run, the check that measures the number), then record what blocks it, what you found and the conditions code can check (`kr_next.py block <objective> <n> --what … --found … --until row:<code>[=<status>] | ask:<code> | after:<ISO> --by <your run id>`). A blocker on record whose conditions are not met: do not investigate it again this wake. One met, or the number moved: go forward, take the step and `kr_next.py clear`. Success is the number moving, not a ticket attached.",
+    "1. For each key result not green, kr_next's flow chart: what is the next step to green? Can we take it now? Yes: make it a ready ticket and start its worker the same wake (`kr_orphans.py write <objective> <n> --by <your run id> --start`, the console protocol's life cycle; set a stalled row `ready` and start it). A card waiting on the owner or a timed check is not moving it (root L-103: \"is there anything I can dispatch to move things along to get to green?\"); the Delivery Manager starts every other ready ticket. A step only the owner can take is one coded ask, the same wake, and that open ask is its blocker.",
+    "2. No, and no blocker on record: investigate it once, now (read the row, its run, the check that measures the number), then record what blocks it, what you found and the conditions code can check (`kr_next.py block <objective> <n> --what … --found … --until row:<code>[=<status>] | ask:<code> | after:<ISO> --by <your run id>`). A blocker on record explains a wait, it never moves the key result: while nothing moves it (no row ready or active), build the next step that needs no answer from the owner this wake and start its worker (`kr_orphans.py write <objective> <n> --by <your run id> --start --title \"<the step>\"`), or name in your summary why no such step exists. One of its conditions met, or the number moved: go forward, take the step and `kr_next.py clear`. Success is the number moving, not a ticket attached.",
   ];
 }
 
@@ -419,7 +420,9 @@ export function deliverySection(id: string, o?: { name: string; epics: string[] 
     "## Your objective: you deliver it, its Objective manager owns it",
     `- ${what}: you work this objective only, never the milestone's other objectives.`,
     ...(o?.epics.length ? [`- Its epics (bind and dispatch from these): ${o.epics.join(" · ")}`] : []),
-    "- Its Objective manager (its own persona) owns its key results and plan and writes the plan's tickets ready. You start a worker on every ready ticket and follow its deadline; never write a key result, a plan station or a plan ticket yourself (a gap you see goes to the Objective manager as a desk note).",
+    "- Its Objective manager (its own persona) owns its key results and plan and writes the plan's tickets ready. You start a worker on every ready ticket and follow its deadline; never write a key result or a plan station yourself (a gap you see goes to the Objective manager as a desk note).",
+    // the owner 16 Dec (vn_3627a3cf): "Can you have a clear way for these guys to wake up, ask sensible questions, and take action?"
+    "- The life cycle is yours too (blueprint, the objective manager's loop): a key result the objectives section below marks STALLED (not green, no worker, no open ask) moves in THIS wake, never on the Objective manager's next daily wake. No ready row is never a reason to stop: write its next step with `kr_orphans.py write` (its plan step, or `--title` the next step that needs no answer from him; it lands in the plan and the key result's work list) and start its worker now, or one coded ask when that step needs his answer. A card waiting on his review or a timed check never counts as moving.",
   ].join("\n");
 }
 

@@ -32,7 +32,7 @@ import { movingLimit, stalledWake, STALL_WATCH_BY, unaccountedReady, readyUnstar
 import { runStats, runsOfMilestones, wakesDidSomething } from "./runStats.js";
 import { activeSeries, BUCKETS, dayBounds, localDay, validTimeZone } from "./activeAgents.js";
 import { createMovement } from "./cycle/movementRoutes.js";
-import { createIdleWatch } from "./cycle/wheelIdle.js";
+import { createIdleWatch, stalledEnding, type WheelIdle } from "./cycle/wheelIdle.js";
 import { currentStateFor, doctrineFor, docTitleFor, dodFor, invalidateSpines, outcomeFor, softSpines, SPINES_TIMEOUT_MS, type SpinesJson } from "./adapters/spines.js";
 import { deriveVerdict, runCommitsLookup, type RunCommit } from "./adapters/outcome.js";
 import { wakeRulesText, WAKE_RULE_PARTS } from "./wakeRules.js";
@@ -223,7 +223,7 @@ import { askedNoRowFor, askedNoRowSection, dedupeAsked, mountAskedNoRow, subtree
 import { gitRun, mountOrphanCommits, orphanCommitsIn, orphanSection, sinceFor, type OrphanCommit } from "./status/orphanCommits.js";
 import { cliRunner, libraryRepo, mountTeamSkills, readLibrary, readWorldSkills, wakeSkillCheck, type CliRun, type WorldSkillsOf } from "./teamSkills.js";
 import { threadRefusal, worldOfAssignment, worldOfRun } from "./cycle/threadBinding.js";
-import { citedAskCodes, isDeliveryManager, managerState, isUnblocker, parseAsks, unblockerChecksProblem } from "./inbox/asks.js";
+import { citedAskCodes, isDeliveryManager, isObjectiveManager, managerState, isUnblocker, parseAsks, unblockerChecksProblem } from "./inbox/asks.js";
 import { answeredReferences, isDm, waitingAndDefects, waitingAndHeld, waitingOnJordi, type WaitingDeps } from "./inbox/waiting.js";
 import { releaseHeld } from "./cycle/held.js";
 import { createUsageCollector, type UsageOptions } from "./usage/collector.js";
@@ -898,7 +898,8 @@ export function createApp(
   /** the objectives' key results now (set where the Objectives page's scorecards are built). */
   let keyResultsNow: (() => Promise<KeyResultNow[]>) | undefined;
   // set once the objectives watch exists (below): the Delivery Manager wake reads its milestone's objectives.
-  let objectivesOf: ((m: Milestone) => Promise<{ section?: string; idle: string[] }>) | undefined;
+  let objectivesOf: ((m: Milestone, objective?: string) => Promise<{ section?: string; idle: string[] }>) | undefined;
+  let verdictOf: ((objective: string) => Promise<WheelIdle | undefined>) | undefined;
   // the owner's objectives block (objectives.ts), set below once the scorecards exist; every home-world wake opens with it.
   let ownerObjectivesNow: (() => Promise<{ block: string; line: string; chapters?: string }>) | undefined;
   // the same live objectives as nodes, for the Team desk's [his objectives] block (it follows the one list).
@@ -1486,7 +1487,7 @@ export function createApp(
     // every world's open desk notes of his ask or labelled urgent (urgent first), for the one note wake (E948-S266)
     notesDue: async () => deskHomes().flatMap(([dir, h]) => wakingNotes(dir).map((n) => ({ milestoneId: h.id, file: n.file, at: n.at, urgent: n.urgent }))),
     launchDrafts: launchDraftsOf, // launch board reds with no owner row
-    objectives: async (m) => (objectivesOf ? objectivesOf(m) : { idle: [] }), // its objectives below green; an idle one is news
+    objectives: async (m, objective) => (objectivesOf ? objectivesOf(m, objective) : { idle: [] }), // its objectives below green; an idle one is news
     totemMap: async (m, objective) => totemMapFor(m, objective),
     // every persona of every world is told its chapters (the ones it reads and writes), the plot and its objective with its key results.
     yourPart: async (m, p, assigned) => {
@@ -2754,7 +2755,8 @@ export function createApp(
     },
     milestoneRepo: (id) => store.getMilestone(id)?.repo,
   });
-  objectivesOf = (m) => idleWatch.forMilestone(m.id);
+  objectivesOf = (m, objective) => idleWatch.forMilestone(m.id, objective);
+  verdictOf = (objective) => idleWatch.verdictOf(objective);
   idleWatch.mount(api);
   // the home world's scorecards, read by every open tab and the sidebar: kept ready in the background, so
   // the request only sends bytes. Rebuilt when a spine, a scorecard file or the objectives file changes (checked every
@@ -5295,6 +5297,11 @@ export function createApp(
                   if (!f.fill && chat === "team-desk") return;
                   const title = f.milestoneId ? store.getMilestone(f.milestoneId)?.title : undefined;
                   const where = f.fill ? `${f.page ?? "a card"}${title ? ` (in ${title})` : ""}` : `the ${title ?? "milestone"} chat`;
+                  // a note spoken on a card also shows in his desk chat (one line, his words whole), so none looks lost
+                  if (f.fill)
+                    void voiceSpill
+                      .card({ id: f.id, world: f.world, ...(f.milestoneId ? { milestoneId: f.milestoneId } : {}), where, words: f.words, audio: f.audio })
+                      .catch((e) => console.error("card note to chat:", e));
                   void voiceSpill
                     .filed({ id: f.id, world: f.world, ...(f.milestoneId ? { milestoneId: f.milestoneId } : {}), where, words: f.words, audio: f.audio })
                     .catch((e) => console.error("voice spill:", e));
@@ -6612,6 +6619,21 @@ export function createApp(
         now: Date.now(),
       });
       if (f.note) ending.patch = { ...ending.patch, summary: `${ending.patch.summary ?? run.summary} ${f.note}`.trim(), ...(f.book ? { retryAt: f.at } : {}) };
+    }
+    // the life cycle: a manager wake on its own objective that ends idle, monitoring or blocked (or progressed with no worker started) while a key
+    // result is stalled (not green, no worker, no open ask) is flagged on its run, and wakes again in 15 min once.
+    if (run?.outcome === "running" && run.kind === "wake" && !run.parentRunId && verdictOf) {
+      const asg = store.getAssignment(run.assignmentId);
+      const pn = runPersona?.name;
+      if (asg?.objective && (isDeliveryManager(pn) || isObjectiveManager(pn))) {
+        const started = store.listRuns({ parentRunId: run.id, limit: 20 }).length;
+        const note = stalledEnding(ending.patch.outcome, await verdictOf(asg.objective).catch(() => undefined), started);
+        if (note) {
+          const before = store.listRuns({ assignmentId: run.assignmentId, limit: 5 }).find((r) => r.id !== run.id && !r.parentRunId && r.kind === "wake");
+          const again = !before?.summary.includes("[console: stalled:");
+          ending.patch = { ...ending.patch, summary: `${ending.patch.summary ?? run.summary} ${note}`.trim(), ...(again ? { retryAt: new Date(Date.now() + 15 * 60_000).toISOString() } : {}) };
+        }
+      }
     }
     // an Unblocker's finishing PATCH reports every ask that was open when its wake prompt was built.
     const finishing = (p.outcome !== undefined && p.outcome !== "running") || !!p.endedAt;

@@ -24,10 +24,19 @@ import { ownerName } from "../identity.js";
  * Idle = below all-green with no worker on its rows, no open ask of its own and no row in review. Parked and folded
  * objectives are left alone.
  *
- * Two waits the verdict once missed and called idle. (1) An ask the ask gate holds back while a fresh agent dry-runs it
- * (inbox/askDryRun.ts, every 15 min) is on its way to the owner: the objective waits on that check. An ask held for any
- * other reason (needs rewriting, a repeat) is the team's to fix: the objective stays idle and its line names it.
- * (2) A row in `monitoring` on the work of a key result not yet green waits on a scheduled check: not idle.
+ * The life cycle, per key result (the owner 16 Dec, vn_3627a3cf: "Can you have a clear way for these guys to
+ * wake up, ask sensible questions, and take action? ... it never works. It hasn't worked a single time."): WAKE -> READ the
+ * objective's key results -> each one not green with no worker on its work and no open ask on it is STALLED -> its manager
+ * ASKS ONCE (its next step needs his answer) or BUILDS (writes the next step that needs no answer from him as a row under
+ * it and starts its worker the same wake) -> the worker WRITES BACK. A card waiting on his review, or a row on a timed
+ * check (monitoring, waiting), is listed but never counts as moving: on 16 Dec 02:00-08:40 the Kernel manager woke about
+ * ten times, read "red with nothing moving it: 0" because five cards sat in his review and three rows waited on timed
+ * checks, and built nothing. `lifeCycle` judges each key result; `wheelVerdict` is idle while one is stalled;
+ * `objectivesSection` gives the wake the loop and the stalled ones; `stalledEnding` flags a wake on the objective that
+ * ends without moving them.
+ *
+ * An ask the ask gate holds back while a fresh agent dry-runs it (inbox/askDryRun.ts, every 15 min) is on its way to the
+ * owner: it covers its key result. An ask held for any other reason (needs rewriting, a repeat) is the team's to fix.
  */
 
 export interface WheelIdle {
@@ -48,7 +57,27 @@ export interface WheelIdle {
   held?: string[];
   /** rows in monitoring on the work of its open key results. */
   monitoring?: string[];
+  /** each key result not green and the step the life cycle takes on it. */
+  life?: KrLife[];
 }
+
+/**
+ * one key result not green in the life cycle: `moving` (a worker runs on its work), `asked` (an open ask on its work,
+ * or one on its way through the ask check), else `stalled`: its manager asks once or builds the next step this wake.
+ * `waiting` names its rows that only wait (his review, a timed check, a block): listed, never moving.
+ */
+export interface KrLife {
+  /** its place in the objective's key results, 0-based (kr_orphans.py and kr_next.py number them so). */
+  n: number;
+  label: string;
+  value?: string;
+  step: "moving" | "asked" | "stalled";
+  workers: string[];
+  asks: string[];
+  waiting: string[];
+}
+
+const WAITS_ONLY = /^\W*(review|monitoring|waiting|blocked)\b/i;
 
 /** a held ask that only waits for its dry run (the sweep reaches it within 15 min): on its way to the owner. */
 export const heldForDryRun = (reason: string) => /^waiting for its dry run\b/i.test(reason);
@@ -120,18 +149,47 @@ export function wheelVerdict(
   if (n.foldedInto) return out(false, `shown inside ${n.foldedInto}`);
   if (!rows.length) return out(false, "no key results yet");
   if (!open.length) return out(false, "all green");
-  if (workers.length) return out(false, `moving: worker on ${workers.slice(0, 4).join(", ")}`);
-  if (asks.length) return out(false, `waits on ${ownerName()}: ${asks.slice(0, 4).join(", ")}`);
-  if (dryRun.length) return out(false, `waits on the ask check: ${dryRun.slice(0, 4).join(", ")} reach${dryRun.length === 1 ? "es" : ""} ${ownerName()} once a fresh agent has done ${dryRun.length === 1 ? "it" : "them"} from the card (every 15 min)`);
-  if (review.length) return out(false, `waits on ${ownerName()}'s review: ${review.slice(0, 4).join(", ")}`);
-  if (monitoring.length) return out(false, `waits on a scheduled check: ${monitoring.slice(0, 4).join(", ")} in monitoring`);
+  // the life cycle: each key result not green on its own; a worker for the wheel itself moves them all
+  const wheelWorker = workers.includes(`wheel ${n.id}`);
+  const askCodes = new Set([...asks, ...dryRun]);
+  const askRows = new Map<string, string>();
+  for (const a of i.asks) if (a.source === "ask" && a.state === "open" && a.code && a.row) askRows.set(a.row, a.code);
+  const life: KrLife[] = rows.flatMap((r, idx) => {
+    if (r.state === "green") return [];
+    const work = r.work ?? [];
+    const kw = work.filter((w) => w.kind !== "epic" && w.kind !== "done-means");
+    const krWorkers = wheelWorker ? [`wheel ${n.id}`] : [...new Set(i.claims.filter((c) => c.ticket && kw.some((w) => w.code === c.ticket && key(w.repo, w.code) === key(c.repo ?? homeRepo, c.ticket))).map((c) => c.ticket!))];
+    const krAsks = [...new Set([...kw.filter((w) => askCodes.has(w.code)).map((w) => w.code), ...kw.flatMap((w) => (askRows.has(w.code) ? [askRows.get(w.code)!] : []))])];
+    const waiting = kw.filter((w) => WAITS_ONLY.test(w.status ?? "")).map((w) => `${w.code} ${(w.status ?? "").trim().split(/\s+/)[0].replace(/\W+$/, "")}`);
+    const step: KrLife["step"] = krWorkers.length ? "moving" : krAsks.length ? "asked" : "stalled";
+    return [{ n: idx, label: r.label, ...(r.value ? { value: String(r.value) } : {}), step, workers: krWorkers, asks: krAsks, waiting }];
+  });
+  const res = (idle: boolean, reason: string): WheelIdle => ({ ...out(idle, reason), life });
+  const stalled = life.filter((k) => k.step === "stalled");
   const heldWhy = held.length ? `; held from ${ownerName()}, rewrite or withdraw each: ${held.slice(0, 3).join("; ")}` : "";
-  return out(true, `idle: ${open.length} key result${open.length === 1 ? "" : "s"} not green, no worker, nothing waiting on ${ownerName()}, nothing in review${heldWhy}`);
+  if (stalled.length) {
+    const w = stalled.flatMap((k) => k.waiting);
+    return res(true, `stalled: ${stalled.length} key result${stalled.length === 1 ? "" : "s"} not green with no worker and no open ask (${stalled.map((k) => k.label).slice(0, 3).join("; ")})${w.length ? `; only waiting, which never counts as moving: ${w.slice(0, 4).join(", ")}` : ""}${heldWhy}`);
+  }
+  if (workers.length) return res(false, `moving: worker on ${workers.slice(0, 4).join(", ")}`);
+  if (asks.length) return res(false, `waits on ${ownerName()}: ${asks.slice(0, 4).join(", ")}`);
+  if (dryRun.length) return res(false, `waits on the ask check: ${dryRun.slice(0, 4).join(", ")} reach${dryRun.length === 1 ? "es" : ""} ${ownerName()} once a fresh agent has done ${dryRun.length === 1 ? "it" : "them"} from the card (every 15 min)`);
+  return res(false, "moving: every key result not green has a worker or an open ask");
+}
+
+/** the life cycle every manager wake runs, in the blueprint's words (docs/blueprint/README.md, the objective manager). */
+export const LIFE_CYCLE_LINE =
+  "Life cycle (blueprint): WAKE -> READ each key result -> one not green with no worker and no open ask is STALLED -> ASK ONCE if its next step needs the owner's answer, else BUILD: write the next step that needs no answer from him as a ready row under it and START its worker this wake -> the worker WRITES BACK. A card waiting on his review or a timed check is listed, never counted as moving.";
+
+/** one stalled key result's step, the commands named (repo-relative scripts). */
+export function stalledStep(wheel: string, k: KrLife): string {
+  const w = k.waiting.length ? ` Only waiting (never moving): ${k.waiting.slice(0, 4).join(", ")}.` : "";
+  return `  - KR ${k.n} "${k.label}"${k.value ? ` (${k.value})` : ""}: STALLED.${w} Do now: \`kr_next.py --objective ${wheel}\` names its next step. His answer needed and not asked: one coded ask, named in its work list. Else: \`kr_orphans.py write ${wheel} ${k.n} --by <run id>\` (its plan step), or with \`--title "<the next step that needs no answer from him>"\` when the plan's step waits, then start its worker in this wake.`;
 }
 
 /**
- * The objectives part of a Delivery Manager wake: every objective of its milestone below green, the idle ones first with
- * the step to take. Undefined when none is below green (nothing to say, the prompt stays as it was).
+ * The objectives part of a manager wake: every objective below green, the stalled ones first with each stalled key
+ * result and its step (the life cycle). Undefined when none is below green (nothing to say, the prompt stays as it was).
  */
 export function objectivesSection(wheels: WheelIdle[]): string | undefined {
   const below = wheels.filter((w) => w.open.length && !/^(parked|shown inside)/.test(w.reason));
@@ -142,15 +200,30 @@ export function objectivesSection(wheels: WheelIdle[]): string | undefined {
   return [
     "## Objectives of this milestone below green",
     `${ownerName()}: "It should be moving until all green." You own these objectives: each wake reads them, not only the ready rows.`,
+    LIFE_CYCLE_LINE,
     ...(idle.length
       ? [
-          `Idle (nothing running, nothing waiting on ${ownerName()}, nothing in review): start the next step of each in this wake, whatever its tier (the tier sets pace and worker ceiling, never whether it moves).`,
-          ...idle.map(line),
-          `For each: dispatch the next ready row of a red or amber key result (one worker per row). If none is ready, write the row that would move it: \`ready\` only when it carries ${ownerName()}'s words, else a draft plus the step that unblocks it (an ask or a worker). Name what you did per objective in your summary (\`objective <id>: <row or reason>\`).`,
+          `Stalled (a key result not green with no worker and no open ask): take each one's step in this wake, whatever its tier (the tier sets pace and worker ceiling, never whether it moves). No ready row is never a reason to stop.`,
+          ...idle.flatMap((w) => [line(w), ...(w.life ?? []).filter((k) => k.step === "stalled").map((k) => stalledStep(w.wheel, k))]),
+          `Name what you did per key result in your summary (\`KR <n>: <row started or ask code>\`). Ending this wake idle or monitoring while one stays stalled is flagged by the console and wakes you again.`,
         ]
       : []),
-    ...(rest.length ? ["Moving or waiting (no step needed from you unless its worker failed):", ...rest.map(line)] : []),
+    ...(rest.length ? ["Moving or asked (no step needed from you unless its worker failed):", ...rest.map(line)] : []),
   ].join("\n");
+}
+
+/**
+ * The console's check on a wake ending on an objective: the wake reported idle, monitoring or blocked, or
+ * progressed with no worker started, while a key result of its objective is still stalled. Returns the note to add to
+ * its summary, else undefined.
+ */
+export function stalledEnding(outcome: string | undefined, w: WheelIdle | undefined, workersStarted = 0): string | undefined {
+  // `progressed` counts only with a worker started: a wake that only asked or tidied while a key result stays stalled is flagged too
+  const stops = /^(idle|monitoring|blocked)$/.test(outcome ?? "") || (outcome === "progressed" && workersStarted === 0);
+  if (!w || !w.idle || !stops) return undefined;
+  const st = (w.life ?? []).filter((k) => k.step === "stalled");
+  if (!st.length) return undefined;
+  return `[console: stalled: ${st.length} key result${st.length === 1 ? "" : "s"} of ${w.wheel} still have no worker and no open ask after this wake (${st.map((k) => `KR ${k.n} ${k.label}`).slice(0, 4).join("; ")}); the life cycle builds or asks on each, so the next wake comes sooner]`;
 }
 
 export interface IdleWatchDeps {
@@ -198,9 +271,9 @@ export function createIdleWatch(d: IdleWatchDeps) {
     return p;
   }
 
-  /** the Delivery Manager wake's part for one milestone: its objectives below green (section) and the idle ones (ids). */
-  async function forMilestone(milestoneId: string): Promise<{ section?: string; idle: string[] }> {
-    const mine = (await evaluate(true)).filter((w) => w.milestoneId === milestoneId);
+  /** a manager wake's part for one milestone (or only its own objective): its objectives below green (section) and the idle ones (ids). */
+  async function forMilestone(milestoneId: string, objective?: string): Promise<{ section?: string; idle: string[] }> {
+    const mine = (await evaluate(true)).filter((w) => w.milestoneId === milestoneId && (!objective || w.wheel === objective));
     return { section: objectivesSection(mine), idle: mine.filter((w) => w.idle).map((w) => w.wheel) };
   }
 
@@ -224,5 +297,10 @@ export function createIdleWatch(d: IdleWatchDeps) {
     });
   }
 
-  return { evaluate, forMilestone, decorate, mount };
+  /** one objective's verdict now (a wake ending on it). */
+  async function verdictOf(objective: string): Promise<WheelIdle | undefined> {
+    return (await evaluate(true)).find((w) => w.wheel === objective);
+  }
+
+  return { evaluate, forMilestone, decorate, mount, verdictOf };
 }

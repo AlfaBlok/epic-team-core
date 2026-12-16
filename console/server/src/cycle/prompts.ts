@@ -2,7 +2,7 @@ import { autonomyRule } from "../autonomy.js";
 import { outcomeDefLine, TICKET_WORKER } from "../outcomeDefs.js";
 import { objectivesRule } from "../objectives.js";
 import { MAP_RULE } from "../totemMap.js";
-import { ASK_LINE_FORMAT, ASK_TIER_ITEMS, ASK_WHEN_UNSURE_RULE, FINISH_THE_JOB_RULE, REPO_IS_SOURCE_RULE, STEPS_PAGE_RULE, VISUAL_FIRST_RULE, ASK_RULES_IN_WAKE, ASK_WRITING_RULE, NO_COMMANDS_RULE, isDeliveryManager, isUnblocker, managerTriageRules, unblockerRules } from "../inbox/asks.js";
+import { ASK_LINE_FORMAT, ASK_TIER_ITEMS, ASK_WHEN_UNSURE_RULE, FINISH_THE_JOB_RULE, REPO_IS_SOURCE_RULE, STEPS_PAGE_RULE, VISUAL_FIRST_RULE, ASK_RULES_IN_WAKE, ASK_WRITING_RULE, NO_COMMANDS_RULE, isDeliveryManager, isObjectiveManager, isUnblocker, managerTriageRules, unblockerRules } from "../inbox/asks.js";
 import { WAKE_ENDING_RULE } from "./wakeEnding.js";
 import { CONTEXT_HEAD } from "./ticketContext.js";
 import { CARD_FIELDS_RULE, FEATURE_LIST_RULE } from "../review/cardRule.js";
@@ -250,6 +250,26 @@ export function jobWorkerSection(o: { base: string; runId: string; world: string
   ];
 }
 
+/**
+ * The life cycle a manager wake runs before any ready row (root L-103; the owner 16 Dec: "The manager is
+ * supposed to wake up, look at the current state, specifically look at the key results, and ask himself the question, is
+ * there anything I can do, is there anything I can dispatch to move things along to get to green?"). Its protocol read
+ * "For each worker (ready row)" first and let a wake end `monitoring` "when nothing is to do until a time": on 16 Dec
+ * 02:00-08:40 the Kernel manager found no ready row ten times, ended monitoring and built nothing. `objective` is the
+ * wake's own objective; absent, a milestone-wide Delivery manager runs it for each objective below green.
+ */
+export function lifeCycleLines(base: string, runId: string, objective?: string): string[] {
+  const id = objective ?? "<id>";
+  const kr = `python3 ~/github/${homeRepo()}/scripts/kr_orphans.py`;
+  return [
+    `Life cycle first (root L-103), before alerts, notes or any ready row: is there anything you can do or dispatch now to move each key result toward green? Do it.`,
+    `   1. READ: \`${kr} --objective ${id}\`${objective ? "" : " for each objective below green in this wake's objectives section"}. It judges every key result not green: moving (a row ready or active), asked (its next step is truly ${ownerName()}'s and his ask is open), paused by him, or STALLED. A card waiting on ${ownerName()}, a timed check (monitoring, waiting) or a block never counts as moving.`,
+    `   2. BUILD each STALLED one this wake: \`${kr} write ${id} <n> --by ${runId} --start --console ${base}\` writes the plan's next free step as a ready row (citing his words on that key result) and starts its worker through the console now; when no plan step is free, add \`--title "<the next step that needs no answer from him>"\`, from his words or its plan. A row it names to restart: set it ready and start it. No ready row is never a reason to stop.`,
+    `   3. ASK only a step that truly needs ${ownerName()} (money, publishing, his accounts, his choice): one coded ask per C, named in that key result's work list.`,
+    `   4. Your summary's first line: \`not green with nothing moving it: <n at start> -> <n at end>\`, then \`KR <n>: <row started | ask code | why no step exists>\` per key result that was stalled.`,
+  ];
+}
+
 export function wakeProtocol(o: {
   base: string;
   run: Run;
@@ -281,6 +301,8 @@ export function wakeProtocol(o: {
   // a pack-role persona does its standing duty itself and dispatches no rows, so its B
   // keeps only how to launch one child for long work (no row dispatch, ceiling or re-dispatch lines).
   const duty = hasStandingDuty(persona);
+  // root L-103: every manager wake (a Delivery manager, an Objective manager) runs the life cycle first
+  const manages = isDeliveryManager(persona.name) || isObjectiveManager(persona.name);
   const w = effectiveWrite(assignment);
   const j = (v: unknown) => `'${JSON.stringify(v)}'`;
   const h = "-H 'content-type: application/json'";
@@ -293,6 +315,7 @@ export function wakeProtocol(o: {
     "   dispatch profile). Edit the spine only if your remit makes you its single writer; otherwise report in the summary.",
     `   ${REPO_IS_SOURCE_RULE}`,
     "",
+    ...(manages ? [...lifeCycleLines(base, run.id, assignment.objective || undefined), ""] : []),
     ...(duty
       ? [
           // a duty persona launches no child itself (no the main server worker route any more); long work becomes a queued row.
@@ -365,7 +388,9 @@ export function wakeProtocol(o: {
     "   The trailer goes in the message's last paragraph (after a blank line, next to any Co-Authored-By line).",
     "",
     `E. Finish (exactly once, also on failure, as your last step). Every wake ends with a step done; \`blocked\` only citing an open ask-tier code (${ownerName()} must act);`,
-    "   `monitoring` when nothing is to do until a time or a condition (a hold, a window): add `nextCheckAt` (and `until` if known).",
+    manages
+      ? `   \`monitoring\` or \`idle\` only when the life cycle reads \`not green with nothing moving it: 0\` (each key result has a row in work or a worker you started, his open ask on a step only he can take, or his own pause); a card waiting on ${ownerName()} or a timed check is never a reason to end \`monitoring\`. Then add \`nextCheckAt\` (and \`until\` if known).`
+      : "   `monitoring` when nothing is to do until a time or a condition (a hold, a window): add `nextCheckAt` (and `until` if known).",
     `   ${FINISHED_ANSWER_RULE}`,
     `   ${WAKE_ENDING_RULE}`,
     `   ${LEFT_READY_RULE}`,

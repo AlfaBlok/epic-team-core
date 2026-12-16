@@ -534,7 +534,7 @@ export function TrafficLight({ light, size = "md", testId = "traffic-light" }: {
  * a target or current value split into its number and its words (the owner 22 Nov, vn_1e5a86e8: "can the number be big?
  * ... the font can be smaller. But the number I wanted to jump to my face, the target and the current"): "1.19 GB" is
  * 1.19 and GB, "0 of 5" is 0 and "of 5", "under 2 GB" is 2 with its whole phrase under it. A date ("done by 24 Nov"), a
- * long lead-in or no number at all stays words.
+ * long lead-in, a date written 2026-12-16 or no number at all stays words.
  */
 export function krNumber(text: string | null | undefined): { lead: string; num: string; rest: string } | null {
   const t = (text ?? "").replace(/\u00a0/g, " ").trim();
@@ -543,6 +543,8 @@ export function krNumber(text: string | null | undefined): { lead: string; num: 
   const [, lead, num, rest] = m;
   if (lead.length > 12 || /[\d:/]/.test(lead)) return null;
   if (/^\s*(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)/i.test(rest) || /^[:/]/.test(rest)) return null;
+  // a date written 2026-12-16 is words, never the number 2026 (the owner 16 Dec: "What is this current 2026?").
+  if (/^-\d/.test(rest)) return null;
   return { lead: lead.trim(), num, rest: rest.trim() };
 }
 

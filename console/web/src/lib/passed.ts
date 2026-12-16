@@ -9,10 +9,12 @@ import { socialProduct } from "@/lib/identity";
  * - `↔ Passed to the social product desk (dx_…): <about>.` (cross.ts passedLine): the console telling this desk where a part
  *   went. `to`.
  * - `📎 Also in this note (vn_…): <rest>.` (spill.ts spillLine): the rest of a voice note he filed on a card. `spill`.
+ * - `🎙 Your note on a card (vn_…): <where>.` (spill.ts cardNoteLine): a note he spoke on a card, shown in his chat
+ *   too so it never looks lost. `card`.
  *
  * Anything else: undefined, shown as written (his own message).
  */
-export type PassedKind = "from" | "to" | "spill";
+export type PassedKind = "from" | "to" | "spill" | "card";
 export interface Passed {
   kind: PassedKind;
   /** The other desk's product (`from` / `to`); absent for a spill (same desk). */
@@ -38,6 +40,7 @@ const desks = () => `(EpicTeam|${socialProduct().replace(/[.*+?^${}()|[\]\\]/g, 
 const headFrom = () => new RegExp(String.raw`^\s*↔ From the ${desks()} desk \(([^)]+)\):[ \t]*([^\n]*)`, "u");
 const headTo = () => new RegExp(String.raw`^\s*↔ Passed to the ${desks()} desk \(([^)]+)\):[ \t]*([^\n]*)`, "u");
 const HEAD_SPILL = /^\s*📎 Also in this note \(([^)]+)\):[ \t]*([^\n]*)/u;
+const HEAD_CARD = /^\s*🎙 Your note on a card \(([^)]+)\):[ \t]*([^\n]*)/u;
 
 const stop = (s: string) => s.trim().replace(/[.\s]+$/, "");
 
@@ -72,6 +75,11 @@ export function passedHead(text: string): Passed | undefined {
     const where = before.match(/recorded this voice note on (.+?); that part went there/)?.[1];
     return { kind: "spill", id: m[1], about: stop(m[2]), quote, where, brief: before.trim() };
   }
+  m = text.match(HEAD_CARD);
+  if (m) {
+    const { quote, before } = quoted(text.slice(m[0].length));
+    return { kind: "card", id: m[1], about: "", quote, where: stop(m[2]), brief: before.trim() };
+  }
   return undefined;
 }
 
@@ -102,5 +110,6 @@ export function passedReply(text: string): { p: Passed; rest: string } | undefin
 export function passedLabel(p: Passed): string {
   if (p.kind === "from") return `Passed from your ${p.desk} desk`;
   if (p.kind === "to") return `Passed on to your ${p.desk} desk`;
+  if (p.kind === "card") return "Your voice note on a card";
   return "The rest of your voice note";
 }

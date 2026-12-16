@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 import { render, screen } from "@testing-library/react";
 import { crossLine, passedLine, relayLine } from "../../../server/src/voice/cross";
-import { spillLine } from "../../../server/src/voice/spill";
+import { cardNoteLine, spillLine } from "../../../server/src/voice/spill";
 import { passedHead, passedLabel } from "@/lib/passed";
 import { PassedBubble } from "@/components/PassedBubble";
 
@@ -32,6 +32,21 @@ describe("T101-S12 passed messages in the desk Chat", () => {
   it("reads the rest of a voice note filed on a card", () => {
     const p = passedHead(spillLine({ id: "vn_1", world: "acme", where: "card T92-A1: which mail", words: "Use Gmail. Also rename the deck." }, "rename the deck"));
     expect(p).toMatchObject({ kind: "spill", id: "vn_1", about: "rename the deck", where: "card T92-A1: which mail", quote: "Use Gmail. Also rename the deck." });
+  });
+
+  it("shows a note he spoke on a card as his voice note, with where and his words", () => {
+    const p = passedHead(cardNoteLine({ id: "vn_2", where: "card: Why are the steps red?", words: "Write it into the blueprint." }))!;
+    expect(p).toMatchObject({ kind: "card", id: "vn_2", where: "card: Why are the steps red?", quote: "Write it into the blueprint." });
+    expect(passedLabel(p)).toBe("Your voice note on a card");
+    const { getByTestId, getByText, unmount } = render(
+      <ul>
+        <PassedBubble p={p} />
+      </ul>,
+    );
+    expect(getByTestId("chat-passed").getAttribute("data-kind")).toBe("card");
+    expect(getByTestId("chat-passed-quote").textContent).toContain("Write it into the blueprint.");
+    expect(getByText(/Recorded on card: Why are the steps red\?/)).toBeTruthy();
+    unmount();
   });
 
   it("leaves his own words alone, even when they mention a desk", () => {

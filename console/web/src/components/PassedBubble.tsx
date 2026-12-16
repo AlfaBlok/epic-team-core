@@ -1,4 +1,4 @@
-import { ArrowLeftRight, ArrowRight, ExternalLink, Paperclip, type LucideIcon } from "lucide-react";
+import { ArrowLeftRight, ArrowRight, ExternalLink, Mic, Paperclip, type LucideIcon } from "lucide-react";
 import { RelTime } from "@/components/common";
 import { cn } from "@/lib/utils";
 import { passedLabel, type Passed, type PassedKind } from "@/lib/passed";
@@ -26,6 +26,12 @@ const STYLE: Record<PassedKind, { icon: LucideIcon; band: string; dot: string; l
     band: "border-l-sky-600 bg-sky-50 dark:bg-sky-950/40",
     dot: "bg-sky-700 text-white",
     label: "text-sky-900 dark:text-sky-200",
+  },
+  card: {
+    icon: Mic,
+    band: "border-l-emerald-700 bg-emerald-50 dark:bg-emerald-950/40",
+    dot: "bg-emerald-700 text-white",
+    label: "text-emerald-900 dark:text-emerald-200",
   },
 };
 
@@ -80,7 +86,7 @@ export function PassedBubble({ p, at }: { p: Passed; at?: string }) {
           </details>
         )}
         <p className="mt-1 text-[11px] text-muted-foreground">
-          {p.by === "desk" ? "This desk passed it on · " : p.kind === "to" ? "Note from the console · " : "Passed by the console · "}
+          {p.by === "desk" ? "This desk passed it on · " : p.kind === "to" ? "Note from the console · " : p.kind === "card" ? "Spoken on a card · " : "Passed by the console · "}
           <RelTime iso={at} />
         </p>
       </div>
